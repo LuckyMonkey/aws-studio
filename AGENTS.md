@@ -67,6 +67,18 @@ guide. Update the affected guide when an implementation contract changes.
   renewal each require authorization for the target. Offline code, plan and test
   work can proceed independently.
 
+## Refactor freeze
+
+Defer new features that depend on these implementation details until the
+framework/project boundary refactor lands:
+
+- The framework resource catalog in `client-app/server/model/framework-resource-catalog.ts`.
+- Provider and identity-pool parsing in `client-app/server/identity/service.ts`.
+- The evidence file list in `client-app/server/stateful-resources.ts`.
+
+Bug fixes can proceed. Record each fix in the readiness checklist's Step 23
+results so it carries through the refactor.
+
 ## Verification
 
 Use the local starter commit recorded by `scripts/starters.json` and the
