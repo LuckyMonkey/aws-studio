@@ -7,6 +7,8 @@ file, and each step's **Technical background** points back to sections here.
 [The step map](REFACTOR-READINESS-MAP.svg) shows all 23 steps on one page.
 The checklist says what to do, in order. This file says why, what the code shows, and what has
 been proposed. Read the section a checklist step links to before you start that step.
+Toolchains are Step 3. Use the working name through Step 21 and finalize the public names in
+Step 22, including any name-dependent entries from the namespace policy and freeze list.
 
 Research date: 2026-11-25. Observed commits: `aws-studio` `8b0a51f`, starter `61d8847`
 (pinned in `scripts/starters.json` as `47d90d7`). Line numbers drift. Re-check critical symbols in
@@ -34,7 +36,7 @@ step or the final plan confirms it. Treat these as hypotheses to test, not decis
 
 | Item | Value |
 | --- | --- |
-| Workspace root | `/Users/matt/Desktop/code/aws-studio-workspace/` (not a git repository) |
+| Workspace root | The shared parent of both repository checkouts. |
 | Platform | `aws-studio/`. Studio host is `client-app/`. Framework package is `packages/aws-studio` (name `aws-studio`, version `1.0.0`, `"private": true`). |
 | Starter | `aws-studio-starter-projects/reference-app`. New projects are created from the commit pinned in `scripts/starters.json` (`47d90d7`), not from HEAD (`61d8847`). The starter repository is `github.com/drmatt13/aws-studio-starter-projects`. |
 | Reference app | The starter's `reference-app` is a **throwaway** working app. It is changed freely, its database can be reset, and its migration history can be regenerated. |
@@ -338,7 +340,7 @@ export default defineApplication({
 CognitoStack move into the package with identical stack IDs and construct paths. Prove it with
 `infrastructure:identity compare`. Only the routing asset may differ, and it must be explained.
 Nothing is deployed, so this is a regression check, not a continuity requirement. If the
-production test (checklist Step 8) shows a stack should be restructured, restructure it before 1.0
+production test (checklist Step 7) shows a stack should be restructured, restructure it before 1.0
 and record the change. The 1.0 golden templates are the real freeze point.
 
 ### Framework-contributed declarations
@@ -928,7 +930,7 @@ Each entry gives the decision, why, what was rejected, then (reversibility, bin,
 
 - **D08** Keep the `framework:` key family. Replace the owner value `matts-aws-framework` outright. No legacy reader, because nothing deployed needs to be read. (Medium, F, P)
 - **D09** Reserved names as listed in R8. (Low after release, F, P)
-- **D10** Product, package and CLI name decided before P1; the brand stays out of infrastructure identifiers. (Low, F, P)
+- **D10** Finalize the product, package and CLI names at checklist Step 22, before the planning handoff. Keep infrastructure identifiers brand-neutral. Implement the rename before public release qualification. (Low, F, P)
 - **D11** Project record in `package.json` `awsStudio`, plus `.aws-studio/origin.json`. (Medium, F, P)
 - **D12** Two revision integers: layout (mandatory transitions) and behavior (opt-in bundles). No per-feature flags. (Medium, F for the record, P)
 - **D32** Release evidence in the SSM record plus a stack output. The identity contract is untouched. (High, B, P)
@@ -989,7 +991,7 @@ Each entry gives the decision, why, what was rejected, then (reversibility, bin,
 
 | Phase | Size | Content |
 | --- | --- | --- |
-| P0 | M | Decisions D10, D38 and D24; spikes S1 to S6 |
+| P0 | M | Verify the naming, Prisma and PostgreSQL decisions carried forward from the checklist (D10, D38 and D24). Run spikes S1 to S6. |
 | P1 | M | Namespace module and owner value (no legacy reader), reserved names, project record and provenance, deletion of pre-release compatibility code (D49), Compose volume labels, deploy appId refusal, Studio state versioning (D45), capability gating (D39), Cognito and linking quick wins in the starter |
 | P2 | L | Stack moves (D04), composition (D03), tolerant settings (D06), templates (D07), layout contract, ownership from origin (D01), project-loaded declarations, CLI decoupling, API tiers (D14), frontend release descriptor (D43), env name freeze (D46), Studio retargeting (D44), behavior plumbing at revision 1 |
 | P3 | XL | Framework Prisma space, identity model and repositories, triggers and endpoints, GraphQL runtime and builder (D20, D42), migrator (D21), multi-space review (D22), Studio database surfaces, seed and prune operations, local PostgreSQL major (D24), customer-managed key (D26), drift guard, guided sequence |

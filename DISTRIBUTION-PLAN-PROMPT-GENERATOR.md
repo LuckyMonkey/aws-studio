@@ -3,7 +3,7 @@
 ## How to use this file
 
 - **When.** Run this after [the readiness checklist](REFACTOR-READINESS-CHECKLIST.html) has been worked through. Its data, including your results, is in `REFACTOR-READINESS-CHECKLIST.json`.
-- **How.** Give the full contents of this file to an agent as its entire prompt. Start the agent at the workspace root `/Users/matt/Desktop/code/aws-studio-workspace/`. It needs no other context.
+- **How.** Give the full contents of this file to an agent as its entire prompt. Start the agent in the workspace folder containing both repository checkouts. It needs no other context.
 - **Output.** It writes one file: `aws-studio/DISTRIBUTION-PLAN-PROMPT.md`.
 - **Next.** You then run that output file, alone, in **Plan Mode**. That run researches and produces the implementation-ready plan that takes AWS Studio to its first public distribution with an upgrade lifecycle you can rely on.
 
@@ -58,7 +58,7 @@ material, or the current code contradicts both, say so plainly in the prompt. Do
 
    Extract every step's status, field values (including "Decisions or deviations" and "Follow-ups") and table rows. If the owner edited a step's text, treat the edited text as the step's current intent.
 2. `aws-studio/REFACTOR-READINESS-REFERENCE.md`. The full background, proposals and decision register (R0 to R25).
-3. `aws-studio/REFACTOR-FREEZE-LIST.md` and `aws-studio/REFACTOR-COUPLING-MAP.md`, produced by checklist Steps 22 and 21.
+3. `aws-studio/REFACTOR-COUPLING-MAP.md` from Step 20 and `aws-studio/REFACTOR-FREEZE-LIST.md` from Steps 21 and 22. Step 22 resolves the name-dependent entries in the namespace policy and freeze list.
 4. `aws-studio/AGENTS.md`, `aws-studio/docs/aws-studio-knowledge/README.md`, and from `aws-studio/docs/aws-studio-knowledge/architecture/decisions.md`: ADR-008, ADR-010 and any ADR newer than ADR-010.
 5. `aws-studio/docs/aws-studio-knowledge/research/*.md`.
 6. Git state for `aws-studio` and `aws-studio-starter-projects`. Apta has been deleted from the workspace.
@@ -75,12 +75,12 @@ The gate steps are:
 
 | Step | Covers |
 | --- | --- |
-| 3 | Names |
-| 8 | Production golden path |
-| 15 | Stability tiers |
-| 16 | Change-delivery rules |
-| 18 | Persisted owner value and names |
-| 22 | Freeze list |
+| 7 | Production golden path |
+| 14 | Stability tiers |
+| 15 | Change-delivery rules |
+| 17 | Persisted namespace and reserved-name policy |
+| 21 | Freeze list and name-independent sign-off |
+| 22 | Final names and pending naming sign-off |
 
 **If any gate step is not `done` or `changed`:**
 
@@ -107,22 +107,22 @@ Use the checklist results. This table shows which steps decide which items:
 
 | Step | Decides |
 | --- | --- |
-| 3 | D10 |
-| 6 | Baseline for D04 |
-| 8 | Production validity of D04, D21, D22, D23, D43 |
-| 9 | Tier of the high-availability settings |
-| 11 | D38 |
-| 12 | D24 |
-| 13 | D26 |
-| 14 | D16, D17, D18 |
-| 15 | D39, D47 |
-| 16 | D01, D02, D05, D13, D30, D39, D40, D41 |
-| 17 | D28 |
-| 18 | D08, D09, D11, D46 |
-| 19 | D31 and the starter contents |
-| 20 | D49 |
-| 21 | D44 |
-| 22 | D41, D42, D43, D45, D46 |
+| 5 | Baseline for D04 |
+| 7 | Production validity of D04, D21, D22, D23, D43 |
+| 8 | Tier of the high-availability settings |
+| 10 | D38 |
+| 11 | D24 |
+| 12 | D26 |
+| 13 | D16, D17, D18 |
+| 14 | D39, D47 |
+| 15 | D01, D02, D05, D13, D30, D39, D40, D41 |
+| 16 | D28 |
+| 17 | D08, D09, D11, D46, with any brand-dependent values finalized in Step 22 |
+| 18 | D31 and the starter contents |
+| 19 | D49 |
+| 20 | D44 |
+| 21 | D41, D42, D43, D45, D46 |
+| 22 | D10 and final naming decisions carried over from Steps 17 and 21 |
 
 A decision not covered by any step stays "proposed". The planner must confirm or replace it.
 
@@ -156,7 +156,7 @@ what each changed.
 
 **3. Feature inventory.**
 
-Build it from checklist Steps 10 and 15. For each feature, give:
+Build it from checklist Steps 9 and 14. For each feature, give:
 
 - its tier
 - its evidence
@@ -166,7 +166,7 @@ Build it from checklist Steps 10 and 15. For each feature, give:
 
 **4. Problems found.**
 
-From checklist Steps 7 to 9, collect every problem. Mark each as structural (fixed, or open) or
+From checklist Steps 6 to 8, collect every problem. Mark each as structural (fixed, or open) or
 functional.
 
 **5. Contradictions.**
@@ -224,7 +224,7 @@ patchability, developer autonomy, operational safety, least complexity.
 
 ### F2. Workspace
 
-- Root: `/Users/matt/Desktop/code/aws-studio-workspace/` (not a git repository).
+- Workspace root: the shared parent of both repository checkouts.
 - `aws-studio/`: the platform. Studio is in `client-app/`. The framework package is `packages/aws-studio` (name `aws-studio`, 1.0.0, private). Research HEAD was `8b0a51f`.
 - `aws-studio-starter-projects/reference-app`: the starter. HEAD `61d8847`; `aws-studio/scripts/starters.json` pins `47d90d7`.
 - **Scope.** No one uses AWS Studio yet: no production app, and no one else's project or deployment, depends on it. The reference app is a throwaway working app. Apta has been deleted from the workspace. Nothing existing is migrated or kept compatible. Compatibility starts at public 1.0.
@@ -630,7 +630,7 @@ a shared bucket, and Cognito can't export passwords anyway.
 
 - D08 Keep the `framework:` keys; replace the owner value outright, with no legacy reader.
 - D09 Reserved names.
-- D10 Name decided before work starts.
+- D10 Final names and related freeze entries are signed off in Step 22. Implement the rename before public release qualification.
 - D11 Project record and origin file.
 - D12 Two revisions, layout and behavior.
 

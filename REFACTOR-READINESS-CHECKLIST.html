@@ -43,7 +43,7 @@
     }
   }
   * { box-sizing: border-box; }
-  html { scroll-padding-top: 132px; }
+  html { scroll-padding-top: calc(var(--topbar-height, 132px) + 12px); }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--ui); }
   button, select, input, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -83,7 +83,7 @@
   .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 0 40px; padding: 0 28px 80px; max-width: 1240px; }
 
   /* The step track: the one strong element */
-  .track { position: sticky; top: 132px; align-self: start; max-height: calc(100vh - 150px); overflow-y: auto; padding: 18px 4px 18px 0; }
+  .track { position: sticky; top: var(--topbar-height, 132px); align-self: start; max-height: calc(100vh - var(--topbar-height, 132px) - 18px); overflow-y: auto; padding: 18px 4px 18px 0; }
   .track ol { list-style: none; margin: 0; padding: 0; }
   .track li { position: relative; }
   .track li::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 2px; background: var(--track); }
@@ -200,7 +200,6 @@
   body.dragging .drop-hint { display: grid; }
 
   @media (max-width: 900px) {
-    html { scroll-padding-top: 170px; }
     .topbar-inner, .toolbar { padding-left: 16px; padding-right: 16px; }
     .layout { grid-template-columns: minmax(0, 1fr); padding: 0 16px 60px; }
     .track { position: static; max-height: none; overflow-x: auto; padding: 10px 0 4px; }
@@ -253,7 +252,7 @@
 
 <div id="empty" class="empty">
   <h2>Open the checklist</h2>
-  <p>Choose <code>REFACTOR-READINESS-CHECKLIST.json</code> from the <code>aws-studio</code> folder. Every check, status, result and edited description saves back into that file.</p>
+  <p>Choose <code>REFACTOR-READINESS-CHECKLIST.json</code> from your workspace release tracker, or use the template in <code>aws-studio</code>. Changes save to the chosen file.</p>
   <div class="actions">
     <button class="btn primary" id="empty-open" type="button">Open checklist file</button>
     <button class="btn" id="reopen-btn" type="button" hidden></button>
@@ -683,7 +682,7 @@ function briefingFor(step) {
     "",
     "Work in the workspace folder that contains `aws-studio` and `aws-studio-starter-projects`. Before answering, read:",
     "- `aws-studio/REFACTOR-READINESS-REFERENCE.md`, at least the sections this step references",
-    "- `aws-studio/REFACTOR-READINESS-CHECKLIST.json`, for the whole checklist and my other results",
+    "- `aws-studio-release-readiness/REFACTOR-READINESS-CHECKLIST.json` for the working checklist and my other results. Use `aws-studio/REFACTOR-READINESS-CHECKLIST.json` if the working copy is absent.",
     "",
     "The technical background below was written on 2026-11-25. Check the current code before relying on it, and tell me if anything has changed.",
     "",
@@ -877,6 +876,11 @@ function updateProgress() {
 }
 
 /* ---------- Wiring ---------- */
+
+const topbar = document.querySelector(".topbar");
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--topbar-height", `${topbar.offsetHeight}px`);
+}).observe(topbar);
 
 $("open-btn").addEventListener("click", openFile);
 $("empty-open").addEventListener("click", openFile);

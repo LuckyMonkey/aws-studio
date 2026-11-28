@@ -44,7 +44,7 @@
     },
     {
       "title": "How the 23 steps fit together",
-      "body": "| Steps | What they do |\n| --- | --- |\n| 1–2 | Protect your starting point, and stop work that would be wasted |\n| 3 | Start the slowest decision, naming, early |\n| 4–6 | Record the baseline: tools, tests and an infrastructure fingerprint |\n| 7–10 | Prove what works today by actually using it |\n| 11–20 | Make the decisions only you can make |\n| 21–22 | Map what depends on what, and list what becomes permanent |\n| 23 | Hand off to the prompt generator |\n\nSix steps are **gates**: 3, 8, 15, 16, 18 and 22. The final prompt can't be generated until they're done."
+      "body": "| Steps | What they do |\n| --- | --- |\n| 1–2 | Protect the starting point and declare the scoped refactor freeze |\n| 3–5 | Record the baseline: toolchains, tests and infrastructure fingerprints |\n| 6–9 | Exercise the developer workflows and survey Studio |\n| 10–19 | Decide the release contracts and feature scope |\n| 20–21 | Map dependencies and sign off name-independent freeze entries |\n| 22 | Finalize the public names and sign off the remaining naming entries |\n| 23 | Hand off to the prompt generator |\n\nSix steps are **gates**: 7, 14, 15, 17, 21 and 22. Finish them before generating the final planning prompt."
     },
     {
       "title": "After the checklist",
@@ -59,9 +59,9 @@
       "body": "Each step has a **Copy AI briefing** button. It copies everything an AI needs to help you with that step:\n\n- this background\n- the step itself\n- its technical background\n- what you've written so far\n\nPaste it into an AI session started in the workspace folder. The AI can then read the reference file and the code for the details."
     }
   ],
-  "intro": "Work through these steps **in order** before starting the AWS Studio framework/project boundary refactor. Each step gives a plain objective, why it matters, what to do, when it counts as done, and results to fill in. **Technical background** under each step holds the detail an engineer or an AI needs.\n\nRead **Start here** first. [The reference file](REFACTOR-READINESS-REFERENCE.md) holds the full findings, proposals and decision register.\n\nWhen every step is resolved, run [the prompt generator](DISTRIBUTION-PLAN-PROMPT-GENERATOR.md). It reads this JSON file, including your results, and writes the Plan Mode prompt for the final distribution plan.",
+  "intro": "Work through these steps in order before starting the AWS Studio framework/project boundary refactor. Each step gives an objective, rationale, work instructions, completion criteria and results. **Technical background** under each step holds the engineering detail. Use the working name for evidence and decisions through Step 21. Step 22 finalizes public names and closes the naming-dependent entries from Steps 17 and 21.\n\nRead **Start here** first. [The reference file](REFACTOR-READINESS-REFERENCE.md) holds the full findings, proposals and decision register.\n\nWhen every step is resolved, run [the prompt generator](DISTRIBUTION-PLAN-PROMPT-GENERATOR.md). It reads this JSON file, including your results, and writes the Plan Mode prompt for the final distribution plan.",
   "scope": "- **No one uses AWS Studio yet.** No production app, and no one else's project or deployment, depends on it.\n- **The work covers `aws-studio` and the starter's `reference-app` only.** The reference app is a throwaway working app. Change it, reset its database and redeploy it freely.\n- **Nothing existing is migrated, backed up or kept compatible.** Compatibility starts at public 1.0.\n- **Apta has been deleted from the workspace.** It played no part in this work.\n\nSee [R17](REFACTOR-READINESS-REFERENCE.md#r17-scope-and-existing-state).",
-  "rules": "- Fill in every field. Write `n/a` and the reason when a field doesn't apply.\n- **Status** is one of:\n  - `done`\n  - `changed`: done, but you deviated from the step or reached a different decision\n  - `blocked`: give the reason and what would unblock it\n  - `skipped`: give the reason\n- **Gate** steps must be `done` or `changed` before the prompt generator can produce the final prompt.\n- If a result contradicts the reference file, say so in **Decisions or deviations**. The generator carries contradictions forward.\n- **The checklist JSON may be committed to a public repository.** Never write credentials, secret values, `.env` contents, AWS account IDs, profile names, emails or user data here. Put those in a private note outside the repositories and write `see private note <name>` here.\n- Store large evidence, such as logs and captures, under `aws-studio/output/refactor-baseline/` (git-ignored) and give the path here.\n\nPaths in this file are relative to the workspace root `/Users/matt/Desktop/code/aws-studio-workspace/`\nunless they start with a repository name. `<ref-app>` means\n`aws-studio-starter-projects/reference-app`.",
+  "rules": "- Fill in every field. Write `n/a` and the reason when a field doesn't apply.\n- **Status** is one of:\n  - `done`\n  - `changed`: done, but you deviated from the step or reached a different decision\n  - `blocked`: give the reason and what would unblock it\n  - `skipped`: give the reason\n- **Gate** steps must be `done` or `changed` before the prompt generator can produce the final prompt.\n- If a result contradicts the reference file, say so in **Decisions or deviations**. The generator carries contradictions forward.\n- **The checklist JSON may be committed to a public repository.** Never write credentials, secret values, `.env` contents, AWS account IDs, profile names, emails or user data here. Put those in a private note outside the repositories and write `see private note <name>` here.\n- Store large evidence, such as logs and captures, under `aws-studio/output/refactor-baseline/` (git-ignored) and give the path here.\n\nPaths in this file are relative to the shared workspace folder unless they start with a repository name. `<ref-app>` means\n`aws-studio-starter-projects/reference-app`.",
   "steps": [
     {
       "number": 1,
@@ -145,64 +145,6 @@
     },
     {
       "number": 3,
-      "title": "Start the product, package and CLI name clearance",
-      "gate": true,
-      "done": false,
-      "status": "not started",
-      "objective": "Choose the final product name, npm package name and command-line name, and make sure you're allowed to use them.",
-      "why": "- The package and command names end up in every user's project code. Renaming after release means changing every project.\n- \"AWS\" is Amazon's trademark, and Amazon already sells \"AWS App Studio\". You need to know you're allowed to use the name.\n- Clearance can take a while, so start now and finish whenever the answer arrives.",
-      "references": "See [R7](REFACTOR-READINESS-REFERENCE.md#r7-persisted-identifiers-and-names) and\n[R20 D10](REFACTOR-READINESS-REFERENCE.md#r20-decision-register).",
-      "do": "1. List the candidate names.\n2. For each, check:\n   - npm availability: `npm view <name>` returns 404 when the name is free. Consider a scope you control, such as `@yourscope/<name>`.\n   - GitHub organization and repository names\n   - domains\n   - an AWS trademark review\n3. Decide each of these:\n   - display name\n   - npm package name\n   - CLI binary name\n   - `package.json` record key (today `awsStudio`)\n   - prefix for new environment variables (today `AWS_STUDIO_*` and `FRAMEWORK_*`)\n   - Studio state directory (today `.cache/framework-studio/`, already brand-neutral)\n4. Record the decision when it's final. Until then, set Status to `blocked`, note what you're waiting on, and carry on with the other steps.",
-      "doneWhen": "All six names are decided, or you have explicitly chosen to keep the current ones.",
-      "technical": "**Where the name persists:**\n\n- **Imports:** in every project, for example `aws-studio/config` and `aws-studio/runtime/*`.\n- **CLI binary:** `aws-studio` (the `bin` field in `packages/aws-studio/package.json`). It's also used in the starter's npm scripts.\n- **Project record:** the `package.json` key `awsStudio` (decision D11).\n- **Environment variables:** the `AWS_STUDIO_*` prefix.\n- **Studio state directory:** `.cache/framework-studio/`. This one is already brand-neutral.\n\n**Infrastructure identifiers already avoid the brand.** They use the `framework:` key family (`packages/aws-studio/src/deploy/identity.ts`). Step 18 covers the one brand-like value left there.\n\n**Display name versus package name.** The display name appears only in Studio's UI and the docs, so it's cheap to change later. The package and CLI names are not.\n\n**Publishing.** 1.0 distributes the framework as a vendored `file:` tgz (D27). Still pick a package name you could publish to npm later.\n\n**A tag-prefix rule.** AWS reserves tag keys that start with `aws:`.",
-      "results": {
-        "fields": [
-          {
-            "label": "Date",
-            "value": ""
-          },
-          {
-            "label": "Display name",
-            "value": ""
-          },
-          {
-            "label": "npm package name",
-            "value": ""
-          },
-          {
-            "label": "CLI name",
-            "value": ""
-          },
-          {
-            "label": "package.json record key",
-            "value": ""
-          },
-          {
-            "label": "Environment variable prefix for new framework variables",
-            "value": ""
-          },
-          {
-            "label": "Studio state directory",
-            "value": ""
-          },
-          {
-            "label": "Clearance source (no confidential details)",
-            "value": ""
-          },
-          {
-            "label": "Decisions or deviations",
-            "value": ""
-          },
-          {
-            "label": "Follow-ups",
-            "value": ""
-          }
-        ],
-        "table": null
-      }
-    },
-    {
-      "number": 4,
       "title": "Confirm the toolchains and hosts you will qualify on",
       "gate": false,
       "done": false,
@@ -248,7 +190,7 @@
       }
     },
     {
-      "number": 5,
+      "number": 4,
       "title": "Run the current test suites and record the baseline",
       "gate": false,
       "done": false,
@@ -294,13 +236,13 @@
       }
     },
     {
-      "number": 6,
+      "number": 5,
       "title": "Capture golden infrastructure evidence from the reference app",
       "gate": false,
       "done": false,
       "status": "not started",
       "objective": "Save a fingerprint of the AWS resources the reference app creates, so you can prove later that the refactor didn't change them by accident.",
-      "why": "- The database, website and sign-in stacks are moving into the framework. They should produce exactly the same AWS resources as before, unless we change something on purpose.\n- This fingerprint is how we check that.\n- It's also the starting list of names that become permanent (Step 22).",
+      "why": "- The database, website and sign-in stacks are moving into the framework. They should produce exactly the same AWS resources as before, unless we change something on purpose.\n- This fingerprint is how we check that.\n- It's also the starting list of names that become permanent (Step 21).",
       "references": "See [R4](REFACTOR-READINESS-REFERENCE.md#r4-the-upgrade-machinery-that-already-exists) and\n[R22](REFACTOR-READINESS-REFERENCE.md#r22-feasibility-spikes) (S2).",
       "do": "1. Work in `<ref-app>` at HEAD. If it differs from the pinned `47d90d7`, capture both.\n2. Capture four files. Add `--account 123456789012 --region us-east-1` placeholders if asked.\n   - `npm run infrastructure:identity -- capture --mode dev --out <dir>/dev.json`\n   - `… --mode prod --out <dir>/prod.json`\n   - both again with `--bundling`\n3. Run the captures a second time and `compare` each pair. This checks determinism. Explain any difference.\n4. Store everything under `aws-studio/output/refactor-baseline/identity/<commit>/`.",
       "doneWhen": "All captures exist, and each pair compares clean or its differences are explained.",
@@ -340,7 +282,7 @@
       }
     },
     {
-      "number": 7,
+      "number": 6,
       "title": "Run the development golden path end to end",
       "gate": false,
       "done": false,
@@ -390,7 +332,7 @@
       }
     },
     {
-      "number": 8,
+      "number": 7,
       "title": "Run the production golden path in a sandbox account",
       "gate": true,
       "done": false,
@@ -448,7 +390,7 @@
       }
     },
     {
-      "number": 9,
+      "number": 8,
       "title": "Exercise the database high-availability settings",
       "gate": false,
       "done": false,
@@ -456,9 +398,9 @@
       "objective": "Try the database's high-availability options (Multi-AZ, a read replica and RDS Proxy) and see whether they work.",
       "why": "- These options already exist in the code but have never been tried.\n- The result decides whether 1.0 calls them finished (Stable) or experimental (Preview).",
       "references": "See [R15](REFACTOR-READINESS-REFERENCE.md#r15-rds-availability-recovery-and-teardown).",
-      "do": "In the sandbox production deployment, either during Step 8 before teardown or separately:\n\n1. Set `multiAz: true`, `readReplicaCount: 1` and `proxyEnabled: true` in `<ref-app>/framework-config/databases/application.ts`, or through the `DATABASE_*` inputs.\n2. Review the deploy plan. Record whether anything is replaced.\n3. Deploy.\n4. Send application traffic through the Proxy, and run a reviewed migration.\n5. Destroy.",
+      "do": "In the sandbox production deployment, either during Step 7 before teardown or separately:\n\n1. Set `multiAz: true`, `readReplicaCount: 1` and `proxyEnabled: true` in `<ref-app>/framework-config/databases/application.ts`, or through the `DATABASE_*` inputs.\n2. Review the deploy plan. Record whether anything is replaced.\n3. Deploy.\n4. Send application traffic through the Proxy, and run a reviewed migration.\n5. Destroy.",
       "doneWhen": "Each setting is marked works, broken or not tested.",
-      "technical": "**Where the settings live.** In `defineDatabase` `settings`, or in the `DATABASE_*` inputs. Precedence, highest first:\n\n1. CDK context\n2. the inputs file\n3. the declaration\n4. framework defaults\n\n**What `RdsStack` builds:**\n\n- **Read replicas:** `DatabaseInstanceReadReplica` constructs `ReadReplica1…N`. They need backup retention above 0.\n- **Proxy:** `DatabaseProxy` with IAM auth and `requireTLS`. Its role is granted the `app_user` login.\n\n**Multi-AZ** should be an in-place change, with no replacement. Confirm this in the deploy plan.\n\n**Runtime routing.** The connection runtime (`aws-studio/runtime/database`) sends writers through the Proxy when it's enabled.\n\n**Reference mode** refuses Proxy and replicas.\n\n**Where the outcome goes.** It sets the tier in Step 15, and feeds the recovery slots (R15, D48).",
+      "technical": "**Where the settings live.** In `defineDatabase` `settings`, or in the `DATABASE_*` inputs. Precedence, highest first:\n\n1. CDK context\n2. the inputs file\n3. the declaration\n4. framework defaults\n\n**What `RdsStack` builds:**\n\n- **Read replicas:** `DatabaseInstanceReadReplica` constructs `ReadReplica1…N`. They need backup retention above 0.\n- **Proxy:** `DatabaseProxy` with IAM auth and `requireTLS`. Its role is granted the `app_user` login.\n\n**Multi-AZ** should be an in-place change, with no replacement. Confirm this in the deploy plan.\n\n**Runtime routing.** The connection runtime (`aws-studio/runtime/database`) sends writers through the Proxy when it's enabled.\n\n**Reference mode** refuses Proxy and replicas.\n\n**Where the outcome goes.** It sets the tier in Step 14, and feeds the recovery slots (R15, D48).",
       "results": {
         "fields": [
           {
@@ -498,7 +440,7 @@
       }
     },
     {
-      "number": 10,
+      "number": 9,
       "title": "Survey every Studio page and operation",
       "gate": false,
       "done": false,
@@ -506,9 +448,9 @@
       "objective": "Go through every Studio page and write down what works, what's unfinished, and what each page saves.",
       "why": "- Several pages are unfinished. To decide what ships as finished or experimental, you need an honest list.\n- Pages can change in any Studio update. Anything a page saves into a project, or reads from one, is much harder to change later.",
       "references": "See [R14](REFACTOR-READINESS-REFERENCE.md#r14-studio-pages-and-studio-state) and\n[R9](REFACTOR-READINESS-REFERENCE.md#r9-change-delivery-rules).",
-      "do": "Fill in one row per feature. Use what you saw in Steps 7 to 9 and a short manual pass of each page against the reference app.",
+      "do": "Fill in one row per feature. Use what you saw in Steps 6 to 8 and a short manual pass of each page against the reference app.",
       "doneWhen": "Every row is filled.",
-      "technical": "**Known facts:**\n\n- **Saved SQL** (`client-app/server/database-sql.ts`):\n  - It writes SQL files under `packages/database/sql/<kind>/` (`SQL_DIRECTORY`).\n  - It writes run records to `.cache/framework-studio/sql-operations/*.json`, with no version field.\n- **Data retention** (`client-app/server/stateful-resources.ts`) writes `framework-config/deployment/stateful-resources.ts`.\n- **History & migrations** (`client-app/server/database-history.ts`) reads every migration space.\n- **The Cognito pages' identity service** regex-parses `cognito-stack.ts`.\n- **Domains** (`client-app/server/identity/domain-*.ts`) reads setting env names such as `FRONTEND_URL` and `COGNITO_DOMAIN_NAME`.\n- **Studio's operations database** (`client-app/server/operations/store.ts`) uses `CREATE TABLE IF NOT EXISTS` with no schema version. Decision D45 adds versioning.\n\n**Why the columns matter:**\n\n- **\"Persists\"** marks a format that future Studio versions must keep reading. It needs a version and a migration.\n- **\"Reads from the project\"** marks a coupling. It goes into Step 21.",
+      "technical": "**Known facts:**\n\n- **Saved SQL** (`client-app/server/database-sql.ts`):\n  - It writes SQL files under `packages/database/sql/<kind>/` (`SQL_DIRECTORY`).\n  - It writes run records to `.cache/framework-studio/sql-operations/*.json`, with no version field.\n- **Data retention** (`client-app/server/stateful-resources.ts`) writes `framework-config/deployment/stateful-resources.ts`.\n- **History & migrations** (`client-app/server/database-history.ts`) reads every migration space.\n- **The Cognito pages' identity service** regex-parses `cognito-stack.ts`.\n- **Domains** (`client-app/server/identity/domain-*.ts`) reads setting env names such as `FRONTEND_URL` and `COGNITO_DOMAIN_NAME`.\n- **Studio's operations database** (`client-app/server/operations/store.ts`) uses `CREATE TABLE IF NOT EXISTS` with no schema version. Decision D45 adds versioning.\n\n**Why the columns matter:**\n\n- **\"Persists\"** marks a format that future Studio versions must keep reading. It needs a version and a migration.\n- **\"Reads from the project\"** marks a coupling. It goes into Step 20.",
       "results": {
         "fields": [
           {
@@ -664,7 +606,7 @@
       }
     },
     {
-      "number": 11,
+      "number": 10,
       "title": "Decide the Prisma version for 1.0",
       "gate": false,
       "done": false,
@@ -710,7 +652,7 @@
       }
     },
     {
-      "number": 12,
+      "number": 11,
       "title": "Decide the default PostgreSQL major version for new projects",
       "gate": false,
       "done": false,
@@ -718,7 +660,7 @@
       "objective": "Decide which PostgreSQL major version new projects start on.",
       "why": "- Every database eventually has to move to a newer PostgreSQL major version. AWS forces it, and charges extra in the meantime.\n- Starting new projects on an older version brings that day closer.\n- Changing the local version later breaks developers' local databases, so it needs care.",
       "references": "See [R10](REFACTOR-READINESS-REFERENCE.md#r10-managed-database-platform) and\n[R22](REFACTOR-READINESS-REFERENCE.md#r22-feasibility-spikes) (S5).",
-      "do": "1. List the supported engines: `aws rds describe-db-engine-versions --engine postgres --query 'DBEngineVersions[].EngineVersion'`.\n2. Read AWS's RDS for PostgreSQL release calendar for the end of standard support of 16, 17 and 18.\n3. Check that the `postgres:17` image works with the current volume mount. The 18 image changed its data-directory layout.\n4. Check Prisma compatibility for the version chosen in Step 11.\n5. Decide.",
+      "do": "1. List the supported engines: `aws rds describe-db-engine-versions --engine postgres --query 'DBEngineVersions[].EngineVersion'`.\n2. Read AWS's RDS for PostgreSQL release calendar for the end of standard support of 16, 17 and 18.\n3. Check that the `postgres:17` image works with the current volume mount. The 18 image changed its data-directory layout.\n4. Check Prisma compatibility for the version chosen in Step 10.\n5. Decide.",
       "doneWhen": "The major is decided, with dates and the reason.",
       "technical": "**Where 16 comes from today:**\n\n- `DATABASE_ENGINE_VERSION` defaults to `\"16\"` in `packages/aws-studio/src/config/database.ts`.\n- The starter declares `engineVersion: \"16\"`.\n- Local Compose hard-codes `postgres:16` in `packages/aws-studio/dev/compose.yml`.\n- CI pulls `postgres:16`.\n\n**The plan (D24).** Derive the local image's major version from the declared `engineVersion`. Before starting, check the volume's `PG_VERSION` file and refuse a mismatch with clear guidance.\n\n**Minor versions.** Declaring only the major lets RDS pick and auto-upgrade minors, without template drift.\n\n**Forced majors.** After standard support ends, AWS bills Extended Support, then upgrades the instance itself. Blue/Green deployments don't support CloudFormation or RDS Proxy.\n\n**Docker.** The `postgres:18` image moved its data directory, so the current volume mount would behave differently.",
       "results": {
@@ -756,7 +698,7 @@
       }
     },
     {
-      "number": 13,
+      "number": 12,
       "title": "Decide the database encryption-key policy",
       "gate": false,
       "done": false,
@@ -794,7 +736,7 @@
       }
     },
     {
-      "number": 14,
+      "number": 13,
       "title": "Decide the identity and account-linking policy",
       "gate": false,
       "done": false,
@@ -856,7 +798,7 @@
       }
     },
     {
-      "number": 15,
+      "number": 14,
       "title": "Assign a stability tier to every feature",
       "gate": true,
       "done": false,
@@ -864,7 +806,7 @@
       "objective": "Label every feature Stable, Preview or Hidden for 1.0.",
       "why": "- You can ship 1.0 with a finished, tested core while unfinished features keep improving in later releases.\n- The label tells users what's promised. It also tells the plan what has to be built now and what only needs an extension point.",
       "references": "See [R9](REFACTOR-READINESS-REFERENCE.md#r9-change-delivery-rules).",
-      "do": "Use Steps 7 to 10. The suggested starting point:\n\n| Feature | Suggested tier |\n| --- | --- |\n| Create project, local dev loop, `/database/schema`, local migrations, `/graphql/schema`, Contract Chain, Access Graph generation, Review framework upgrade | Stable |\n| Production deploy, cloud database review | Stable only if Step 8 passed |\n| Frontend release | Stable if Step 8 passed, otherwise Preview |\n| History & migrations, Database status, Saved SQL, Data retention, `/cognito`, `/domains` | Preview |\n| High-availability settings | Per Step 9 |\n| GraphQL Access Graph enforcement, disaster recovery and restore, dev data baselines | Hidden (not built) |",
+      "do": "Use Steps 6 to 9. The suggested starting point:\n\n| Feature | Suggested tier |\n| --- | --- |\n| Create project, local dev loop, `/database/schema`, local migrations, `/graphql/schema`, Contract Chain, Access Graph generation, Review framework upgrade | Stable |\n| Production deploy, cloud database review | Stable only if Step 7 passed |\n| Frontend release | Stable if Step 7 passed, otherwise Preview |\n| History & migrations, Database status, Saved SQL, Data retention, `/cognito`, `/domains` | Preview |\n| High-availability settings | Per Step 8 |\n| GraphQL Access Graph enforcement, disaster recovery and restore, dev data baselines | Hidden (not built) |",
       "doneWhen": "Every feature has a tier, and each Stable feature names its evidence.",
       "technical": "**Studio's gating mechanism today.**\n\n- The package's `studioCompatibility.capabilities` currently lists only `http-get-with-head`.\n- `planCreationUpgrade` uses capabilities to require a newer framework before a feature runs.\n- D39 generalizes this so every page and operation declares what it needs.\n\n**The Preview persistence rule.** Anything a Preview feature saves needs a version and a migration.\n\n**What Stable requires (D47).**\n\n- automated tests\n- a recorded manual pass\n- a real-account pass, if the feature uses AWS\n\n**How tiers map to plan work:**\n\n| Tier | Plan work |\n| --- | --- |\n| Stable | Build |\n| Preview | Build what exists, and version what it persists |\n| Hidden | Slot only: the extension point, such as the AG plugin slot (D42), `database.recovery`, or the dev-data names (D48) |",
       "results": {
@@ -901,7 +843,7 @@
       }
     },
     {
-      "number": 16,
+      "number": 15,
       "title": "Confirm the change-delivery rules",
       "gate": true,
       "done": false,
@@ -967,7 +909,7 @@
       }
     },
     {
-      "number": 17,
+      "number": 16,
       "title": "Decide the support window and deprecation policy",
       "gate": false,
       "done": false,
@@ -1005,16 +947,16 @@
       }
     },
     {
-      "number": 18,
-      "title": "Decide the persisted owner value and confirm the persisted-name policy",
+      "number": 17,
+      "title": "Set the persisted namespace and reserved-name policy",
       "gate": true,
       "done": false,
       "status": "not started",
-      "objective": "Decide the permanent tag values and reserved names written into every user's AWS account.",
+      "objective": "Decide the durable infrastructure namespace and reserve names before 1.0.",
       "why": "- Every stack and AWS resource is tagged with an owner value. Today it's `matts-aws-framework`.\n- Nothing is deployed yet, so changing it now is free. After 1.0 it would mean updating every user's infrastructure.\n- Reserving names now stops users from picking names the framework needs later.",
       "references": "See [R7](REFACTOR-READINESS-REFERENCE.md#r7-persisted-identifiers-and-names) and\n[R8](REFACTOR-READINESS-REFERENCE.md#r8-target-architecture) (Reserved names).",
-      "do": "Decide each item:\n\n1. The new owner value. The recommendation is your final npm package name.\n2. Keep the `framework:` key family for tags, metadata and context. [Recommended: keep.]\n3. Keep the SSM path `/framework/deployments/`, and add a deploy refusal when existing stacks carry a different appId. [Recommended: keep.]\n4. The reserved name lists in R8. Confirm each row.\n5. The project record key in `package.json`, from Step 3.\n6. The prefix for new framework environment variables, from Step 3.",
-      "doneWhen": "All six items are decided.",
+      "do": "Decide which identifiers can be finalized under the working name:\n\n1. Record the current owner value and the intended policy. If the value derives from the final npm package name, mark that value pending Step 22.\n2. Decide whether to keep the `framework:` key family for tags, metadata and context. Recommended: keep.\n3. Decide whether to keep the SSM path `/framework/deployments/` and refuse deployment when existing stacks carry a different appId. Recommended: keep both.\n4. Review each reserved-name list in R8 and flag any brand-dependent entries for Step 22.\n5. Record the current `package.json` record key and intended policy. Mark a brand-dependent spelling pending Step 22.\n6. Record the current environment variable prefixes and intended policy. Mark a brand-dependent prefix pending Step 22.",
+      "doneWhen": "The name-independent policies are decided, and each deferred value is listed for Step 22.",
       "technical": "**Identity constants** (`packages/aws-studio/src/deploy/identity.ts`):\n\n- `DEPLOYMENT_METADATA_KEY = \"framework:deployment\"`\n- `FRAMEWORK_OWNER = \"matts-aws-framework\"`\n- `IDENTITY_TAGS`: `framework:owner`, `framework:deployment`, `framework:mode`, `framework:contract` (value `2`), `framework:app-id` and `framework:stage`\n\n**Where they're applied.** `packages/aws-studio/cdk/framework-resources.ts` applies them as template metadata and stack tags. CloudFormation copies stack tags onto resources.\n\n**The SSM record.** `cli/deployment-review.ts` `writeDeploymentRecord` writes SSM `/framework/deployments/<deployment>`, tagged with the owner value.\n\n**Scale.** The owner value appears in about 30 files.\n\n**Reserved names.** The proposed lists are in the reference file, R8, under \"Reserved names\".\n\n**An existing deploy check.** `docs/PROD-DEPLOYMENT.md` says a new production deploy is refused while the same app's stage is deployed under another name. Check how far that already covers a stack carrying a different `app-id`.",
       "results": {
         "fields": [
@@ -1059,7 +1001,7 @@
       }
     },
     {
-      "number": 19,
+      "number": 18,
       "title": "Decide what the public starter contains",
       "gate": false,
       "done": false,
@@ -1110,7 +1052,7 @@
       }
     },
     {
-      "number": 20,
+      "number": 19,
       "title": "List the pre-release compatibility code to delete",
       "gate": false,
       "done": false,
@@ -1155,7 +1097,7 @@
       }
     },
     {
-      "number": 21,
+      "number": 20,
       "title": "Build the Studio-to-project coupling map",
       "gate": false,
       "done": false,
@@ -1197,7 +1139,7 @@
       }
     },
     {
-      "number": 22,
+      "number": 21,
       "title": "Build the freeze list",
       "gate": true,
       "done": false,
@@ -1205,9 +1147,9 @@
       "objective": "Write down everything that becomes permanent at 1.0, and sign off on each item.",
       "why": "- These are the decisions that can't be undone after release.\n- Putting them all in one list, with your sign-off, makes sure nothing permanent happens by accident.",
       "references": "See [R7](REFACTOR-READINESS-REFERENCE.md#r7-persisted-identifiers-and-names),\n[R9](REFACTOR-READINESS-REFERENCE.md#r9-change-delivery-rules),\n[R12](REFACTOR-READINESS-REFERENCE.md#r12-graphql-and-prisma-access-ag) and\n[R13](REFACTOR-READINESS-REFERENCE.md#r13-production-deploy-and-frontend-release).",
-      "do": "Write `aws-studio/REFACTOR-FREEZE-LIST.md`. Seed it from the Step 6 captures (their\n`resources` and `outputs` fields) and the Step 21 map. Cover these categories:\n\n1. Tag, metadata and context keys, and the owner value (Step 18)\n2. Stack role names\n3. Construct and logical IDs of stateful resources: the RDS instance, user pool, buckets, secrets and log groups\n4. Output names and export names\n5. Descriptors: `framework:task-launch:v1`, and the planned `framework:frontend-release:v1`\n6. Setting environment names: `FRONTEND_URL`, `COGNITO_*`, `DATABASE_*`, `LOCAL_*` and the rest\n7. Project paths Studio and the tools read (from Step 21)\n8. Review and receipt formats: `graphql-chain.review.json`, Contract Chain proofs, `DATABASE_REVIEW_PROTOCOL` and the database review envelope\n9. `frontend-release.json`\n10. The `/// @access(...)` syntax\n11. The Prisma marker and snapshot layout\n12. Studio state files: `operations.sqlite` and `sql-operations` records\n13. The `package.json` record\n14. CLI command names and the npm scripts in the starter's `package.json`\n15. Public API entry points\n\nFor each entry, record the current value, keep or change before 1.0, and your sign-off.",
-      "doneWhen": "The list is committed and every entry is signed off.",
-      "technical": "**Where each category lives:**\n\n- **Tag keys and owner value:** `src/deploy/identity.ts`.\n- **Stack roles:** the stack IDs `${deployment}-<Role>`, for example `AsynchronousLambdaFunctionsStack`.\n- **Logical IDs of stateful resources:** the `resources` field of the Step 6 captures.\n- **Outputs and exports:** the `outputs` field of the captures. Explicit `exportName`s:\n\n  | Where | Count |\n  | --- | --- |\n  | Starter: website stack | 5 |\n  | Starter: Cognito stack | 3 |\n  | Starter: RDS stack | 1 |\n  | Starter: reference example stack | 5 |\n  | Package: replay stack | 4 |\n  | Package: framework-cloud | 2 |\n  | Package: HTTP API stack | 1 |\n  | Package: private hosted zones | 1 |\n\n- **Descriptors:** `framework:task-launch:v1:<target>`, and the planned `framework:frontend-release:v1`.\n- **Setting env names:** listed in reference R7.\n- **Paths:** from Step 21.\n- **Review formats:**\n  - `graphql-chain.review.json`\n  - the Contract Chain proofs\n  - `DATABASE_REVIEW_PROTOCOL = 1`, with envelope prefix `AWS_STUDIO_DATABASE_V1:`\n- **`frontend-release.json`.**\n- **`/// @access` syntax:** `database/access-syntax`.\n- **Prisma markers and snapshots.**\n- **Studio state:** `operations.sqlite` and the `sql-operations` records.\n- **The project record** (D11).\n- **CLI command names and the starter's npm scripts:** for example `deploy:resources` and `db:migrate:cloud`.\n- **Public entry points:** the `exports` field of `packages/aws-studio/package.json`. It has 105 today, and the plan narrows them (D14).\n\n**What happens next.** Every \"change before 1.0\" entry becomes a work item in the final plan.",
+      "do": "Write `aws-studio/REFACTOR-FREEZE-LIST.md`. Seed it from the Step 5 captures (their\n`resources` and `outputs` fields) and the Step 20 map. Cover these categories:\n\n1. Tag, metadata and context keys, and the owner value (Step 17)\n2. Stack role names\n3. Construct and logical IDs of stateful resources: the RDS instance, user pool, buckets, secrets and log groups\n4. Output names and export names\n5. Descriptors: `framework:task-launch:v1`, and the planned `framework:frontend-release:v1`\n6. Setting environment names: `FRONTEND_URL`, `COGNITO_*`, `DATABASE_*`, `LOCAL_*` and the rest\n7. Project paths Studio and the tools read (from Step 20)\n8. Review and receipt formats: `graphql-chain.review.json`, Contract Chain proofs, `DATABASE_REVIEW_PROTOCOL` and the database review envelope\n9. `frontend-release.json`\n10. The `/// @access(...)` syntax\n11. The Prisma marker and snapshot layout\n12. Studio state files: `operations.sqlite` and `sql-operations` records\n13. The `package.json` record\n14. CLI command names and the npm scripts in the starter's `package.json`\n15. Public API entry points\n\nFor each entry, record the current value and whether to keep or change it before 1.0. Sign off on the name-independent entries. List each naming-dependent entry as pending Step 22, then commit the freeze list.",
+      "doneWhen": "The freeze list is committed, its name-independent entries are signed off, and any naming-dependent entries are flagged for Step 22.",
+      "technical": "**Where each category lives:**\n\n- **Tag keys and owner value:** `src/deploy/identity.ts`.\n- **Stack roles:** the stack IDs `${deployment}-<Role>`, for example `AsynchronousLambdaFunctionsStack`.\n- **Logical IDs of stateful resources:** the `resources` field of the Step 5 captures.\n- **Outputs and exports:** the `outputs` field of the captures. Explicit `exportName`s:\n\n  | Where | Count |\n  | --- | --- |\n  | Starter: website stack | 5 |\n  | Starter: Cognito stack | 3 |\n  | Starter: RDS stack | 1 |\n  | Starter: reference example stack | 5 |\n  | Package: replay stack | 4 |\n  | Package: framework-cloud | 2 |\n  | Package: HTTP API stack | 1 |\n  | Package: private hosted zones | 1 |\n\n- **Descriptors:** `framework:task-launch:v1:<target>`, and the planned `framework:frontend-release:v1`.\n- **Setting env names:** listed in reference R7.\n- **Paths:** from Step 20.\n- **Review formats:**\n  - `graphql-chain.review.json`\n  - the Contract Chain proofs\n  - `DATABASE_REVIEW_PROTOCOL = 1`, with envelope prefix `AWS_STUDIO_DATABASE_V1:`\n- **`frontend-release.json`.**\n- **`/// @access` syntax:** `database/access-syntax`.\n- **Prisma markers and snapshots.**\n- **Studio state:** `operations.sqlite` and the `sql-operations` records.\n- **The project record** (D11).\n- **CLI command names and the starter's npm scripts:** for example `deploy:resources` and `db:migrate:cloud`.\n- **Public entry points:** the `exports` field of `packages/aws-studio/package.json`. It has 105 today, and the plan narrows them (D14).\n\n**What happens next.** Every \"change before 1.0\" entry becomes a work item in the final plan.",
       "results": {
         "fields": [
           {
@@ -1235,6 +1177,64 @@
       }
     },
     {
+      "number": 22,
+      "title": "Finalize the product, package and CLI names",
+      "gate": true,
+      "done": false,
+      "status": "not started",
+      "objective": "Choose the final product name, npm package name and command-line name, and make sure you're allowed to use them.",
+      "why": "- The package and command names end up in every user's project code. Renaming after release means changing every project.\n- \"AWS\" is Amazon's trademark, and Amazon already sells \"AWS App Studio\". You need to know you're allowed to use the name.\n- Baseline work uses the working name. Final names are needed for the public contract and the planning handoff.",
+      "references": "See [R7](REFACTOR-READINESS-REFERENCE.md#r7-persisted-identifiers-and-names) and\n[R20 D10](REFACTOR-READINESS-REFERENCE.md#r20-decision-register).",
+      "do": "1. List the candidate names.\n2. For each, check:\n   - npm availability: `npm view <name>` returns 404 when the name is free. Consider a scope you control, such as `@yourscope/<name>`.\n   - GitHub organization and repository names\n   - domains\n   - trademark clearance, including AWS naming guidance if a candidate uses the AWS mark\n3. Decide each of these:\n   - display name\n   - npm package name\n   - CLI binary name\n   - `package.json` record key (today `awsStudio`)\n   - prefix for new environment variables (today `AWS_STUDIO_*` and `FRAMEWORK_*`)\n   - Studio state directory (today `.cache/framework-studio/`, already brand-neutral)\n4. Resolve pending naming entries from Step 17 and sign off the corresponding entries in the Step 21 freeze list. Record the final values in both steps and commit the completed freeze list.\n5. Record the six decisions and clearance evidence. Include the code rename in the refactor plan before building the public release candidate for qualification. While a decision or clearance is pending, set Status to `blocked` and record what would resolve it.",
+      "doneWhen": "All six names and their clearance are recorded, and the naming-dependent entries in the namespace decision and committed freeze list are signed off.",
+      "technical": "**Where the name persists:**\n\n- **Imports:** in every project, for example `aws-studio/config` and `aws-studio/runtime/*`.\n- **CLI binary:** `aws-studio` (the `bin` field in `packages/aws-studio/package.json`). It's also used in the starter's npm scripts.\n- **Project record:** the `package.json` key `awsStudio` (decision D11).\n- **Environment variables:** the `AWS_STUDIO_*` prefix.\n- **Studio state directory:** `.cache/framework-studio/`. This one is already brand-neutral.\n\n**Infrastructure identifiers already avoid the brand.** They use the `framework:` key family (`packages/aws-studio/src/deploy/identity.ts`). Step 17 identifies the one brand-like value left there.\n\n**Display name versus package name.** The display name appears only in Studio's UI and the docs, so it's cheap to change later. The package and CLI names are not.\n\n**Publishing.** 1.0 distributes the framework as a vendored `file:` tgz (D27). Still pick a package name you could publish to npm later.\n\n**A tag-prefix rule.** AWS reserves tag keys that start with `aws:`.",
+      "results": {
+        "fields": [
+          {
+            "label": "Date",
+            "value": ""
+          },
+          {
+            "label": "Display name",
+            "value": ""
+          },
+          {
+            "label": "npm package name",
+            "value": ""
+          },
+          {
+            "label": "CLI name",
+            "value": ""
+          },
+          {
+            "label": "package.json record key",
+            "value": ""
+          },
+          {
+            "label": "Environment variable prefix for new framework variables",
+            "value": ""
+          },
+          {
+            "label": "Studio state directory",
+            "value": ""
+          },
+          {
+            "label": "Clearance source (no confidential details)",
+            "value": ""
+          },
+          {
+            "label": "Decisions or deviations",
+            "value": ""
+          },
+          {
+            "label": "Follow-ups",
+            "value": ""
+          }
+        ],
+        "table": null
+      }
+    },
+    {
       "number": 23,
       "title": "Final readiness review and handoff",
       "gate": false,
@@ -1243,9 +1243,9 @@
       "objective": "Check that everything is finished, then generate the prompt for the final plan.",
       "why": "- The prompt generator turns your answers into the prompt for the final plan.\n- Gaps here become guesses there.",
       "references": "",
-      "do": "1. Check that every step has a Status. Gate steps 3, 8, 15, 16, 18 and 22 must be `done` or `changed`.\n2. List any bug fixes made to frozen files under Step 2's freeze.\n3. Remove any private data that slipped into the checklist.\n4. Commit `REFACTOR-READINESS-CHECKLIST.json` and the files from Steps 21 and 22.\n5. Run the prompt generator from the workspace root by giving an agent the contents of `aws-studio/DISTRIBUTION-PLAN-PROMPT-GENERATOR.md` as its whole prompt. It writes `aws-studio/DISTRIBUTION-PLAN-PROMPT.md`.\n6. Read the generated prompt. Then run it in Plan Mode.",
+      "do": "1. Check that every step has a Status. Gate steps 7, 14, 15, 17, 21 and 22 must be `done` or `changed`.\n2. List any bug fixes made to frozen files under Step 2's freeze.\n3. Remove any private data that slipped into the checklist.\n4. Commit `REFACTOR-READINESS-CHECKLIST.json` and the coupling map from Step 20 and the completed freeze list from Steps 21 and 22.\n5. Run the prompt generator from the workspace root by giving an agent the contents of `aws-studio/DISTRIBUTION-PLAN-PROMPT-GENERATOR.md` as its whole prompt. It writes `aws-studio/DISTRIBUTION-PLAN-PROMPT.md`.\n6. Read the generated prompt. Then run it in Plan Mode.",
       "doneWhen": "`DISTRIBUTION-PLAN-PROMPT.md` exists and you've read it.",
-      "technical": "**What `DISTRIBUTION-PLAN-PROMPT-GENERATOR.md` reads:**\n\n- this JSON: steps, statuses, results, grounding, and any text you edited\n- `REFACTOR-FREEZE-LIST.md` and `REFACTOR-COUPLING-MAP.md`\n- the reference file and the ADRs\n- git history since the baseline tags\n\n**What it does:**\n\n1. **Checks the gate steps** (3, 8, 15, 16, 18 and 22) for status `done` or `changed`. If any isn't, it writes a NOT READY report instead of the prompt.\n2. **Maps your answers onto decisions** D01 to D49.\n3. **Re-checks 18 facts** in the code for drift.\n4. **Writes `aws-studio/DISTRIBUTION-PLAN-PROMPT.md`.**\n\nRun that output alone, in Plan Mode. It treats any step text you edited as the step's current intent.",
+      "technical": "**What `DISTRIBUTION-PLAN-PROMPT-GENERATOR.md` reads:**\n\n- this JSON: steps, statuses, results, grounding, and any text you edited\n- `REFACTOR-FREEZE-LIST.md` and `REFACTOR-COUPLING-MAP.md`\n- the reference file and the ADRs\n- git history since the baseline tags\n\n**What it does:**\n\n1. **Checks the gate steps** (7, 14, 15, 17, 21 and 22) for status `done` or `changed`. If any isn't, it writes a NOT READY report instead of the prompt.\n2. **Maps your answers onto decisions** D01 to D49.\n3. **Re-checks 18 facts** in the code for drift.\n4. **Writes `aws-studio/DISTRIBUTION-PLAN-PROMPT.md`.**\n\nRun that output alone, in Plan Mode. It treats any step text you edited as the step's current intent.",
       "results": {
         "fields": [
           {
@@ -1253,7 +1253,7 @@
             "value": ""
           },
           {
-            "label": "Gate steps status (3, 8, 15, 16, 18, 22)",
+            "label": "Gate steps status (7, 14, 15, 17, 21, 22)",
             "value": ""
           },
           {
