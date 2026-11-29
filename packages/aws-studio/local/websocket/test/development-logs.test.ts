@@ -8,7 +8,8 @@ import {
   type DevelopmentObservation,
 } from "aws-studio/development-logs";
 import type { LocalLambdaExecutor } from "aws-studio/local";
-import { createLocalWebSocketRuntime } from "../src/index";
+import { defineFrameworkConfig, type LambdaTarget } from "aws-studio/config";
+import { createLocalWebSocketRuntime, localWebSocketGateways } from "../src/index";
 
 async function listen(server: Server): Promise<string> {
   server.listen(0, "127.0.0.1");
@@ -35,6 +36,76 @@ async function connect(
   await once(socket, "open");
   return socket;
 }
+
+test("named WebSocket routes and authorization stay scoped to their gateway", async () => {
+  const invoked: string[] = [];
+  const executor = {
+    async invoke(target: string, event: { requestContext: { apiId: string } }) {
+      invoked.push(target);
+      if (target === "lambda:named-authorizer")
+        return { policyDocument: { Statement: [{ Effect: "Allow" }] } };
+      return { statusCode: 200, body: `${event.requestContext.apiId}:${target}` };
+    },
+  } as unknown as LocalLambdaExecutor;
+  const runtime = createLocalWebSocketRuntime({
+    executor,
+    routes: { ping: "lambda:default-ping" },
+    gateways: new Map([["events", { routes: { ping: "lambda:named-ping" }, authorizerTarget: "lambda:named-authorizer" }]]),
+    browserOrigins: ["http://localhost:3000"],
+  });
+  try {
+    const url = await listen(runtime.server);
+    await assert.rejects(connect(`${url}/__gateway/missing`), /404/);
+    const ping = async (endpoint: string) => {
+      const socket = await connect(endpoint);
+      try {
+        const reply = once(socket, "message");
+        socket.send(JSON.stringify({ action: "ping" }));
+        return String((await reply)[0]);
+      } finally { socket.terminate(); }
+    };
+    assert.equal(await ping(url), "local:lambda:default-ping");
+    assert.equal(await ping(`${url}/__gateway/events`), "events:lambda:named-ping");
+    assert.deepEqual(invoked, ["lambda:default-ping", "lambda:named-authorizer", "lambda:named-ping"]);
+  } finally { await runtime.close(); }
+});
+
+test("removed and production-only WebSocket gateways refuse local upgrades", async () => {
+  const config = defineFrameworkConfig({
+    defaults: { lambda: {
+      architecture: "arm64", runtime: "nodejs24", packaging: "zip", memorySize: 128, timeoutSeconds: 10,
+      bundling: { minify: true, sourceMap: true },
+    } },
+    apiGateways: {
+      websocket: false,
+      remote: { protocol: "websocket", deploy: "cloud-only" },
+      nearby: { protocol: "websocket", deploy: "local-only" },
+    },
+    http: {}, events: {}, services: {},
+    webSocket: {
+      "$connect": { directory: "compute/websocket/default-connect" },
+      "remote-connect": { gateway: "remote", route: "$connect", directory: "compute/websocket/remote-connect" },
+      "nearby-connect": { gateway: "nearby", route: "$connect", directory: "compute/websocket/nearby-connect" },
+    },
+  });
+  const invoked: LambdaTarget[] = [];
+  const executor = {
+    async invoke(target: LambdaTarget) { invoked.push(target); return { statusCode: 200 }; },
+  } as unknown as LocalLambdaExecutor;
+  const runtime = createLocalWebSocketRuntime({
+    ...localWebSocketGateways(config),
+    executor,
+    browserOrigins: ["http://localhost:3000"],
+  });
+  try {
+    const url = await listen(runtime.server);
+    await assert.rejects(connect(url), /404/);
+    await assert.rejects(connect(`${url}/__gateway/remote`), /404/);
+    const socket = await connect(`${url}/__gateway/nearby`);
+    socket.terminate();
+    assert.deepEqual(invoked, ["lambda:nearby-connect"]);
+  } finally { await runtime.close(); }
+});
 
 test("WebSocket evidence joins handshake, concurrent messages, pushes and disconnect without credentials", async () => {
   const events: DevelopmentObservation[] = [];

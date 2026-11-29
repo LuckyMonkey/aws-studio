@@ -64,7 +64,10 @@ test("reviewed private-zone creation, editing, VPC sharing, records and removal 
   assert.equal(zone?.records.find(record => record.id === "api")?.target.kind, "ecs-internal-alb");
   assert.equal(zone?.localStatus, "unsupported");
   assert.deepEqual(zone?.vpcIds, ["application", "dns-secondary"]);
-  await assert.rejects(editor.planBatch([{ kind: "removeNetwork", network: "dns-secondary" }], current().revision), /referenced/);
+  const blocked = await editor.planBatch([{ kind: "removeNetwork", network: "dns-secondary" }], current().revision);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.removalIssues?.join(" ") ?? "", /referenced/);
+  await assert.rejects(editor.applyBatch(blocked.planId), /Fix the rejected settings/);
   const file = path.join(fixture.root, "framework-config/private-dns/fixture-internal.ts");
   assert.match(readFileSync(file, "utf8"), /definePrivateHostedZone/);
   assert.doesNotMatch(readFileSync(file, "utf8"), /127\.0\.0\.1|localhost|host\.docker/);

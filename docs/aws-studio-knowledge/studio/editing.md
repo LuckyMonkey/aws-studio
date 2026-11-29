@@ -114,9 +114,11 @@ Every workload role exposes Deploy, including event Lambdas and agent tools. The
 bounded token/condition source writer validates both graphs, applies and restores exact
 bytes. Tool Inherit follows exposing gateways; explicit overrides still satisfy invocation
 edges. Event changes also control native AWS trigger attachment on the next deployment.
-Catalog entries, stack members, HTTP/WebSocket gateway infrastructure, databases, network fixtures and
-islands show their deployment owner and navigation to owner controls instead of a second
-independent flag. Environment mappings explain that files supply inputs rather than deploy.
+App-owned HTTP, WebSocket and AgentCore gateways have their own Deploy control. Local
+and production route availability also depends on the connected workload. Implicit
+gateways follow their legacy defaults until declared. Catalog entries, stack members,
+databases, network fixtures and islands show their deployment owner and link to its
+controls. Environment mappings explain how files supply inputs.
 
 Inputs distinguish a public **Source parameter** from an **Environment parameter** through
 **Link to .env file** in creation and the Inspector. `input.value(...)` stores a non-secret
@@ -503,9 +505,13 @@ cannot be restored, reports `unconfirmed` and preserves later edits.
 
 Use [extensions](../guides/extensions.md) for new fields. Tests: [plan](../../../client-app/test/plan.test.ts), [splice](../../../client-app/test/splice.test.ts), [transaction](../../../client-app/test/transaction.test.ts), [draft](../../../client-app/test/draft.test.ts), [draft UI](../../../client-app/test/draft-ui.test.ts), and feature-specific creation/trigger/resource suites. Assert refusal causes zero writes and rollback preserves unrelated changes.
 
-Typed VPC removal and managed database settings reuse this batch journal, including
-post-apply semantic checks, guarded guarded rollback. VPC removal rescans source
-consumers immediately before writing. `ManagedDatabaseInspector.tsx` joins local PostgreSQL
+Standalone workload, gateway and VPC removal reviews return a refused batch when a
+source restriction prevents planning a diff. The review lists the issues and disables
+Apply. Closing it clears the refused removal from the draft. The same batch guards
+reject applying or exporting that plan on the server. Typed VPC removal and managed
+database settings reuse the batch journal, including post-apply semantic checks and
+guarded rollback. VPC removal rescans source consumers immediately before writing.
+`ManagedDatabaseInspector.tsx` joins local PostgreSQL
 and production RDS, showing independent data, connection paths, the VPC home and consumers.
 Policy edits target literal settings. A separate typed `databasePlacement` operation
 coordinates the database declaration and the union of normalized database consumers in

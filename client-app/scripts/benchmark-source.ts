@@ -92,7 +92,7 @@ async function main() {
       ["small Lambda property", [field]],
       ["add environment mapping", [{ kind: "connection", target: "lambda:graphql-api", connection: "resource", destination: "resource:langgraph.modelProvider", variable: "JOB4_PUBLIC_SETTING", enabled: true }]],
       ["add scoped IAM grant", [{ kind: "connection", target: "lambda:graphql-api", connection: "grant", destination: "resource:referenceExamples.documentsBucket", grant: "grantRead", scope: "job4/*", enabled: true }]],
-      ["create HTTP Lambda", [{ kind: "create", request: readCreationRequest({ kind: "function", ...creationDefaults("function"), id: "job4-probe", category: "http", path: "/job4-probe", method: "GET", auth: false }) }]],
+      ["create HTTP Lambda", [{ kind: "create", request: readCreationRequest({ kind: "function", ...creationDefaults("function"), id: "job4-probe", category: "http", gateway: "gateway:http", path: "/job4-probe", method: "GET", auth: false }) }]],
       ["multi-resource edit", [field, { kind: "field", intent: { target: "lambda:python-example", field: "lambda.memorySize", value: 768 } }]],
       ["description only", [{ kind: "description", entity: "lambda:graphql-api", value: "Job 4 benchmark" }]],
     ];

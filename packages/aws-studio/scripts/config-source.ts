@@ -29,6 +29,7 @@ const CHECKED_SECTIONS = [
   "tools",
   "agents",
   "gateways",
+  "apiGateways",
 ] as const;
 
 export type CheckedSection = (typeof CHECKED_SECTIONS)[number];
@@ -328,7 +329,7 @@ export function locateConfigSource(
   const source = new ConfigSource(host, repositoryRoot);
   const problems: string[] = [];
   const sections: Record<CheckedSection, LocatedSectionEntry[]> = {
-    http: [], webSocket: [], events: [], services: [], tasks: [], workflows: [], tools: [], agents: [], gateways: [],
+    http: [], webSocket: [], events: [], services: [], tasks: [], workflows: [], tools: [], agents: [], gateways: [], apiGateways: [],
   };
   const properties: Record<string, LocatedConfigProperty> = {};
   const networks: (LocatedConfigProperty & { id: string; exportName: string })[] = [];

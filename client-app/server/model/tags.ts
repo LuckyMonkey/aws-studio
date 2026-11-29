@@ -1,4 +1,5 @@
 import { isCdkResource, isCdkResourceGroup, isFrameworkDatabase, isResourceReference, type FrameworkConfig, type NormalizedTarget } from "aws-studio/config";
+import { apiGatewayId, apiGatewayStack } from "../../shared/gateways";
 import type { ModeModel, ModelRoute, TagFacts } from "../../shared/model";
 
 type Tags = Readonly<Record<string, string>>;
@@ -38,6 +39,13 @@ export function projectTagging(config: FrameworkConfig, targets: readonly Normal
   for (const [id, gateway] of Object.entries(config.gateways ?? {})) {
     const entity = `gateway:agentcore:${id}`;
     result[entity] = tagFacts(entity, gateway.tags, { kind: "owned", note: "Applied to this AgentCore Gateway and its owned, taggable supporting resources." });
+  }
+  for (const [key, gateway] of Object.entries(config.apiGateways ?? {})) {
+    if (gateway === false) continue;
+    const entity = apiGatewayId(gateway.protocol, key);
+    const stackName = apiGatewayStack(gateway.protocol);
+    const stackTags = config.stackTags?.[stackName]?.tags;
+    result[entity] = tagFacts(entity, gateway.tags, { kind: "owned", note: "Applied to this API Gateway and its owned, taggable supporting resources." }, stackTags ? { entity: `framework-stack:${stackName}`, tags: stackTags } : undefined);
   }
   for (const route of routes) result[route.id] = tagFacts(route.id, {}, { kind: "logical", note: "Routes have no independently taggable AWS resource. Tags follow the workload declaration." }, { entity: route.target, tags: result[route.target]?.effective ?? {} });
   for (const network of config.networks ?? []) {

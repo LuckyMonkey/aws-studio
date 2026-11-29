@@ -16,6 +16,7 @@ import {
 import {
   AuthUnavailableError,
   getAuthenticatedHttpSession,
+  type HttpAuthSessionInput,
 } from "aws-studio/runtime/auth";
 import invokeLambdaFunction, { LAMBDA_PAYLOAD_LIMIT_BYTES } from "./invokeLambdaFunction";
 import forwardToContainer from "./proxyToContainer";
@@ -34,9 +35,10 @@ function internalServerError(res: express.Response): void {
   if (!res.headersSent) res.status(500).json({ message: "Internal Server Error" });
 }
 
-async function getRequestSession(req: express.Request) {
+async function getRequestSession(req: express.Request, cognito?: HttpAuthSessionInput["cognito"]) {
   return getAuthenticatedHttpSession({
     authorizationHeader: req.header("authorization"),
+    cognito,
   });
 }
 
@@ -80,11 +82,12 @@ export function registerLambdaRoute(
   route: HttpRouteDefinition,
   target: LambdaTarget,
   executor: LocalLambdaExecutor,
+  cognito?: HttpAuthSessionInput["cognito"],
 ): void {
   app.all(
     route.path,
     (req, _res, next) => {
-      if (routeAllowsMethod(route, req.method)) setHttpDevelopmentRoute(req, `route:http:${route.path}`);
+      if (routeAllowsMethod(route, req.method)) setHttpDevelopmentRoute(req, `route:http:${route.gateway ? `${route.gateway}:` : ""}${route.path}`);
       next();
     },
     // The body reaches the handler as bytes, exactly as API Gateway passes it:
@@ -96,7 +99,7 @@ export function registerLambdaRoute(
       observeHttpDevelopment(req, "http.route.matched", { route: route.path, method: req.method, target });
       let session: Awaited<ReturnType<typeof getRequestSession>> | undefined;
       try {
-        session = route.auth === true ? await getRequestSession(req) : undefined;
+        session = route.auth === true ? await getRequestSession(req, cognito) : undefined;
       } catch (error) {
         observeHttpDevelopment(req, "http.authorization.failed", { error: developmentError(error) }, { outcome: "unavailable", level: "error" });
         if (error instanceof AuthUnavailableError) {
@@ -123,6 +126,7 @@ export function registerLambdaRoute(
             executor.invoke(target, event, { observation: requestDevelopmentCorrelation(req) }) as Promise<LambdaInvocationResult>,
           {
             target,
+            apiId: route.gateway,
             requestId: requestDevelopmentCorrelation(req).requestId,
             authorizerJwtClaims: session?.payload ?? undefined,
             routeKey: `${req.method.toUpperCase()} ${route.path}`,
@@ -143,6 +147,7 @@ export function registerServiceRoute(
   app: express.Express,
   route: HttpRouteDefinition,
   registry: LocalServiceRegistry,
+  cognito?: HttpAuthSessionInput["cognito"],
 ): void {
   if (route.type !== "service") {
     throw new Error(`Expected a service target, received "${route.type}:${route.target}".`);
@@ -152,7 +157,7 @@ export function registerServiceRoute(
   app.use(mountPath, async (req, res, next) => {
     if (handledPreflightOrPassedOn(route, req, res, next)) return;
 
-    setHttpDevelopmentRoute(req, `route:service:${route.path}`);
+    setHttpDevelopmentRoute(req, `route:service:${route.gateway ? `${route.gateway}:` : ""}${route.path}`);
     observeHttpDevelopment(req, "http.route.matched", { route: route.path, method: req.method, target: `service:${route.target}` });
     const serviceUrl = registry.getEndpoint(route.target);
     if (!serviceUrl) {
@@ -165,7 +170,7 @@ export function registerServiceRoute(
     }
 
     try {
-      const session = route.auth === true ? await getRequestSession(req) : undefined;
+      const session = route.auth === true ? await getRequestSession(req, cognito) : undefined;
       if (route.auth === true && !session) {
         observeHttpDevelopment(req, "http.authorization.denied", { target: `service:${route.target}` }, { outcome: "denied", level: "warn" });
         unauthorized(res);

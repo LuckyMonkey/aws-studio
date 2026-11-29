@@ -94,6 +94,11 @@ list. Multiple agents can share one gateway; a tool can appear in several gatewa
 tool ID appears once and routes through the first selected gateway that exposes it, so
 Studio provides Move up/down controls alongside gateway selections.
 
+An AgentCore tool Lambda's **Settings** tab lists its gateways and can add or remove
+the Lambda from an editable tool list. Reviewing removal of an AgentCore gateway
+also prunes it from the ordered selections of connected agents. Agent and tool
+implementations remain in the project, and source validation checks consumers.
+
 `agents.<id>.tools` is no longer accepted. Move that list into a gateway declaration and
 replace it with `gateways: ["<gateway-id>"]`. To preserve a previously deployed gateway,
 set the new gateway's `cloud.constructId` to the old agent's construct ID and compare

@@ -1,16 +1,28 @@
 import type { DraftEdit } from "./api";
 
-export type GatewayOperation = Extract<DraftEdit, { kind: "agentGateways" | "gatewayTools" | "gatewayDeploy" | "removeGateway" }>;
-export const isGatewayOperation = (kind: string): boolean => ["agentGateways", "gatewayTools", "gatewayDeploy", "removeGateway"].includes(kind);
+export type GatewayOperation = Extract<DraftEdit, { kind: "agentGateways" | "gatewayTools" | "gatewayDeploy" | "gatewayAuthorization" | "removeGateway" | "removeGatewayRoute" }>;
+export const isGatewayOperation = (kind: string): boolean => ["agentGateways", "gatewayTools", "gatewayDeploy", "gatewayAuthorization", "removeGateway", "removeGatewayRoute"].includes(kind);
+const apiGateway = /^gateway:(?:http|websocket)(?::[a-z][a-z0-9-]*)?$/;
+const agentGateway = /^gateway:agentcore:[A-Za-z][A-Za-z0-9_-]*$/;
 /** Bounded source intent. Runtime endpoints and IAM policies are derived, never supplied by the browser. */
 export function readGatewayOperation(raw: unknown): GatewayOperation {
-  const fail = (): never => { throw new Error("Choose a declared AgentCore gateway operation with distinct literal identifiers."); };
+  const fail = (): never => { throw new Error("Choose a declared gateway operation with valid identifiers."); };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail();
   const item = raw as Record<string, unknown>;
   if (typeof item.kind !== "string" || !isGatewayOperation(item.kind)) return fail();
+  if (item.kind === "gatewayAuthorization") {
+    if (Object.keys(item).length !== 3 || typeof item.gateway !== "string" || item.gateway.length > 300 || !apiGateway.test(item.gateway) || typeof item.enabled !== "boolean") return fail();
+    return { kind: item.kind, gateway: item.gateway, enabled: item.enabled };
+  }
+  if (item.kind === "removeGatewayRoute") {
+    if (Object.keys(item).length !== 3 || typeof item.gateway !== "string" || item.gateway.length > 300 || !apiGateway.test(item.gateway)
+      || typeof item.route !== "string" || item.route.length > 500 || !/^route:(?:http|ws):[^\s\0]+$/.test(item.route)) return fail();
+    return { kind: item.kind, gateway: item.gateway, route: item.route };
+  }
   const allowed = item.kind === "agentGateways" ? ["kind", "target", "gateways"] : item.kind === "gatewayTools" ? ["kind", "gateway", "tools"] : item.kind === "gatewayDeploy" ? ["kind", "gateway", "value"] : ["kind", "gateway"];
   if (Object.keys(item).some(key => !allowed.includes(key))) return fail();
-  if (item.kind === "agentGateways" ? typeof item.target !== "string" || !/^agent:[A-Za-z][A-Za-z0-9_-]*$/.test(item.target) : typeof item.gateway !== "string" || item.gateway.length > 300 || !/^gateway:agentcore:[A-Za-z][A-Za-z0-9_-]*$/.test(item.gateway)) return fail();
+  if (item.kind === "agentGateways" ? typeof item.target !== "string" || !/^agent:[A-Za-z][A-Za-z0-9_-]*$/.test(item.target)
+    : typeof item.gateway !== "string" || item.gateway.length > 300 || !(agentGateway.test(item.gateway) || item.kind !== "gatewayTools" && apiGateway.test(item.gateway))) return fail();
   if (item.kind === "agentGateways" || item.kind === "gatewayTools") {
     const list = item[item.kind === "agentGateways" ? "gateways" : "tools"];
     if (!Array.isArray(list) || list.length > 50 || list.some(value => typeof value !== "string" || value.length > 200 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) || new Set(list).size !== list.length) return fail();

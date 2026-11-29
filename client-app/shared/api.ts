@@ -41,7 +41,9 @@ export type DraftEdit =
   | { readonly kind: "agentGateways"; readonly target: string; readonly gateways: readonly string[] }
   | { readonly kind: "gatewayTools"; readonly gateway: string; readonly tools: readonly string[] }
   | { readonly kind: "gatewayDeploy"; readonly gateway: string; readonly value: DeployValue }
+  | { readonly kind: "gatewayAuthorization"; readonly gateway: string; readonly enabled: boolean }
   | { readonly kind: "removeGateway"; readonly gateway: string }
+  | { readonly kind: "removeGatewayRoute"; readonly gateway: string; readonly route: string }
   | import("./private-dns").PrivateZoneEdit
   | { readonly kind: "rename"; readonly entity: string; readonly name: string }
   | { readonly kind: "displayName"; readonly entity: string; readonly value: string | null }
@@ -73,6 +75,8 @@ export type DraftEdit =
 
 export interface BatchPlanResponse {
   readonly activatesDependencies?: true;
+  /** Source-level blockers found before a standalone removal could produce a diff. */
+  readonly removalIssues?: readonly string[];
   readonly rename?: import("./naming").RenameSummary;
   readonly renameIssues?: readonly import("./naming").RenameIssue[];
   /** Preview only. Clients remap live selection after confirmed application. */

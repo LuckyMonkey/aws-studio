@@ -1,7 +1,7 @@
 import { failureLocation } from "./failure-location";
-import { gatewayModels } from "../../shared/gateways";
+import { apiGatewayId, apiGatewayStack, gatewayModels, type ModelApiGateway } from "../../shared/gateways";
 import {
-  isFrameworkDatabase, databaseSettings, deployKey, deployLanes, DEPLOY_SETTINGS, type DeployInputs,
+  isFrameworkDatabase, databaseSettings, deployKey, deployLanes, DEPLOY_SETTINGS, apiGatewayDeclaration, apiGatewayEnabled, getWebSocketRoutesIn, type DeployInputs,
   WORKFLOW_REFERENCE,
   createTargetAvailability,
   endpointServices,
@@ -111,7 +111,7 @@ export function targetLanes(config: FrameworkConfig, target: NormalizedTarget, o
     dev: view.deployed(target.kind, target.id, "dev", { inputs: devInputs }),
     prod: view.deployed(target.kind, target.id, "prod", { inputs: prodInputs }),
   };
-  const webSocketNote = WEB_SOCKET_ROLES.has(target.role) ? "A production deployment builds its framework-managed API Gateway; in development local-ws-dev-server runs this handler under Compose. It follows its own deployment setting." : undefined;
+  const webSocketNote = WEB_SOCKET_ROLES.has(target.role) ? "A WebSocket gateway can invoke this handler in production. In development local-ws-dev-server runs it under Compose. It follows its own deployment setting." : undefined;
   if (target.role === "tool" && declaration?.deploy === undefined) {
     const gateways = Object.entries(config.gateways ?? {})
       .filter(([, gateway]) => gateway.tools?.includes(target.id))
@@ -502,10 +502,15 @@ function edgesOf(
         add("usesGateway", target.reference, `gateway:agentcore:${gateway}`, { provenance: "declared", label: "AgentCore Gateway", detail: "The framework supplies the IAM invocation grant and FRAMEWORK_AGENTCORE_ADAPTER connection metadata." });
       }
     }
-    if (target.cloud.manageConnections) add("manageConnections", target.reference, "gateway:websocket", {
-      provenance: "derived", label: "Manage WebSocket connections",
-      detail: "cloud.manageConnections grants access to the declared API and stage.",
-    });
+    if (target.cloud.manageConnections) {
+      const gateways = target.role === "http" ? config.apiGateways?.websocket === false ? [] : ["gateway:websocket"] : new Set(routes
+        .filter(route => route.kind === "webSocket" && route.target === target.reference)
+        .map(route => route.gateway ?? "gateway:websocket"));
+      for (const gateway of gateways) add("manageConnections", target.reference, gateway, {
+        provenance: "derived", label: "Manage WebSocket connections",
+        detail: "cloud.manageConnections grants access to the declared API and stage.",
+      });
+    }
     if (target.kind === "workflow") {
       const verbs = new Map<string, Set<string>>();
       const steps = new Map<string, Extract<ModelEdge["permissionContext"], { kind: "step" }>>();
@@ -551,10 +556,12 @@ function routesOf(config: FrameworkConfig): ModelRoute[] {
   for (const route of normalized.http) {
     const kind = route.type === "lambda" ? "http" : "service";
     routes.push({
-      id: `route:${kind}:${route.path}`,
+      id: `route:${kind}:${route.gateway ? `${route.gateway}:` : ""}${route.path}`,
+      ...(route.gateway ? { gateway: apiGatewayId("http", route.gateway) } : {}),
       kind,
       path: route.path,
-      browserPath: route.path === "/" ? "/api" : `/api${route.path.endsWith("/*") ? route.path.slice(0, -2) : route.path}`,
+      browserPath: (route.gateway ? `/__gateway/${route.gateway}` : "/api")
+        + (route.path === "/" ? "" : route.path.replace(/\/\*$/, "")),
       methods: route.methods === "*" ? "*" : [...route.methods],
       auth: route.auth === true,
       target: `${route.type}:${route.target}`,
@@ -562,13 +569,15 @@ function routesOf(config: FrameworkConfig): ModelRoute[] {
     });
   }
   for (const route of normalized.webSocket) {
+    const authorizer = apiGatewayDeclaration(config, route.gateway ?? "websocket")?.authorization === false ? undefined : route.authorizer;
     routes.push({
-      id: `route:ws:${route.routeKey}`,
+      id: `route:ws:${route.gateway ? `${route.gateway}:` : ""}${route.routeKey}`,
+      ...(route.gateway ? { gateway: apiGatewayId("websocket", route.gateway) } : {}),
       kind: "webSocket",
       path: route.routeKey,
-      auth: route.authorizer !== undefined,
+      auth: authorizer !== undefined,
       target: route.target,
-      ...(route.authorizer ? { authorizer: route.authorizer } : {}),
+      ...(authorizer ? { authorizer } : {}),
       origin: route.origin,
     });
   }
@@ -721,12 +730,61 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
   const normalized = normalizeFrameworkConfig(config);
   const linkedCallbacks = new Set(targets.flatMap(target => target.kind === "workflow" ? target.workflow.integrations.filter(use => use.reference.resource).map(use => integrationKey(use.reference)) : []));
   const projectedTargets = targets.map(target => targetModel(config, target, options, availability, normalized.triggers, linkedCallbacks));
+  const apiGateways = gatewayModels(routes, projectedTargets).filter(gateway =>
+    gateway.protocol !== "agentcore" && config.apiGateways?.[gateway.protocol] === undefined);
+  const explicitGateways: ModelApiGateway[] = [];
+  for (const [key, declaration] of Object.entries(config.apiGateways ?? {})) {
+    if (declaration === false) continue;
+    const protocol = declaration.protocol;
+    const id = apiGatewayId(protocol, key);
+    const selected = routes.filter(route => route.gateway === id || (key === protocol && !route.gateway
+      && (protocol === "http" ? route.kind === "http" || route.kind === "service" : route.kind === "webSocket")));
+    const deploy = declaration.deploy ?? "both";
+    const condition = typeof deploy === "string" ? undefined : deploy.when;
+    const local = apiGatewayEnabled(config, key, "local", options.inputs?.dev ?? "unconditioned");
+    const cloudAvailable = (mode: "dev" | "prod") => {
+      const inputs = options.inputs?.[mode] ?? "unconditioned";
+      return apiGatewayEnabled(config, key, "cloud", inputs)
+        && (key !== "websocket" || Object.keys(getWebSocketRoutesIn(config, "cloud", inputs, key)).length > 0);
+    };
+    const authorizerResource = declaration.protocol === "http" ? resourceId(declaration.authorizer.userPoolId.path) : undefined;
+    const authorizer = protocol === "websocket"
+      ? normalized.webSocket.find(route => (route.gateway ?? "websocket") === key && route.routeKey === "$connect")?.authorizer
+      : undefined;
+    if (declaration.protocol === "http") readPaths.push(declaration.authorizer.userPoolId.path, declaration.authorizer.userPoolClientId.path);
+    if (condition) {
+      const input = resourceId(condition.resource.path);
+      edges.push({ id: `deployWhen:${id}:${input}`, from: input, to: id, relation: "deployWhen", label: "deploys when input matches", provenance: "declared" });
+      readPaths.push(condition.resource.path);
+    }
+    explicitGateways.push({
+      id, protocol, title: key === protocol ? protocol === "http" ? "HTTP API" : "WebSocket API" : key,
+      origin: `apiGateways[${JSON.stringify(key)}]`,
+      stackResource: `framework-stack:${apiGatewayStack(protocol, key)}`,
+      lanes: {
+        deploy: typeof deploy === "string" ? deploy : "both",
+        origin: declaration.deploy === undefined ? "default" : "declared",
+        local, cloud: cloudAvailable(options.mode), dev: false, prod: cloudAvailable("prod"),
+        ...(condition ? { when: { resource: resourceId(condition.resource.path), equals: condition.equals, ...(options.outcomes?.[deployKey(deploy)] ?? { dev: "unset" as const, prod: "unset" as const }) } } : {}),
+      },
+      routes: selected.map(route => route.id),
+      authorizer, authorizerResource,
+      ...(authorizer || authorizerResource ? { authorizationEnabled: declaration.authorization !== false } : {}),
+    });
+  }
   return {
     mode: options.mode,
     tagging: projectTagging(config, targets, routes),
     ownership: projectDeclaredOwnership(config, targets),
+    ...(config.userPool ? {
+      cognitoAuthorizerResource: resourceId(config.userPool.userPoolId.path),
+      cognitoAuthorizerReferences: {
+        userPoolId: sourceReferencePath(config.userPool.userPoolId),
+        userPoolClientId: sourceReferencePath(config.userPool.userPoolClientId),
+      },
+    } : {}),
     deployChoices: Object.fromEntries([...new Set(targets.map(target => target.role))].map(role => [role, Object.fromEntries(DEPLOY_SETTINGS.map(setting => [setting, deployLanes(role, setting)]))])) as ModeModel["deployChoices"],
-    gateways: [...gatewayModels(routes, projectedTargets), ...getGateways(config).map(gateway => {
+    gateways: [...apiGateways, ...explicitGateways, ...getGateways(config).map(gateway => {
       const local = getLocalGateways(config, options.inputs?.dev).some(item => item.id === gateway.id);
       const dev = getCloudGateways(config, "dev", options.inputs?.dev).some(item => item.id === gateway.id);
       const prod = getCloudGateways(config, "prod", options.inputs?.prod).some(item => item.id === gateway.id);
@@ -775,6 +833,10 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
     diagnostics,
     evaluatedInMs,
   };
+}
+
+function sourceReferencePath(reference: { readonly path: readonly string[]; readonly attribute?: string }): readonly string[] {
+  return reference.attribute ? [...reference.path, reference.attribute] : reference.path;
 }
 
 /** A model for a config that could not be loaded at all. */

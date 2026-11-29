@@ -3,6 +3,7 @@ import { TextInput } from "../ui/FormControls";
 
 import { useId } from "react";
 import type { ModelRoute, ModelTarget } from "../../shared/model";
+import { sourceEditBlocked } from "../editing-state";
 import { useStudio } from "../studio";
 import { InspectorSection } from "./InspectorUI";
 
@@ -13,6 +14,9 @@ function HttpRouteRow({ route }: { readonly route: ModelRoute }) {
   const entry = draftState.entries.find(
     (entry) => entry.kind === "route" && entry.route === route.id,
   );
+  const removing = draftState.entries.some(entry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "removeGatewayRoute" && entry.operation.route === route.id);
+  const prefix = route.path === "/" ? route.browserPath ?? "/api"
+    : route.browserPath?.endsWith(route.path) ? route.browserPath.slice(0, -route.path.length) : "/api";
   return (
     <div className={inspectorFieldClasses} data-slot="http-route-editor">
       <label
@@ -29,11 +33,11 @@ function HttpRouteRow({ route }: { readonly route: ModelRoute }) {
           onChange={(event) => draft.setRoute(route.id, event.target.value)}
           spellCheck={false}
           aria-invalid={!!entry?.error}
-          disabled={!!draftState.busy || live.evaluating || model.stale}
+          disabled={removing || sourceEditBlocked({ draftState, draft, model, live })}
         />
       </label>
       <p id={`${id}-path`} className={inspectorNoteClasses}>
-        Browser path: <code>/api{value}</code>
+        Browser path: <code>{`${prefix}${value === "/" ? "" : value}`}</code>
         {entry ? " · Unsaved change" : ""}
       </p>
       {entry?.error ? (

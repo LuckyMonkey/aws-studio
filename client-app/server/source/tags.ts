@@ -54,8 +54,8 @@ export function locateTagSites(root: string, model: ModeModel, files: SourceFile
   const located = context?.located ?? locateConfigSource(path.join(root, "framework.config.ts"), { repositoryRoot: root, host: files.host() });
   const route = model.routes.find(route => route.id === entity);
   const target = model.targets.find(target => target.ref === (route?.target ?? entity));
-  const gateway = model.gateways?.find(gateway => gateway.id === entity && gateway.protocol === "agentcore");
-  const origins = target?.origins ?? (gateway?.protocol === "agentcore" ? [gateway.origin] : undefined);
+  const gateway = model.gateways?.find(gateway => gateway.id === entity);
+  const origins = target?.origins ?? (gateway?.origin ? [gateway.origin] : undefined);
   if (origins) return origins.map(origin => {
     const parsed = parseOrigin(origin);
     const entry = parsed && parsed.section !== "defaults" ? located.sections[parsed.section].find(entry => entry.key === parsed.key) : undefined;

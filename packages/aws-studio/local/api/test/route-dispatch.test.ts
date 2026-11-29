@@ -1,4 +1,5 @@
 import { applicationVpc as fixtureVpc } from "../../../../../scripts/test-project-declarations";
+import { startTestCognito, TEST_POOL } from "../../../test/support/cognito";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
@@ -256,6 +257,43 @@ test("keeps auth on the binding that declares it", async () => {
     // A declared path still answers preflight without authenticating it.
     assert.equal((await fetch(`${url}/secret`, { method: "OPTIONS" })).status, 204);
   });
+});
+
+test("a named HTTP gateway verifies its Cognito client for a shared route path", async () => {
+  const cognito = await startTestCognito();
+  const invocations: Invocation[] = [];
+  const executor = {
+    async invoke(target: LambdaTarget, event: APIGatewayProxyEventV2) {
+      invocations.push({ target, event });
+      return { statusCode: 200 };
+    },
+  } as unknown as LocalLambdaExecutor;
+  const route = getAllHttpRoutes(config).find(route => route.path === "/secret")!;
+  const defaultApi = express();
+  const namedApi = express();
+  registerLambdaRoute(defaultApi, route, "lambda:default", executor);
+  registerLambdaRoute(namedApi, { ...route, gateway: "reports" }, "lambda:reports", executor,
+    () => ({ userPoolId: TEST_POOL.userPoolId, userPoolClientId: "another-client" }));
+  const app = express();
+  app.use("/api", defaultApi);
+  app.use("/__gateway/reports", namedApi);
+  const server = createServer(app);
+  try {
+    const url = await listen(server);
+    const regular = { authorization: `Bearer ${await cognito.idToken("fixture-user")}` };
+    const reports = { authorization: `Bearer ${await cognito.otherClientIdToken("fixture-user")}` };
+    assert.equal((await fetch(`${url}/api/secret`, { headers: regular })).status, 200);
+    assert.equal((await fetch(`${url}/api/secret`, { headers: reports })).status, 401);
+    assert.equal((await fetch(`${url}/__gateway/reports/secret`, { headers: regular })).status, 401);
+    assert.equal((await fetch(`${url}/__gateway/reports/secret`, { headers: reports })).status, 200);
+    assert.deepEqual(invocations.map(({ target, event }) => [target, event.requestContext.apiId, event.rawPath]), [
+      ["lambda:default", "local", "/secret"],
+      ["lambda:reports", "reports", "/secret"],
+    ]);
+  } finally {
+    await close(server);
+    cognito.restore();
+  }
 });
 
 test("a declared service without an upstream answers 502 without any snapshot", async () => {

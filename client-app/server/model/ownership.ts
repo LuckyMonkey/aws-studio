@@ -2,7 +2,7 @@ import { isCdkResource, isCdkResourceGroup, isFrameworkDatabase, isResourceRefer
 import { CLIENT_ENVIRONMENT_ID } from "../../shared/client-environment";
 import { FRAMEWORK_INPUT_GROUPS } from "../../shared/deployment-inputs";
 import { networkFixtureIds } from "../../shared/descriptions";
-import { gatewaysOf } from "../../shared/gateways";
+import { apiGatewayId, gatewaysOf } from "../../shared/gateways";
 import { AUTHENTICATION_STACK_FILE } from "../../shared/integrations";
 import type { ModeModel, ModelResource, OwnershipFacts } from "../../shared/model";
 
@@ -16,6 +16,7 @@ export function projectDeclaredOwnership(config: FrameworkConfig, targets: reado
   const result: Record<string, OwnershipFacts> = {};
   for (const target of targets) result[target.reference] = recorded(target.managedBy);
   for (const [id, gateway] of Object.entries(config.gateways ?? {})) result[`gateway:agentcore:${id}`] = recorded(gateway.managedBy);
+  for (const [id, gateway] of Object.entries(config.apiGateways ?? {})) if (gateway !== false) result[apiGatewayId(gateway.protocol, id)] = recorded(gateway.managedBy);
   for (const network of config.networks ?? []) result[`island:vpc:${network.id}`] = recorded(network.managedBy);
   if (isFrameworkDatabase(config.database)) result[`database:${config.database.id}`] = recorded(config.database.managedBy);
   const visit = (group: Record<string, unknown>, prefix: readonly string[]): void => {

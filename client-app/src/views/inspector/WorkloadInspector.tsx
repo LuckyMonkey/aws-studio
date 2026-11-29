@@ -13,6 +13,7 @@ import type {
   ModelWorkflow,
   Placement,
 } from "../../../shared/model";
+import { gatewaysOf } from "../../../shared/gateways";
 import { removalForConnection } from "../../access";
 import { drawnAs } from "../../drawn-as";
 import { sourceEditBlocked } from "../../editing-state";
@@ -29,6 +30,7 @@ import { BooleanField, FieldRow } from "../FieldRow";
 import { HttpRoutes } from "../HttpRoutes";
 import { IssueNotice } from "../IssueNotice";
 import { DottedName, FormGroup, InspectorDisclosure, InspectorKind } from "../InspectorUI";
+import { LambdaGatewayBindings } from "../LambdaGatewayBindings";
 import { PlacementControl, placementEditable } from "../NetworkControls";
 import { RouteStatus } from "../RouteStatus";
 import { OwnershipStatus } from "../ResourceStatus";
@@ -198,8 +200,7 @@ function Steps(props: { readonly workflow: ModelWorkflow }) {
   };
   visit(props.workflow.root as StepNode, 0);
   return (
-    <section className={inspectorSectionClasses}>
-      <h3 className="mt-0 mb-3 text-label font-semibold text-balance">Steps</h3>
+    <InspectorDisclosure title="Steps">
       <ul className="list-none m-0 p-0 text-caption" data-slot="steps">
         {rows.map(({ depth, node }) => (
           <li className="py-0.5 px-0" key={node.id} style={{ paddingLeft: depth * 14 }}>
@@ -213,7 +214,7 @@ function Steps(props: { readonly workflow: ModelWorkflow }) {
       <p className="mt-0 mb-2 text-caption text-graphite">
         State names are what the local runner's history and Step Functions call each step.
       </p>
-    </section>
+    </InspectorDisclosure>
   );
 }
 
@@ -246,15 +247,23 @@ export function TargetView(props: { readonly target: ModelTarget }) {
         (settingOrder.indexOf(a.field) < 0 ? 99 : settingOrder.indexOf(a.field)) -
         (settingOrder.indexOf(b.field) < 0 ? 99 : settingOrder.indexOf(b.field)),
     );
-  const routeIds = new Set(model.routes.filter((route) => route.kind === "http" && route.target === target.ref && target.kind === "lambda").map((route) => route.id));
-  const hasHttpSettings = routeIds.size > 0 || facts.some((fact) => fact.field === "http.auth");
+  const routes = target.kind === "lambda" ? model.routes.filter(route => route.target === target.ref) : [];
+  const routeIds = new Set(routes.map(route => route.id));
+  const hasHttpSettings = routes.some(route => route.kind === "http") || facts.some((fact) => fact.field === "http.auth");
+  const toolGateways = target.role === "tool"
+    ? new Set<string>(gatewaysOf(model).filter(gateway => gateway.protocol === "agentcore" && gateway.tools.includes(target.id)).map(gateway => gateway.id))
+    : undefined;
   const hasReplay = facts.some((fact) => fact.field === "events.localReplay");
   const settingChanges = draftState.entries.filter(
     (entry) => (entry.kind === "field" && entry.intent.target === target.ref) ||
       (entry.kind === "operation" && entry.operation.kind === "deploy" && entry.operation.target === target.ref) ||
       (entry.kind === "route" && routeIds.has(entry.route)) ||
       (entry.kind === "placement" && entry.edit.target === target.ref) ||
-      (entry.kind === "gatewayConfiguration" && entry.operation.kind === "agentGateways" && entry.operation.target === target.ref),
+      (entry.kind === "gatewayConfiguration" && (
+        entry.operation.kind === "agentGateways" && entry.operation.target === target.ref
+          || entry.operation.kind === "removeGatewayRoute" && routeIds.has(entry.operation.route)
+          || entry.operation.kind === "gatewayTools" && toolGateways && (toolGateways.has(entry.operation.gateway) || entry.operation.tools.includes(target.id))
+      )),
   );
   const buildChanges = draftState.entries.filter((entry) => entry.kind === "field" && entry.intent.target === target.ref && buildFields.has(entry.intent.field));
   return (
@@ -286,6 +295,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
       >
         <TargetDeploymentControls target={target} />
         {target.kind === "agent" ? <FormGroup title="AgentCore gateways"><AgentGatewayBindings target={target} /></FormGroup> : null}
+        {target.kind === "lambda" ? <LambdaGatewayBindings target={target} /> : null}
         {hasHttpSettings ? (
           <FormGroup title="HTTP routing and access">
             <div className="min-w-0">

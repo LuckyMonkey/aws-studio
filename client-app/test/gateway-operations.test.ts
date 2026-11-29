@@ -6,9 +6,10 @@ import { defineFrameworkConfig, defineInputs, input, stack, cdk, type FrameworkC
 import { readDraftEdits } from "../server/server";
 import { planGatewayOperation } from "../server/edits/gateways";
 import { projectModel } from "../server/model/project";
+import { withOwnership } from "../server/model/ownership";
 import { buildSourceIndex } from "../server/source";
 import { withConnectionEvidence } from "../server/source/evidence";
-import { planCreation } from "../server/edits/creation";
+import { creationCapability, planCreation } from "../server/edits/creation";
 import { readCreationRequest } from "../shared/creation";
 import { readGatewayOperation } from "../shared/gateway-operations";
 import type { StudioState } from "../server/snapshot";
@@ -102,10 +103,14 @@ test("literal Gateway source lists expose editability and source evidence; order
   } finally { current.dispose(); }
 });
 
-test("Gateway removal checks consumers; list writers reject computed, commented and missing references", () => {
+test("Gateway removal prunes consumers and list writers reject computed, commented and missing references", () => {
   const current = fixture();
   try {
-    assert.throws(() => planGatewayOperation(current.root, current.state, { kind: "removeGateway", gateway: "gateway:agentcore:primary" }, new Map()), /Disconnect agents/);
+    const cascade = new Map<string, string>();
+    planGatewayOperation(current.root, current.state, { kind: "removeGateway", gateway: "gateway:agentcore:primary" }, cascade);
+    assert.match(cascade.get(path.join(current.root, "framework-config/workloads/agents.ts"))!, /gateways: \["secondary"\]/);
+    assert.doesNotMatch(cascade.get(path.join(current.root, "framework-config/workloads/gateways.ts"))!, /primary:/);
+    assert.ok(!cascade.has(path.join(current.root, "framework-config/workloads/tools.ts")));
     const changes = new Map<string, string>();
     planGatewayOperation(current.root, current.state, { kind: "removeGateway", gateway: "gateway:agentcore:empty" }, changes);
     assert.ok(!changes.get(path.join(current.root, "framework-config/workloads/gateways.ts"))!.includes("empty:"));
@@ -127,5 +132,85 @@ test("Gateway creation reuses section registration and never scaffolds Lambda or
     assert.match(proposal.overrides.get(path.join(current.root, "framework-config/workloads/gateways.ts"))!, /["']?new-gateway["']?:/);
     assert.ok([...proposal.overrides.keys()].every(file => path.relative(current.root, file).split(path.sep)[0] === "framework-config"));
     assert.ok(![...proposal.overrides.keys()].some(file => /(?:[\\/]compute[\\/]|\.env\.)/.test(file)));
+    const tool = planCreation(current.root, current.state, readCreationRequest({
+      kind: "tool", id: "next-tool", implementation: "existing", auth: false, gateway: "gateway:agentcore:primary",
+    }));
+    assert.deepEqual(tool.expected.gatewayTool, { gateway: "gateway:agentcore:primary", tool: "next-tool" });
+    assert.match(tool.overrides.get(path.join(current.root, "framework-config/workloads/gateways.ts"))!, /primary: \{ tools: \["first","next-tool"\]/);
+    assert.match(tool.overrides.get(path.join(current.root, "framework-config/workloads/tools.ts"))!, /["']next-tool["']:/);
+  } finally { current.dispose(); }
+});
+
+test("Application APIs scope Lambda route review and detachment to one gateway", () => {
+  const current = fixture();
+  try {
+    const inputs = defineInputs({ pool: input.value("pool"), client: input.value("client") });
+    const authorizer = { userPoolId: inputs.pool, userPoolClientId: inputs.client };
+    const config = fixtureConfig({
+      inputs,
+      userPool: authorizer,
+      apiGateways: { http: { protocol: "http", authorizer }, reports: { protocol: "http", authorizer }, messages: { protocol: "websocket" } },
+      http: [
+        { "/report": { directory: "compute/http/main", methods: ["GET"] } },
+        { "/named": { directory: "compute/http/named", methods: ["GET"], route: "/report", gateway: "reports" } },
+      ],
+    });
+    current.write("framework-config/inputs.ts", 'import { defineInputs, input } from "aws-studio/config"; export const resources = defineInputs({ pool: input.value("pool"), client: input.value("client") });');
+    current.write("framework-config/workloads/http.ts", 'export const http = { "/report": { directory: "compute/http/main", methods: ["GET"] }, "/named": { directory: "compute/http/named", methods: ["GET"], route: "/report", gateway: "reports" } };');
+    current.write("framework-config/workloads/api-gateways.ts", 'import { resources } from "../inputs"; export const apiGateways = { http: { protocol: "http", authorizer: { userPoolId: resources.pool, userPoolClientId: resources.client } }, reports: { protocol: "http", authorizer: { userPoolId: resources.pool, userPoolClientId: resources.client } }, messages: { protocol: "websocket" } };');
+    const rootConfig = path.join(current.root, "framework.config.ts");
+    current.write("framework.config.ts", 'import { http } from "./framework-config/workloads/http";\nimport { apiGateways } from "./framework-config/workloads/api-gateways";\n' + readFileSync(rootConfig, "utf8").replace("http: []", "http: [http], apiGateways: [apiGateways]"));
+    const models = { dev: withOwnership(projectModel(config, { mode: "dev" })), prod: withOwnership(projectModel(config, { mode: "prod" })) };
+    const built = buildSourceIndex(current.root, models.dev);
+    const state = { ...current.state, built, snapshot: { ...current.state.snapshot, models, source: built.index } };
+    const named = "gateway:http:reports";
+    const route = "route:http:reports:/report";
+    const projected = models.prod.gateways?.find(gateway => gateway.id === named);
+    assert.deepEqual(projected?.protocol === "http" && projected.routes, [route]);
+    assert.equal(models.prod.cognitoAuthorizerResource, "resource:pool");
+
+    const request = readCreationRequest({ kind: "function", id: "unbound", category: "http", gateway: "", auth: false, implementation: "existing" });
+    assert.equal(creationCapability(request)?.feature, "application-api-gateways");
+    const unbound = planCreation(current.root, state, request);
+    const httpFile = path.join(current.root, "framework-config/workloads/http.ts");
+    assert.match(unbound.overrides.get(httpFile)!, /route: false/);
+    assert.deepEqual(unbound.expected.routes, []);
+    assert.throws(() => planCreation(current.root, state, { ...request, gateway: "gateway:websocket:messages", path: "/report" } as typeof request), /selected function category/);
+    const gateway = planCreation(current.root, state, readCreationRequest({ kind: "gateway", protocol: "http", id: "new-api", authorizerResource: "resource:pool" }));
+    assert.match(gateway.overrides.get(path.join(current.root, "framework-config/workloads/api-gateways.ts"))!, /userPoolId: resources\["pool"\],\s*userPoolClientId: resources\["client"\]/);
+    assert.deepEqual(gateway.expected.gateways, ["gateway:http:new-api"]);
+
+    const edit = { kind: "removeGatewayRoute", route, gateway: named } as const;
+    assert.deepEqual(readDraftEdits([edit]), [edit]);
+    assert.throws(() => planGatewayOperation(current.root, state, { ...edit, gateway: "gateway:http" }, new Map()), /application-owned gateway/);
+    const detached = new Map<string, string>();
+    planGatewayOperation(current.root, state, edit, detached);
+    assert.match(detached.get(httpFile)!, /"\/named": \{ directory: "compute\/http\/named", methods: \["GET"\], route: false \}/);
+    assert.match(detached.get(httpFile)!, /"\/report": \{ directory: "compute\/http\/main", methods: \["GET"\] \}/);
+    assert.match(readFileSync(httpFile, "utf8"), /route: "\/report"/);
+    const authorization = { kind: "gatewayAuthorization", gateway: named, enabled: false } as const;
+    assert.deepEqual(readDraftEdits([authorization]), [authorization]);
+    const apiFile = path.join(current.root, "framework-config/workloads/api-gateways.ts");
+    const settings = new Map<string, string>();
+    planGatewayOperation(current.root, state, authorization, settings);
+    planGatewayOperation(current.root, state, { kind: "gatewayDeploy", gateway: named, value: "local-only" }, settings);
+    assert.match(settings.get(apiFile)!, /authorization: false, deploy: "local-only"/);
+    assert.match(settings.get(apiFile)!, /resources\.pool/);
+    const removed = new Map<string, string>();
+    planGatewayOperation(current.root, state, { kind: "removeGateway", gateway: "gateway:http" }, removed);
+    assert.match(removed.get(apiFile)!, /http: false/);
+    assert.match(removed.get(httpFile)!, /"\/report": \{ directory: "compute\/http\/main", methods: \["GET"\], route: false \}/);
+    assert.match(removed.get(httpFile)!, /gateway: "reports"/);
+
+    for (const [file, text] of removed) writeFileSync(file, text);
+    const restoredConfig = fixtureConfig({ inputs, userPool: authorizer, apiGateways: { ...config.apiGateways, http: false }, http: {
+      ...config.http, "/report": { ...config.http["/report"]!, route: false },
+    } });
+    const after = { dev: withOwnership(projectModel(restoredConfig, { mode: "dev" })), prod: withOwnership(projectModel(restoredConfig, { mode: "prod" })) };
+    const afterIndex = buildSourceIndex(current.root, after.dev);
+    const afterState = { ...state, built: afterIndex, snapshot: { ...state.snapshot, models: after, source: afterIndex.index } };
+    const replacement = planCreation(current.root, afterState, readCreationRequest({ kind: "gateway", protocol: "http", id: "http", authorizerResource: "resource:pool" }));
+    assert.match(replacement.overrides.get(apiFile)!, /http: \{ protocol: "http", authorizer:/);
+    assert.ok(!replacement.overrides.has(httpFile), "recreating the default does not reinstate pruned routes");
   } finally { current.dispose(); }
 });

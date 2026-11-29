@@ -14,9 +14,9 @@ export const CREATION_KINDS = ["function", "stack", "vpc", "workflow", "service"
 export type CreationKind = typeof CREATION_KINDS[number];
 export type CreationDeploy = "both" | "local-only" | "cloud-only" | "none";
 /** A guarded handshake constrains newly created WebSocket handlers. */
-export function webSocketCreationCondition(models: readonly Pick<ModeModel, "routes" | "targets">[]): { readonly resource: string; readonly equals: string } | undefined {
+export function webSocketCreationCondition(models: readonly Pick<ModeModel, "routes" | "targets">[], gateway = "gateway:websocket"): { readonly resource: string; readonly equals: string } | undefined {
   const conditions = models.map(model => {
-    const connect = model.routes.find(route => route.kind === "webSocket" && route.path === "$connect");
+    const connect = model.routes.find(route => route.kind === "webSocket" && route.path === "$connect" && (route.gateway ?? "gateway:websocket") === gateway);
     return connect?.authorizer ? model.targets.find(target => target.ref === connect.target)?.lanes.when : undefined;
   });
   const condition = conditions.find(value => value !== undefined);
@@ -29,6 +29,7 @@ interface Binding { readonly bindingResource: string; readonly bindingVariable: 
 interface Lambda extends Named, Binding {
   readonly directory: string;
   readonly category: "event" | "http" | "webSocket";
+  readonly gateway?: string;
   readonly localReplay: boolean;
   readonly runtime: "nodejs24" | "nodejs22";
   readonly memory: number;
@@ -52,8 +53,8 @@ export type CreationRequest =
   | (Named & Binding & { readonly kind: "service"; readonly directory: string; readonly path: string; readonly port: number; readonly auth: boolean; readonly deploy: CreationDeploy; readonly cpu: number; readonly memory: number; readonly architecture: "arm64" | "x86_64"; readonly vpc: string; readonly subnet: "public" | "private" })
   | (Named & Binding & { readonly kind: "task"; readonly directory: string; readonly deploy: CreationDeploy; readonly cpu: number; readonly memory: number; readonly architecture: "arm64" | "x86_64"; readonly vpc: string; readonly subnet: "public" | "private" })
   | (Named & Binding & { readonly kind: "agent"; readonly directory: string; readonly starter: "echo" | "model"; readonly deploy: CreationDeploy; readonly auth: boolean; readonly path: string; readonly gateways: readonly string[] })
-  | (Named & { readonly kind: "gateway"; readonly tools: readonly string[]; readonly deploy: CreationDeploy })
-  | (Named & Binding & { readonly kind: "tool"; readonly directory: string; readonly auth: boolean; readonly deploy: CreationDeploy | "inherit" })
+  | (Named & { readonly kind: "gateway"; readonly protocol?: "http" | "websocket" | "agentcore"; readonly authorizerResource?: string; readonly tools: readonly string[]; readonly deploy: CreationDeploy })
+  | (Named & Binding & { readonly kind: "tool"; readonly directory: string; readonly auth: boolean; readonly deploy: CreationDeploy | "inherit"; readonly gateway?: string })
   | (Named & { readonly kind: "input"; readonly linkedToEnv?: boolean; readonly value?: string; readonly envName: string; readonly group: string; readonly required: boolean; readonly defaultValue: string; readonly choices: readonly string[]; readonly consumer: string; readonly consumerVariable: string })
   | (Named & { readonly kind: "secret"; readonly envName: string; readonly group: string; readonly required: boolean; readonly consumer: string; readonly consumerVariable: string });
 
@@ -76,10 +77,13 @@ const binding: CreationField[] = [
   { key: "bindingResource", label: "Catalog resource", initial: "", advanced: true, help: "Optional input or secret reference. Secrets use automatic framework delivery and permissions." },
   { key: "bindingVariable", label: "Consumer environment variable", initial: "", advanced: true },
 ];
-const lambda: CreationField[] = [id, description, tags, directory, implementation,
+const gateway: CreationField = { key: "gateway", label: "Gateway", initial: "", options: [] };
+const lambda: CreationField[] = [
   { key: "category", label: "Function category", initial: "event", options: ["event", "http", "webSocket"] },
+  gateway,
+  { key: "path", label: "Route path", initial: "" },
+  id, description, tags, directory, implementation,
   { key: "localReplay", label: "Local replay", initial: true, type: "boolean", help: "Capture supported AWS events for local execution. Turn off for functions that must return a synchronous result, such as workflow steps." },
-  { key: "path", label: "Route path or WebSocket key", initial: "", help: "HTTP paths begin with /. WebSocket routes use an action or $connect, $disconnect, $default." },
   { key: "method", label: "HTTP method", initial: "POST", options: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "*"] },
   { key: "head", label: "Also register HEAD", initial: false, type: "boolean", help: "Send GET and HEAD to the same handler. Review will include a framework upgrade if the project needs one." },
   { key: "auth", label: "Require a signed-in user (HTTP)", initial: true, type: "boolean" }, deploy,
@@ -115,8 +119,12 @@ export const CREATORS: Record<CreationKind, { readonly label: string; readonly h
   service: { label: "Container service", help: "Creates a Node HTTP service, Dockerfile and declaration. Local Compose is derived from the declaration. Cloud services incur ECS, load balancer and IPv4 charges after a separate deployment.", fields: [...container.map((field) => field.key === "deploy" ? { ...field, initial: "local-only" } : field), { key: "path", label: "Public mount", initial: "", help: "For example /reports/*; requests reach the service without this prefix." }, { key: "port", label: "Container port", initial: 5000, type: "number" }, { key: "auth", label: "Require a signed-in user", initial: true, type: "boolean" }] },
   task: { label: "Container task", help: "Creates a run-to-completion Node container reading FRAMEWORK_TASK_INPUT. Invoke it through a declared runsTask binding or workflow step; timeouts belong to the invocation.", fields: container },
   agent: { label: "Agent", help: "Creates a validated JSON agent. Echo runs without a model call or provider prerequisites; Model and tools uses shared provider configuration and incurs provider charges when invoked.", fields: [id, description, tags, directory, implementation, deploy, { key: "starter", label: "Starter behavior", initial: "echo", options: ["echo", "model"] }, { key: "auth", label: "Require a signed-in user", initial: true, type: "boolean" }, { key: "path", label: "Browser route (optional, authenticated agents)", initial: "" }, { key: "gateways", label: "AgentCore gateways", initial: "", type: "list" }, ...binding] },
-  gateway: { label: "AgentCore Gateway", help: "Create an IAM-protected AgentCore Gateway exposing selected Lambda tools. Empty gateways can be configured later. Runtime connection settings and invocation permissions are supplied automatically.", fields: [id, description, tags, deploy, { key: "tools", label: "Lambda tools", initial: "", type: "list" }] },
-  tool: { label: "Agent tool", help: "Creates a Lambda tool with a validated request/response contract. Inherit follows containing gateways; choose an explicit deployment to override it.", fields: [id, description, tags, directory, implementation, { ...deploy, initial: "inherit", options: ["inherit", ...deploy.options!] }, { key: "auth", label: "Act as the signed-in user", initial: true, type: "boolean" }, ...binding] },
+  gateway: { label: "API gateway", help: "Create an application-owned gateway. Add routes or Lambda tools from its inspector.", fields: [
+    { key: "protocol", label: "Type", initial: "agentcore", options: ["http", "websocket", "agentcore"] },
+    { key: "authorizerResource", label: "Cognito user pool", initial: "", options: [] },
+    id, description, tags, deploy, { key: "tools", label: "Lambda tools", initial: "", type: "list" },
+  ] },
+  tool: { label: "Agent tool", help: "Creates a Lambda tool with a validated request/response contract. Inherit follows containing gateways; choose an explicit deployment to override it.", fields: [gateway, id, description, tags, directory, implementation, { ...deploy, initial: "inherit", options: ["inherit", ...deploy.options!] }, { key: "auth", label: "Act as the signed-in user", initial: true, type: "boolean" }, ...binding] },
   input: { label: "Input parameter", help: "A standalone parameter stores its value in the declaration. Link to an environment file to read separate development and production values, with an optional default.", fields: [...input.slice(0, 3), { key: "linkedToEnv", label: "Link to .env file", initial: true, type: "boolean", help: "On reads a named environment variable. Off stores the non-secret value in this declaration." }, ...input.slice(3), { key: "defaultValue", label: "Default value (optional)", initial: "" }, { key: "value", label: "Value", initial: "", help: "A non-secret value saved in the input declaration." }, { key: "choices", label: "Allowed string values (comma-separated)", initial: "", type: "list", advanced: true }] },
   secret: { label: "Secret", help: "Declares a secret without a value. Use the protected environment-file Inspector to author values separately. AWS provisioning requires a separately authorized deployment.", fields: input },
 };
@@ -210,9 +218,20 @@ export function readCreationRequest(raw: unknown): CreationRequest {
     if (result.readPrefix && (!result.readBucketArn || /[*?\x00-\x1f\x7f]/.test(String(result.readPrefix)) || String(result.readPrefix).startsWith("/"))) return fail("readPrefix", "A prefix requires a bucket ARN and cannot contain wildcards or start with a slash.");
   }
   if ("bindingResource" in result && (!!result.bindingResource !== !!result.bindingVariable || (result.bindingVariable && !/^[A-Z][A-Z0-9_]*$/.test(String(result.bindingVariable))))) return fail("bindingVariable", "A resource binding needs a reference and an uppercase environment variable.");
-  if ((kind === "route" || kind === "function") && result.category !== "event") {
+  if (kind === "route" || kind === "function") {
+    // Older callers submit a route path without a gateway field. Keep their default
+    // gateway behavior while distinguishing the explicit unattached selection.
+    if (!Object.hasOwn(record, "gateway")) delete result.gateway;
+    if (kind === "route" && result.gateway === "") return fail("gateway", "Select a gateway for this route.");
+    if (result.gateway && result.category === "event") return fail("gateway", "Event functions use native triggers.");
+    if (result.gateway === "" && kind === "function") {
+      if (result.path || result.head) return fail("gateway", "Select a gateway to register a route.");
+    }
+  }
+  if ((kind === "route" || kind === "function") && result.category !== "event" && (kind === "route" || result.gateway !== "")) {
     if (result.category === "http" ? !/^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(String(result.path)) : !/^(?:\$(?:connect|disconnect|default)|[A-Za-z][A-Za-z0-9_-]*)$/.test(String(result.path))) return fail("path", "Enter a literal HTTP path or supported WebSocket route key.");
   }
+  if (kind === "gateway" && result.protocol === "http" && !result.authorizerResource) return fail("authorizerResource", "Select the application's Cognito user pool.");
   if (result.head && (result.category !== "http" || result.method !== "GET")) return fail("head", "Choose GET to register HEAD on the same HTTP route.");
   if (kind === "service" && !/^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*(?:\/\*)?$/.test(String(result.path))) return fail("path", "Use a literal mount such as /reports/*.");
   if (kind === "service" && Number(result.port) > 65535) return fail("port", "Use a port from 1 to 65535.");

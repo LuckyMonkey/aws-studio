@@ -2,8 +2,10 @@ import type { DeployLane } from "aws-studio/config";
 import type * as cdk from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import {
+  apiGatewayEnabled,
   getCloudTargets,
   getEventReplayManifest,
+  getWebSocketRoutesIn,
   validateFrameworkConfig,
   type CloudMode,
   type FrameworkConfig,
@@ -227,6 +229,8 @@ export interface FrameworkWorkloads {
   readonly privateHostedZones?: readonly PrivateHostedZoneStack[];
   readonly httpApi?: HttpApiGatewayStack;
   readonly webSocketApi?: WebSocketApiStack;
+  readonly httpApis: Readonly<Partial<Record<string, HttpApiGatewayStack>>>;
+  readonly webSocketApis: Readonly<Partial<Record<string, WebSocketApiStack>>>;
   readonly targets: FrameworkTargetRegistry;
   readonly skippedTargets: SkippedTargets;
 }
@@ -325,26 +329,40 @@ export function createFrameworkWorkloads(
   });
   const privateHostedZones = mode === "prod" ? (config.privateHostedZones ?? []).filter(zone => zone.enabled).map(zone => new PrivateHostedZoneStack(scope, stackId(zone.cloud.constructId), { env, declaration: zone, targets })) : [];
 
-  // A router with nothing to route is not built. In a dev deployment there are
-  // no HTTP handlers to point it at, which is the same reason the handlers
-  // themselves are absent rather than deployed behind no API.
-  const httpApi = mode === "prod"
-    ? new HttpApiGatewayStack(scope, stackId("HttpApiGatewayStack"), {
+  const httpApis: Record<string, HttpApiGatewayStack> = Object.create(null);
+  const webSocketApis: Record<string, WebSocketApiStack> = Object.create(null);
+
+  if (mode === "prod") {
+    const declarations = Object.entries(config.apiGateways ?? {});
+    const enabled = (key: string) => apiGatewayEnabled(config, key, "cloud", props.cloud.inputs);
+    const httpKeys = ["http", ...declarations.flatMap(([key, gateway]) => gateway && gateway.protocol === "http" && key !== "http" ? [key] : [])].filter(enabled);
+    for (const gateway of httpKeys) {
+      const name = gateway === "http" ? "HttpApiGatewayStack" : `HttpApiGatewayStack-${gateway}`;
+      const httpApi = new HttpApiGatewayStack(scope, stackId(name), {
         env, config, targets, inputs: props.cloud.inputs, frontendUrls: props.frontendUrls,
-        cognito: props.cognito,
-      })
-    : undefined;
-  if (httpHandlers) httpApi?.addStackDependency(httpHandlers);
-  if (services) httpApi?.addStackDependency(services);
-  for (const dependency of props.httpApiDependencies ?? []) {
-    httpApi?.addStackDependency(dependency);
+        cognito: props.cognito, gateway,
+      });
+      if (httpHandlers) httpApi.addStackDependency(httpHandlers);
+      if (services && gateway === "http") httpApi.addStackDependency(services);
+      for (const dependency of props.httpApiDependencies ?? []) httpApi.addStackDependency(dependency);
+      httpApis[gateway] = httpApi;
+    }
+
+    // Keep the built-in API coupled to its enabled routes so an existing
+    // application's WebSocket deployment condition continues to control it.
+    const webSocketKeys = declarations.flatMap(([key, gateway]) => gateway && gateway.protocol === "websocket" && key !== "websocket" && enabled(key) ? [key] : []);
+    if (Object.keys(getWebSocketRoutesIn(config, "cloud", props.cloud.inputs)).length > 0) webSocketKeys.unshift("websocket");
+    for (const gateway of webSocketKeys) {
+      const name = gateway === "websocket" ? "WebSocketApiStack" : `WebSocketApiStack-${gateway}`;
+      webSocketApis[gateway] = new WebSocketApiStack(scope, stackId(name), {
+        env, config, targets, mode, inputs: props.cloud.inputs, gateway,
+      });
+    }
   }
 
-  const webSocketApi = webSocketTargets.length > 0
-    ? new WebSocketApiStack(scope, stackId("WebSocketApiStack"), {
-        env, config, targets, mode, inputs: props.cloud.inputs,
-      })
-    : undefined;
-
-  return { httpHandlers, webSocketHandlers, services, httpApi, webSocketApi, targets, skippedTargets, ...(privateHostedZones.length ? { privateHostedZones } : {}) };
+  return {
+    httpHandlers, webSocketHandlers, services, targets, skippedTargets,
+    httpApi: httpApis.http, webSocketApi: webSocketApis.websocket, httpApis, webSocketApis,
+    ...(privateHostedZones.length ? { privateHostedZones } : {}),
+  };
 }

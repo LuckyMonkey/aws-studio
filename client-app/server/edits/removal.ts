@@ -22,6 +22,10 @@ export interface WorkloadRemovalPlan {
   readonly nativeTriggers: readonly string[];
 }
 
+export class WorkloadRemovalBlocked extends EditError {
+  constructor(readonly issues: readonly string[]) { super(422, issues.join(" ")); }
+}
+
 function writableDirectory(root: string, directory: string): string {
   return path.dirname(assertCreationFile(root, `${toRelative(root, directory)}/index.ts`));
 }
@@ -33,7 +37,7 @@ export function planWorkloadRemoval(root: string, state: StudioState, targetRef:
   if (!target) throw new EditError(404, "Select a declared workload to review removal.");
   if (targets.some(item => item.directory !== target.directory)) throw new EditError(422, "This workload uses different source folders by mode. Review its removal in source.");
   const links = workloadRemovalLinks(targetRef, models, state.snapshot.source.cdkLinks.edges);
-  if (links.blockers.size) throw new EditError(422, [...links.blockers.values()].join(" "));
+  if (links.blockers.size) throw new WorkloadRemovalBlocked([...new Set(links.blockers.values())]);
   for (const gateway of links.gateways) detachGatewayTool(root, state, gateway, target.id, overrides);
   const connectionSummaries = [
     ...[...links.gateways].sort().map(gateway => `Remove tool ${target.id} from AgentCore Gateway ${gateway.replace("gateway:agentcore:", "")}.`),

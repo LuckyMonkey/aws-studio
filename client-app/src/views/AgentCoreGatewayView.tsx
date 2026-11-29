@@ -1,14 +1,12 @@
 import { Trash2 } from "lucide-react";
 import { useId, useRef } from "react";
-import type { DeployValue } from "../../shared/api";
+import { isFrameworkManaged } from "../../shared/framework-management";
 import type { ModelGateway } from "../../shared/gateways";
 import { authorizationSummary } from "../../shared/permissions";
 import { accessDestination, accessOperation } from "../access";
-import { deploymentSettingLabel } from "../deployment";
 import { sourceEditBlocked } from "../editing-state";
 import { targetIcon } from "../icons";
 import {
-  inspectorActionGroupClasses,
   inspectorHeaderClasses,
   inspectorHelpClasses,
   inspectorIntroClasses,
@@ -20,13 +18,15 @@ import {
 import { useStudio } from "../studio";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
-import { Select, TextInput } from "../ui/FormControls";
+import { Select } from "../ui/FormControls";
 import { iconButtonClasses } from "../ui/IconButton";
 import { AuthorizationBadge } from "./Authorization";
 import { Description } from "./Description";
 import { useGatewayEnvironments } from "./Deployment";
 import { EntityIcon } from "./EntityIcon";
 import { EntityName } from "./EntityName";
+import { GatewayRemoval } from "./GatewayRemoval";
+import { GatewaySettings } from "./GatewaySettings";
 import { OwnershipStatus } from "./ResourceStatus";
 import { Ownership } from "./Ownership";
 import { InspectorDisclosure, InspectorKind, InspectorResourceRow } from "./InspectorUI";
@@ -37,62 +37,18 @@ import { Relations } from "./inspector/InspectorRelations";
 
 type AgentCoreGateway = Extract<ModelGateway, { protocol: "agentcore" }>;
 
-const deployHelp = "This gateway has its own deployment setting. Its tools inherit the union of their gateways’ lanes unless overridden.";
-
-function GatewayDeploy({ gateway, disabled }: { readonly gateway: AgentCoreGateway; readonly disabled: boolean }) {
-  const { draft, snapshot, model } = useStudio();
-  const id = useId();
-  const value = draft.gatewayDeploy(gateway.id);
-  const condition = typeof value === "string" ? undefined : value.when;
-  const inputs = snapshot.models.dev.resources.filter(input => input.kind === "input" && !input.absent && (input.fromEnv || input.authoredValue !== undefined) && snapshot.models.prod.resources.some(other => other.id === input.id && !other.absent));
-  const input = inputs.find(item => item.id === condition?.resource);
-  const stage = (next: DeployValue) => draft.setGatewayDeploy(gateway.id, next);
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" data-slot="gateway-deploy-control">
-    <div className={inspectorStackedFieldClasses}>
-      <label className={inspectorLabelClasses} htmlFor={id}>Deploy</label>
-      <Select id={id} value={condition ? "conditional" : String(value)} disabled={disabled} onChange={event => {
-        if (event.target.value === "conditional") {
-          const first = inputs[0];
-          if (first) stage({ when: { resource: first.id, equals: first.values?.[0] ?? "" } });
-        } else stage(event.target.value as DeployValue);
-      }}>
-        {["both", "local-only", "cloud-only", "none"].map(setting => <option key={setting} value={setting}>{deploymentSettingLabel(setting, model.deployChoices?.agent?.[setting])}</option>)}
-        <option value="conditional" disabled={!inputs.length}>Only when an input matches…</option>
-      </Select>
-      {condition ? null : <span className={inspectorHelpClasses}>{deployHelp}</span>}
-    </div>
-    {condition ? <>
-      <div className={inspectorStackedFieldClasses}>
-        <label className={inspectorLabelClasses} htmlFor={`${id}-input`}>Input parameter</label>
-        <Select id={`${id}-input`} disabled={disabled} value={condition.resource} onChange={event => {
-          const next = inputs.find(item => item.id === event.target.value)!;
-          stage({ when: { resource: next.id, equals: next.values?.[0] ?? "" } });
-        }}>{inputs.map(item => <option key={item.id} value={item.id}>{item.path.join(".")}</option>)}</Select>
-      </div>
-      <div className={inspectorStackedFieldClasses}>
-        <label className={inspectorLabelClasses} htmlFor={`${id}-equals`}>Equals</label>
-        {input?.values ? <Select id={`${id}-equals`} disabled={disabled} value={condition.equals} onChange={event => stage({ when: { ...condition, equals: event.target.value } })}>{input.values.map(value => <option key={value} value={value}>{value}</option>)}</Select>
-          : <TextInput id={`${id}-equals`} disabled={disabled} value={condition.equals} aria-invalid={!condition.equals.trim()} onChange={event => stage({ when: { ...condition, equals: event.target.value } })} />}
-      </div>
-      <p className={inspectorNoteClasses}>{deployHelp}</p>
-    </> : null}
-  </div>;
-}
-
 export function AgentCoreGatewayView({ gateway }: { readonly gateway: AgentCoreGateway }) {
   const { model, snapshot, draft, draftState, live, select, index } = useStudio();
   const id = useId();
   const picker = useRef<HTMLSelectElement>(null);
   const hover = useGatewayEnvironments(gateway);
-  const disabled = sourceEditBlocked({ draftState, draft, model, live }) || !snapshot.source.entities[gateway.id];
+  const changes = draftState.entries.filter(entry => entry.kind === "gatewayConfiguration" && "gateway" in entry.operation && entry.operation.gateway === gateway.id);
+  const disabled = sourceEditBlocked({ draftState, draft, model, live }) || !snapshot.source.entities[gateway.id] || isFrameworkManaged(model, gateway.id) || changes.some(entry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "removeGateway");
   const toolsFact = snapshot.source.editability[gateway.id]?.tools;
   const toolsDisabled = disabled || !!toolsFact && !["literal", "absent"].includes(toolsFact.kind);
-  const deployFact = snapshot.source.editability[gateway.id]?.deploy;
-  const deployDisabled = disabled || !!deployFact && !["literal", "absent", "condition"].includes(deployFact.kind);
   const tools = draft.gatewayTools(gateway.id);
   const candidates = [...new Map(Object.values(snapshot.models).flatMap(graph => graph.targets).filter(target => target.role === "tool").map(target => [target.id, target])).values()];
   const consumers = [...new Map(Object.values(snapshot.models).flatMap(graph => graph.targets).filter(target => target.compute.kind === "agent" && target.compute.gateways.includes(gateway.key)).map(target => [target.ref, target])).values()];
-  const changes = draftState.entries.filter(entry => entry.kind === "gatewayConfiguration" && "gateway" in entry.operation && entry.operation.gateway === gateway.id);
   const permissions = model.edges.filter(edge => edge.from === gateway.id || edge.to === gateway.id).filter(edge => edge.authorization);
   return <>
     <header className={inspectorHeaderClasses}>
@@ -131,9 +87,7 @@ export function AgentCoreGatewayView({ gateway }: { readonly gateway: AgentCoreG
         {toolsDisabled && !disabled ? <span className={inspectorHelpClasses}>This tool list is source-owned. Edit the declaration in your editor.</span> : null}
       </div>
     </InspectorDisclosure>
-    <InspectorDisclosure title="Settings" status={changes.some(entry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayDeploy") ? "modified" : undefined}>
-      <GatewayDeploy gateway={gateway} disabled={deployDisabled} />
-    </InspectorDisclosure>
+    <GatewaySettings gateway={gateway} disabled={disabled} />
     <InspectorDisclosure title="Incoming agents" count={consumers.length}>
       {consumers.length ? <ul className={inspectorRelationListClasses} data-slot="gateway-consumers">{consumers.map(agent => <InspectorResourceRow
         key={agent.ref}
@@ -161,12 +115,6 @@ export function AgentCoreGatewayView({ gateway }: { readonly gateway: AgentCoreG
       })}</ul>
     </InspectorDisclosure>
     <Relations id={gateway.id} />
-    <InspectorDisclosure title="Remove gateway">
-      <p className={inspectorIntroClasses}>{consumers.length ? "Disconnect all agents before removing this gateway." : "Review removal of this gateway declaration. Attached Lambda implementations remain available."}</p>
-      <div className={inspectorActionGroupClasses}>
-        <button className={buttonClasses({ variant: "quiet" })} disabled={disabled || draft.dirty || !!consumers.length} onClick={() => draft.removeGateway(gateway.id)}>Review gateway removal</button>
-        <p className={inspectorNoteClasses}>Apply saves source. Deployed resources change only after a separate deployment.</p>
-      </div>
-    </InspectorDisclosure>
+    <GatewayRemoval gateway={gateway} />
   </>;
 }

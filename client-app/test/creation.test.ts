@@ -43,6 +43,8 @@ after(async () => { await builder?.dispose(); if (fixture) rmSync(fixture, { rec
 // Add only fields the selected discriminant accepts: the HTTP parser rejects extras.
 function valid(kind: CreationKind, extra: Record<string, unknown> = {}) {
   const defaults = creationDefaults(kind);
+  const category = extra.category ?? defaults.category;
+  if (kind === "route") defaults.gateway = category === "webSocket" ? "gateway:websocket" : "gateway:http";
   return readCreationRequest({ kind, ...defaults, ...("id" in defaults ? { id: ["input", "secret", "stack"].includes(kind) ? "studioExample" : `studio-${kind}` } : {}), ...("envName" in defaults ? { envName: "STUDIO_EXAMPLE" } : {}), ...(kind === "stack" ? { className: "StudioExampleStack" } : {}), ...(kind === "route" ? { path: "/studio-example" } : {}), ...(["service", "task"].includes(kind) ? { vpc: "application" } : {}), ...(kind === "service" ? { path: "/studio-example/*" } : {}), ...(kind === "vpc" ? { cidr: "10.42.0.0/16" } : {}), ...extra });
 }
 const state = () => builder.current!;

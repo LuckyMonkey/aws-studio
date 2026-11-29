@@ -1,20 +1,27 @@
-import { localDeployInputs } from "aws-studio/config/source";
+import { frameworkRepositoryRoot, loadFrameworkConfig, localDeployInputs } from "aws-studio/config/source";
 import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import {
+  apiGatewayDeclaration,
+  apiGatewayEnabled,
   getAllHttpRoutes,
   getAgentBrowserRoutes,
   getDeclaredHttpMethods,
   getHttpRoutes,
   getLocalTargets,
+  isResourceValueReference,
+  resourceAttributeKey,
+  resolveResourceFromEnv,
   toTargetReference,
   validateFrameworkConfig,
+  type FrameworkUserPool,
   type LambdaTarget,
+  type ResourceReference,
 } from "aws-studio/config";
-import { LocalLambdaExecutor, LocalServiceRegistry } from "aws-studio/local";
+import { LocalLambdaExecutor, LocalServiceRegistry, readAuthoredLocalInputs, readLocalResourceManifest } from "aws-studio/local";
+import { AuthUnavailableError } from "aws-studio/runtime/auth";
 import { getLocalBrowserOrigins } from "aws-studio/local/origins";
-import { frameworkRepositoryRoot, loadFrameworkConfig } from "aws-studio/config/source";
 import {
   applyApiGatewayRouting,
   registerAgentRoute,
@@ -40,19 +47,24 @@ process.env.TRUSTED_FRONTEND_ORIGINS ??= localBrowserOrigins.join(",");
 const repositoryRoot = frameworkRepositoryRoot();
 const developmentLogProducer = initializeDevelopmentLogProducer({ component: "http-api", repositoryRoot });
 const app = express();
-installDevelopmentHttpIngress(app);
+const namedGateways = Object.entries(framework.apiGateways ?? {})
+  .flatMap(([key, gateway]) => gateway && key !== "http" && gateway.protocol === "http" ? [[key, gateway] as const] : []);
+const namedKeys = new Set(namedGateways.map(([key]) => key));
+installDevelopmentHttpIngress(app, (path) => {
+  const key = /^\/__gateway\/([^/]+)(?:\/|$)/.exec(path)?.[1];
+  return key && namedKeys.has(key) ? `gateway:http:${key}` : "gateway:http";
+});
 applyApiGatewayRouting(app);
-app.use(
-  cors({
-    origin: localBrowserOrigins,
-    credentials: true,
-    // The session header routes an agent conversation to its session.
-    allowedHeaders: ["Content-Type", "Authorization", "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"],
-    // Same derivation as the deployed HTTP API's corsPreflight, so a route
-    // added to the manifest cannot be reachable locally but blocked in AWS.
-    methods: [...getDeclaredHttpMethods(framework, "local", localDeployInputs())],
-  }),
-);
+const inputs = localDeployInputs(repositoryRoot);
+const gatewayCors = (key: string) => cors({
+  origin: localBrowserOrigins,
+  credentials: true,
+  // The session header routes an agent conversation to its session.
+  allowedHeaders: ["Content-Type", "Authorization", "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"],
+  // Same derivation as the deployed HTTP API's corsPreflight, so a route
+  // added to the manifest cannot be reachable locally but blocked in AWS.
+  methods: [...getDeclaredHttpMethods(framework, "local", inputs, key)],
+});
 // No body parser here: each Lambda route reads its body as raw bytes, the way
 // API Gateway hands it to the handler, and a service route streams it through.
 
@@ -91,45 +103,66 @@ if (
   replayPollTimer = setTimeout(() => void pollReplayQueue(), 0);
 }
 
+function resolveCognito(authorizer: FrameworkUserPool) {
+  try {
+    const authored = readAuthoredLocalInputs(repositoryRoot, { ...process.env, FRAMEWORK_MODE: "dev" });
+    const manifest = readLocalResourceManifest(repositoryRoot);
+    const read = (reference: ResourceReference) => reference.fromEnv || isResourceValueReference(reference)
+      ? resolveResourceFromEnv(reference, { env: authored }, "HTTP API authorizer")
+      : manifest?.attributes[resourceAttributeKey(reference)];
+    const userPoolId = read(authorizer.userPoolId);
+    const userPoolClientId = read(authorizer.userPoolClientId);
+    if (typeof userPoolId !== "string" || typeof userPoolClientId !== "string")
+      throw new Error("The gateway's Cognito pool and client must be supplied by the development inputs or resource export.");
+    return { userPoolId, userPoolClientId };
+  } catch (error) {
+    throw new AuthUnavailableError(error);
+  }
+}
+
+// Only locally enabled routes are mounted. Each gateway owns its route table,
+// CORS methods and authorizer so the same path can be used independently.
+const skippedRoutes: string[] = [];
+function mountHttpGateway(key: string, authorizer?: FrameworkUserPool) {
+  if (!apiGatewayEnabled(framework, key, "local", inputs)) return;
+  const mount = key === "http" ? "/api" : `/__gateway/${key}`;
+  const httpApp = express();
+  applyApiGatewayRouting(httpApp);
+  if (key !== "http") httpApp.use(gatewayCors(key));
+  const enabledRoutes = getHttpRoutes(framework, "local", inputs, key).map(([, route]) => route);
+  const enabled = new Set(enabledRoutes.map(route => route.origin));
+  skippedRoutes.push(...getAllHttpRoutes(framework, key)
+    .filter(route => !enabled.has(route.origin))
+    .map(route => `${mount}${route.path}`));
+  let pool: ReturnType<typeof resolveCognito> | undefined;
+  const cognito = authorizer ? () => pool ??= resolveCognito(authorizer) : undefined;
+  for (const route of enabledRoutes) {
+    if (route.type === "lambda") {
+      registerLambdaRoute(httpApp, route, toTargetReference("lambda", route.target) as LambdaTarget, executor, cognito);
+    } else {
+      registerServiceRoute(httpApp, route, serviceRegistry, cognito);
+    }
+  }
+  registerUnmatchedRouteHandler(httpApp, enabledRoutes);
+  registerApiGatewayErrorHandler(httpApp);
+  app.use(mount, httpApp);
+}
+
+for (const [key, gateway] of namedGateways) mountHttpGateway(key, gateway.authorizer);
+app.use(gatewayCors("http"));
 app.get("/", (_req, res) => {
   res.send("Welcome to the manifest-driven local API server.");
 });
 
-// Targets disabled for the local scope are skipped rather than resolved, so a
-// missing Compose service cannot take the whole dev server down at boot.
-const enabledRoutes = getHttpRoutes(framework, "local", localDeployInputs(repositoryRoot)).map(([, route]) => route);
-const enabledPaths = new Set(enabledRoutes.map((route) => route.path));
-const skippedRoutes = getAllHttpRoutes(framework)
-  .map((route) => route.path)
-  .filter((path) => !enabledPaths.has(path));
-
-// Preserve full browser paths at this server too. HTTP/service declarations
-// are mounted under /api; agent routes are independently mounted verbatim.
-const httpApp = express();
-applyApiGatewayRouting(httpApp);
-for (const route of enabledRoutes) {
-  if (route.type === "lambda") {
-    registerLambdaRoute(
-      httpApp,
-      route,
-      toTargetReference("lambda", route.target) as LambdaTarget,
-      executor,
-    );
-  } else {
-    registerServiceRoute(httpApp, route, serviceRegistry);
-  }
-}
-
 // Explicit agent browser routes stream from
 // its session process in the invocation runner.
 const runnerUrl = process.env.LOCAL_INVOCATION_RUNNER_URL ?? "http://local-invocation-runner:8090";
-const localAgentIds = new Set(getLocalTargets(framework, ["agent"], localDeployInputs(repositoryRoot)).map((target) => target.id));
+const localAgentIds = new Set(getLocalTargets(framework, ["agent"], inputs).map((target) => target.id));
 for (const { id, path } of getAgentBrowserRoutes(framework)) {
   if (localAgentIds.has(id)) registerAgentRoute(app, id, path, runnerUrl);
 }
-registerUnmatchedRouteHandler(httpApp, enabledRoutes);
-registerApiGatewayErrorHandler(httpApp);
-app.use("/api", httpApp);
+const defaultGateway = apiGatewayDeclaration(framework, "http");
+mountHttpGateway("http", defaultGateway?.protocol === "http" ? defaultGateway.authorizer : undefined);
 
 // Registered after every route, because it is what answers when none of them
 // did — including a declared path reached with a method it does not serve.

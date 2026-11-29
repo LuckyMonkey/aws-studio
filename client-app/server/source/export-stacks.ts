@@ -134,5 +134,5 @@ export function withExportStacks(model: ModeModel, stacks: readonly ExportStackS
       detail: "localReplay: true captures AWS invocations through the development replay stack for local execution. Production invokes the handler directly.",
     });
   }
-  return { ...model, resources, tagging, edges, gateways: gatewaysOf(model).map(gateway => gateway.protocol === "agentcore" ? gateway : ({ ...gateway, stackResource: exportIds.get(gateway.protocol === "http" ? "HttpApiGatewayStack" : "WebSocketApiStack") ?? gateway.stackResource })) };
+  return { ...model, resources, tagging, edges, gateways: gatewaysOf(model).map(gateway => gateway.protocol === "agentcore" ? gateway : ({ ...gateway, stackResource: exportIds.get(gateway.stackResource.replace(/^framework-stack:/, "")) ?? gateway.stackResource })) };
 }

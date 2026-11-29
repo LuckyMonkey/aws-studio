@@ -50,7 +50,8 @@ export function accessDestination(id: string, model: ModeModel, index: ModelInde
   if (gateway) return { id, title: titleOf(index, id), icon: "gateway", subtitle: gateway.protocol === "agentcore" ? "AgentCore Gateway" : "API Gateway" };
   const route = index.routes.get(id);
   if (route && route.kind !== "agent") {
-    return { id: route.kind === "webSocket" ? "gateway:websocket" : "gateway:http", title: route.kind === "webSocket" ? "WebSocket API" : "HTTP API", icon: "gateway", subtitle: route.browserPath ?? route.path };
+    const owner = [...index.gateways.values()].find(item => item.protocol !== "agentcore" && item.routes.includes(id));
+    if (owner) return { id: owner.id, title: titleOf(index, owner.id), icon: "gateway", subtitle: route.browserPath ?? route.path };
   }
   const local = index.localServices.get(id);
   if (local) return { id, title: titleOf(index, id), icon: "postgres", subtitle: "Local database" };

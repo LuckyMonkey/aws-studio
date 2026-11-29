@@ -437,6 +437,7 @@ function resolve(
         } : {
           routes: bounded(gateway.routes, 20, "focus.declared.routes", omitted).map((id) => text(id, "focus.declared.routes", omitted)),
           authorizer: gateway.authorizer,
+          authorizerResource: gateway.authorizerResource,
           stackResource: gateway.stackResource,
         }),
       },

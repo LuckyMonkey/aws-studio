@@ -2,7 +2,7 @@ import { IDENTITY_TAGS } from "aws-studio/deploy";
 import * as cdk from "aws-cdk-lib";
 import type { IConstruct } from "constructs";
 import {
-  getFrameworkTargets, isCdkResource, isCdkResourceGroup, isResourceReference,
+  apiGatewayDeclaration, getFrameworkTargets, isCdkResource, isCdkResourceGroup, isResourceReference,
   mergeTags, sameTags, validateTags, validateRdsTags,
   type DeclarationTags, type FrameworkConfig,
 } from "aws-studio/config";
@@ -18,6 +18,8 @@ export function applyFrameworkTags(root: IConstruct, config: FrameworkConfig, id
   const resolve = (entity: string): DeclarationTags => {
     if (targets.has(entity)) return targets.get(entity)!;
     if (entity.startsWith("gateway:agentcore:")) return validateTags(config.gateways?.[entity.slice("gateway:agentcore:".length)]?.tags, entity);
+    const apiGateway = /^gateway:(http|websocket)(?::(.+))?$/.exec(entity);
+    if (apiGateway) return validateTags(apiGatewayDeclaration(config, apiGateway[2] ?? apiGateway[1]!)?.tags, entity);
     if (entity.startsWith("island:vpc:")) return validateTags(config.networks?.find(network => network.id === entity.slice("island:vpc:".length))?.tags, entity);
     if (!entity.startsWith("resource:")) return validateTags(undefined);
     const path = entity.slice("resource:".length);

@@ -26,6 +26,7 @@ type LambdaHandler = (event: APIGatewayProxyEventV2) => Promise<LambdaResult>;
 
 type InvokeLambdaOptions = {
   target?: string;
+  apiId?: string;
   requestId?: string;
   authorizerJwtClaims?: Record<string, unknown>;
   routeKey?: string;
@@ -161,7 +162,7 @@ export default async function invokeLambdaFunction(
     isBase64Encoded: requestBody.isBase64Encoded,
     requestContext: {
       accountId: "local",
-      apiId: "local",
+      apiId: options.apiId ?? "local",
       domainName: headers.host ?? "localhost",
       domainPrefix: "local",
       http: {

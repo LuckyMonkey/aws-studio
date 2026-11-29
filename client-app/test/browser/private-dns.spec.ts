@@ -1,5 +1,6 @@
 import { test, expect, assertAccessible } from "./support/test";
 import type { StudioFixture } from "./support/test";
+import { batchPlan } from "./support/scenarios";
 import type { PrivateZoneModel } from "../../shared/private-dns";
 
 function topology(studio: StudioFixture, zones: readonly PrivateZoneModel[] = []) {
@@ -58,6 +59,40 @@ test("associate an existing private zone through a VPC inspector without grantin
   const body = studio.requests.find(request => request.path === "/api/edits/batch/plan")!.body as { edits: { settings: { vpcIds: string[]; records: unknown[] } }[] };
   expect(body.edits[0]!.settings.vpcIds).toEqual(["application", "secondary"]);
   expect(body.edits[0]!.settings.records).toEqual([]);
+});
+
+test("a VPC with consumers can review removal on a narrow viewport", async ({ page, studio }) => {
+  topology(studio, [zone]);
+  await page.setViewportSize({ width: 390, height: 850 });
+  const issue = 'VPC "application" is used by lambda:fixture-0. Move these workloads to another VPC before removing it.';
+  const diagnostics = [{ severity: "error", stage: "validate", message: issue }];
+  studio.reply("POST", "/api/edits/batch/plan", async route => {
+    await route.fulfill({ json: {
+      ...batchPlan(),
+      ok: false,
+      summaries: ["Remove VPC application"],
+      removalIssues: [issue],
+      preflight: {
+        dev: { mode: "dev", ok: false, diagnostics },
+        prod: { mode: "prod", ok: false, diagnostics },
+      },
+    } });
+  });
+  await studio.goto("/?select=island%3Avpc%3Aapplication");
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const section = inspector.locator("[data-slot=resource-removal]");
+  await section.locator("summary").click();
+  const removal = section.getByRole("button", { name: "Review removal", exact: true });
+  await expect(removal).toBeEnabled();
+  await removal.click();
+  const review = page.getByRole("dialog", { name: "Review removal" });
+  await expect(review.getByRole("heading", { name: "Removal blocked" })).toBeVisible();
+  await expect(review.getByText(issue, { exact: true })).toHaveCount(1);
+  await expect(review.getByRole("button", { name: "Apply All", exact: true })).toBeDisabled();
+  await assertAccessible(page);
+  await review.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(removal).toBeEnabled();
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
 });
 
 test("private-zone empty, invalid and authorizer-protected states remain explicit", async ({ page, studio }) => {

@@ -167,6 +167,54 @@ Frontend consumers use `API_ROUTE["/graphql"]` from @repo/api-contract. A servic
 value is its prefix. The generated route union includes all declared routes regardless
 of deploy scope; deploy toggles must not break frontend typechecking.
 
+### App-owned API gateways
+
+Register HTTP and WebSocket gateways in `apiGateways`, as a map or an array of maps.
+The IDs `http` and `websocket` declare the defaults and preserve their existing stacks,
+CloudFormation IDs and frontend routing. An HTTP declaration supplies the Cognito pool
+ID and app client ID as catalog references. A WebSocket authorizer belongs to the
+gateway's `$connect` Lambda binding.
+
+```ts
+apiGateways: [{
+  http: {
+    protocol: "http",
+    authorizer: {
+      userPoolId: stacks.cognito.userPool.userPoolId,
+      userPoolClientId: stacks.cognito.userPoolClient.userPoolClientId,
+    },
+  },
+  websocket: { protocol: "websocket" },
+  notifications: { protocol: "websocket" },
+}],
+```
+
+An HTTP or WebSocket workload uses its entry key as its default route. Set
+`gateway: "notifications"` and `route: "subscribe"` to bind a WebSocket Lambda to the
+named API. Use `route: false` to keep a Lambda without a route. Route keys can repeat
+across gateways. The generated `API_ROUTE` and `WEBSOCKET_ROUTES` describe the defaults,
+and the generated routes module exposes `API_GATEWAY_ROUTES` for named APIs. Named APIs
+have independent endpoints in production and use `/__gateway/<id>` locally. A named
+HTTP API serves its route paths under that local prefix. Service mounts remain on the
+default HTTP API. HTTP handlers using `userPool: true` on authenticated routes share
+the gateway's Cognito pool and app client.
+
+App-owned gateways accept `deploy` with the same local and cloud settings and input
+conditions as other workloads. A route needs both its gateway and its target in the
+requested lane. Set `authorization: false` to toggle off a configured authorizer.
+Protected HTTP routes become unavailable and public routes remain reachable. On
+WebSocket, this stops the gateway from authorizing `$connect` and retains the authored
+authorizer Lambda. Explicitly turning it on requires a `$connect` authorizer.
+
+Set `apiGateways.http` or `apiGateways.websocket` to `false` to remove a default gateway.
+Studio also detaches its routes in the same review, including service mounts
+through `route: false`. Deleting a named gateway removes its declaration. Recreating
+a gateway after a Studio removal requires registering its routes again.
+
+Projects without these declarations keep their existing implicit APIs. The Studio
+gateway editor and framework feature compatibility check cover new declarations and
+route detachment. See [Creation and resource connections](aws-studio-knowledge/studio/creation-and-connections.md).
+
 ### Build and deployment scope
 
 Lambda defaults cascade from defaults.lambda, through section defaults, to the entry.
@@ -1426,10 +1474,11 @@ The principal deployment settings are the target (`-c prodDeployment`, `-c deplo
 `framework:app`, `framework:targets`), RETAIN_STATEFUL_RESOURCES, DATABASE_BACKUP_RETENTION_DAYS,
 COGNITO_SES_FROM_EMAIL (with optional COGNITO_SES_FROM_NAME and COGNITO_SES_REGION),
 SKIP_EMAIL_VERIFICATION (development only), frontend/Cognito custom-domain toggles and
-certificate pairs, and optional Google credentials. WebSocket API Gateway is framework managed;
+certificate pairs, and optional Google credentials. For WebSocket API Gateway,
 `DEPLOY_PROD_WEBSOCKET_API` and its context aliases are retired (`true` warns, `false`
-is refused). Remove those settings and control handlers with `deploy` instead. A gateway
-is omitted only when no route handler is deployed; an authorizer alone creates no API.
+is refused). Remove those settings and control handlers with `deploy` instead. The
+default WebSocket gateway is omitted when it has no deployed routes. Named gateway
+declarations create independent APIs in production.
 The application's catalog declares `inputs.enableWebSocketApi` as an environment parameter
 using `input.fromEnv("ENABLE_WEB_SOCKET_API").required().enum("true", "false").default("true")`.
 Set the variable in each CDK environment file to override the default independently; blank or
@@ -1438,10 +1487,11 @@ unset uses `true`. Each WebSocket handler and its authorizer declares the same
 This is an ordinary workload condition,
 not a deployment-wide CDK switch; it gates local execution as well as AWS deployment.
 When `$connect` declares an authorizer, every route must fit inside its deployment lanes
-and condition, and `$connect` must fit inside the authorizer’s. USE_CUSTOM_WS_AUTHORIZER is retired: the
-declared authorizer is always attached, a leftover `true` is ignored with a warning, and
-`false` is refused. Environment examples list authored settings; deployment.ts is the exact
-reference for accepted context keys and legacy aliases. Avoid adding new aliases or copying
+and condition while gateway authorization is enabled. The `$connect` deployment must
+fit inside the authorizer's. USE_CUSTOM_WS_AUTHORIZER is retired. An old `true`
+produces a warning and `false` is refused. Use the app's gateway declaration to
+toggle authorization. Environment examples list authored settings. See deployment.ts for
+accepted context keys and legacy aliases. Avoid adding new aliases or copying
 legacy precedence exceptions.
 
 ### Stateful retention and explicit reuse

@@ -72,7 +72,7 @@ beforeEach(() => {
     resourceCalls.push(...edits.flatMap(edit => edit.kind === "resourceConfig" ? [edit.intent] : []));
     await reviewGate;
     if (failReview) throw new Error("Could not validate changes. Try reviewing again.");
-    return { planId: "batch", ok: true, summaries: edits.map((edit) => edit.kind === "frameworkUpgrade" ? "upgrade framework" : edit.kind === "agentGateways" ? `gateways ${edit.target}` : edit.kind === "gatewayTools" || edit.kind === "gatewayDeploy" || edit.kind === "removeGateway" ? `${edit.kind} ${edit.gateway}` : edit.kind === "privateZone" ? `private zone ${edit.id}` : edit.kind === "implementation" || edit.kind === "connection" || edit.kind === "removeWorkload" || edit.kind === "identityPolicy" || edit.kind === "iamPolicy" || edit.kind === "deploy" ? `${edit.kind} ${edit.target}` : edit.kind === "tags" ? `tags ${edit.entity}` : edit.kind === "placement" ? `placement ${edit.target}` : edit.kind === "network" ? `network ${edit.network}` : edit.kind === "removeNetwork" ? `remove ${edit.network}` : edit.kind === "databasePlacement" ? `database placement ${edit.database}` : edit.kind === "database" ? `database ${edit.database}` : edit.kind === "create" ? "create resource" : edit.kind === "clientEnvironment" ? "client mappings" : edit.kind === "field" ? `${edit.intent.field}: ${String(edit.intent.value ?? "inherit")}` : edit.kind === "triggers" ? edit.event : edit.kind === "nativeTrigger" ? edit.edge : edit.kind === "onFailure" ? edit.event : edit.kind === "rename" ? edit.name : edit.kind === "resourceConfig" ? edit.intent.resource : edit.kind === "ownership" ? edit.entity : edit.value), changes: [{ file: edits.some(edit => edit.kind === "resourceConfig") ? "framework-config/inputs/index.ts" : "framework-config/settings.ts", diff: { unified: "combined", lines: [{ kind: "add", text: "// complete proposed draft", newLine: 1 }] } }], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, impact: [] };
+    return { planId: "batch", ok: true, summaries: edits.map((edit) => edit.kind === "frameworkUpgrade" ? "upgrade framework" : edit.kind === "agentGateways" ? `gateways ${edit.target}` : "gateway" in edit ? `${edit.kind} ${edit.gateway}` : edit.kind === "privateZone" ? `private zone ${edit.id}` : edit.kind === "implementation" || edit.kind === "connection" || edit.kind === "removeWorkload" || edit.kind === "identityPolicy" || edit.kind === "iamPolicy" || edit.kind === "deploy" ? `${edit.kind} ${edit.target}` : edit.kind === "tags" ? `tags ${edit.entity}` : edit.kind === "placement" ? `placement ${edit.target}` : edit.kind === "network" ? `network ${edit.network}` : edit.kind === "removeNetwork" ? `remove ${edit.network}` : edit.kind === "databasePlacement" ? `database placement ${edit.database}` : edit.kind === "database" ? `database ${edit.database}` : edit.kind === "create" ? "create resource" : edit.kind === "clientEnvironment" ? "client mappings" : edit.kind === "field" ? `${edit.intent.field}: ${String(edit.intent.value ?? "inherit")}` : edit.kind === "triggers" ? edit.event : edit.kind === "nativeTrigger" ? edit.edge : edit.kind === "onFailure" ? edit.event : edit.kind === "rename" ? edit.name : edit.kind === "resourceConfig" ? edit.intent.resource : edit.kind === "ownership" ? edit.entity : edit.value), changes: [{ file: edits.some(edit => edit.kind === "resourceConfig") ? "framework-config/inputs/index.ts" : "framework-config/settings.ts", diff: { unified: "combined", lines: [{ kind: "add", text: "// complete proposed draft", newLine: 1 }] } }], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, impact: [] };
   });
   mock.method(apiModule.api, "applyBatch", async () => {
     applyCalls++; if (failApply) throw new Error("Source changed. Your draft is preserved.");
@@ -149,10 +149,22 @@ const changeMemory = () => ui.fireEvent.change(memory(), { target: { value: "768
 const count = () => ui.screen.getByLabelText("Pending inspector changes").textContent!;
 const waitDialog = (name: string) => ui.waitFor(() => assert.equal(document.querySelector("dialog[open] h2")?.textContent, name));
 
+function mockBlockedRemoval(removalIssues: readonly string[]) {
+  const plan = apiModule.api.planBatch;
+  mock.method(apiModule.api, "planBatch", async (...args: Parameters<typeof plan>): Promise<BatchPlanResponse> => {
+    const planned = await plan(...args);
+    const diagnostics = removalIssues.map(message => ({ severity: "error" as const, stage: "validate" as const, message }));
+    return { ...planned, ok: false, removalIssues, changes: [], preflight: {
+      dev: { mode: "dev", ok: false, diagnostics },
+      prod: { mode: "prod", ok: false, diagnostics },
+    } };
+  });
+}
+
 test("workload removal opens review with the chosen implementation folder setting", async () => {
   for (const deleteImplementation of [false, true]) {
     await mount();
-    const section = ui.within(openSection("Remove workload"));
+    const section = ui.within(openSection("Remove resource"));
     const toggle = section.getByRole("switch", { name: "Delete folder without an archive" });
     assert.equal(toggle.getAttribute("aria-checked"), "false");
     assert.ok(section.getByText(/archived-workloads\//));
@@ -169,21 +181,49 @@ test("workload removal opens review with the chosen implementation folder settin
   }
 });
 
-test("workload removal links to the affected gateway and reviews the connected tool", async () => {
+test("workload removal reviews a connected tool from the shared section", async () => {
   await mount("lambda:add-numbers");
-  const section = ui.within(openSection("Remove workload"));
-  const consumer = baseline.models.dev.edges.find(edge => edge.relation === "usesTool" && edge.to === "lambda:add-numbers")!;
-  const gateway = baseline.models.dev.gateways?.find(item => item.id === consumer.from)!;
-  assert.ok(section.getByText(/Removal also disconnects/));
-  ui.fireEvent.click(section.getByRole("button", { name: gateway.title }));
-  await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Current selection").textContent, gateway.id));
-  ui.cleanup();
-  await mount("lambda:add-numbers");
-  await ui.act(async () => ui.fireEvent.click(ui.within(openSection("Remove workload")).getByRole("button", { name: "Review removal" })));
+  const section = ui.within(openSection("Remove resource"));
+  assert.ok(section.getByText("Apply removes this resource from the project configuration."));
+  assert.equal(section.queryByText(/Removal also disconnects/), null);
+  await ui.act(async () => ui.fireEvent.click(section.getByRole("button", { name: "Review removal" })));
   await waitDialog("Review 1 change");
   assert.deepEqual(planCalls.at(-1), [{ kind: "removeWorkload", target: "lambda:add-numbers", deleteImplementation: false }]);
   assert.equal(applyCalls, 0);
 });
+
+for (const { ref, issues } of [
+  {
+    ref: "workflow:invocation-test-workflow",
+    issues: ["Disconnect lambda:test-start-workflow in source before removing workflow:invocation-test-workflow."],
+  },
+  {
+    ref: "task:invocation-test-task",
+    issues: [
+      "Disconnect lambda:test-run-task in source before removing task:invocation-test-task.",
+      "Update the workflow invocation-test-workflow in source. It invokes this workload as a step.",
+    ],
+  },
+]) {
+  test(`${ref} opens removal review and explains the dependencies that block apply`, async () => {
+    mockBlockedRemoval(issues);
+    await mount(ref);
+    const section = ui.within(openSection("Remove resource"));
+    const removal = section.getByRole("button", { name: "Review removal" }) as HTMLButtonElement;
+    assert.equal(removal.disabled, false);
+    ui.fireEvent.click(removal);
+    await waitDialog("Review removal");
+    assert.deepEqual(planCalls, [[{ kind: "removeWorkload", target: ref, deleteImplementation: false }]]);
+    assert.ok(ui.screen.getByText("Removal blocked"));
+    for (const issue of issues) assert.equal(ui.screen.getAllByText(issue, { exact: true }).length, 1);
+    assert.equal((ui.screen.getByRole("button", { name: "Apply All" }) as HTMLButtonElement).disabled, true);
+    assert.equal(applyCalls, 0);
+    ui.fireEvent.click(ui.screen.getByRole("button", { name: "Close" }));
+    await ui.waitFor(() => assert.equal(document.querySelector("dialog[open]"), null));
+    assert.equal(ui.screen.queryByLabelText("Pending inspector changes"), null);
+    assert.equal(removal.disabled, false);
+  });
+}
 
 test("every workload role exposes an editable Deploy control including events and tools", async () => {
   const seen = new Set<string>();
@@ -2029,29 +2069,38 @@ test("database callers' global pool defaults remain reviewable beside the databa
   assert.equal(applyCalls, 0);
 });
 
-test("VPC removal is unavailable while used and stages an unused declaration through review", async () => {
+test("used VPC removal opens review with a dependency blocker", async () => {
+  const blocker = "Reassign workloads, the database, and native resource references before removal.";
+  mockBlockedRemoval([blocker]);
+  await mount("island:vpc:application");
+  const section = ui.within(openSection("Remove resource"));
+  assert.ok(section.getByText("Apply removes this resource from the project configuration."));
+  assert.equal(section.queryByRole("switch"), null);
+  const usedRemoval = section.getByRole("button", { name: "Review removal" }) as HTMLButtonElement;
+  assert.equal(usedRemoval.disabled, false);
+  ui.fireEvent.click(usedRemoval);
+  await waitDialog("Review removal");
+  assert.deepEqual(planCalls, [[{ kind: "removeNetwork", network: "application" }]]);
+  assert.ok(ui.screen.getByText(blocker));
+  assert.equal((ui.screen.getByRole("button", { name: "Apply All" }) as HTMLButtonElement).disabled, true);
+  assert.equal(applyCalls, 0);
+});
+
+test("unused VPC removal stages an applicable plan and cannot be staged twice", async () => {
   const spare = { ...baseline.models.dev.networks![0]!, id: "spare", name: "Spare network", constructId: "SpareNetworkStack", cidr: "10.99.0.0/16", builtInProd: false };
   persisted = { ...baseline, models: {
     dev: { ...baseline.models.dev, networks: [...baseline.models.dev.networks!, spare] },
     prod: { ...baseline.models.prod, networks: [...baseline.models.prod.networks!, spare] },
   } };
-  const openRemoval = () => {
-    const summary = [...document.querySelectorAll("summary")].find(summary => summary.textContent === "Remove VPC")!;
-    assert.ok(summary);
-    if (!summary.parentElement!.hasAttribute("open")) ui.fireEvent.click(summary);
-    return ui.screen.getByRole("button", { name: "Review VPC removal" }) as HTMLButtonElement;
-  };
-  await mount("island:vpc:application");
-  assert.equal(openRemoval().disabled, true);
-  assert.ok(ui.screen.getByText(/Reassign workloads, the database, and native resource references before removal/));
-  assert.equal(planCalls.length, 0);
-  ui.cleanup();
+  const openRemoval = () =>
+    ui.within(openSection("Remove resource")).getByRole("button", { name: "Review removal" }) as HTMLButtonElement;
   await mount("island:vpc:spare");
   const removal = openRemoval();
   assert.equal(removal.disabled, false);
   ui.fireEvent.click(removal);
   await waitDialog("Review 1 change");
   assert.deepEqual(planCalls, [[{ kind: "removeNetwork", network: "spare" }]]);
+  assert.equal((ui.screen.getByRole("button", { name: "Apply All" }) as HTMLButtonElement).disabled, false);
   assert.equal(applyCalls, 0, "reviewing removal never applies it");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Back to Editing" }));
   assert.equal(openRemoval().disabled, true, "a pending removal cannot be staged twice");

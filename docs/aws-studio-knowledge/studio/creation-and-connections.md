@@ -86,11 +86,39 @@ This separation preserves the missing-group boundary if Cognito falls back to it
 default role. Group assignment, effective IAM and retained-resource reattachment are
 separate operations; source/synth success is not runtime authorization proof.
 
-**API** creation starts with a Type selector for HTTP, WebSocket or AgentCore. HTTP and
-WebSocket reuse the existing route creator. AgentCore creates a gateway declaration;
-agents choose ordered gateways instead of direct tools. Gateway removal checks agent
-consumers. Lambda tool removal also removes the exact entry from each editable gateway's
-tool list in the same review.
+**Add to application → Function** starts with **Function category**. HTTP, WebSocket
+and AgentCore tool functions can select an existing gateway of the corresponding
+protocol, or choose **None** and register the function on a gateway later. Selecting
+an HTTP or WebSocket gateway requires a route path or WebSocket route key. The HTTP
+form includes the method and authentication choices. Event functions use native
+triggers. AgentCore tools can join a gateway in the same reviewed source change.
+
+**Add to application → API** creates a gateway of the selected protocol. HTTP requires
+the project's configured Cognito pool and app client. Each app-owned HTTP or WebSocket
+gateway has a **Routes** section. **Add route** can scaffold a Lambda or reuse one
+of the same category. **Remove route** detaches the Lambda and preserves its
+implementation and settings. For a guarded WebSocket API, detach the other routes
+before detaching the protected `$connect` binding. Service mounts are edited in their
+application declaration. The **Settings** tab of an HTTP or WebSocket Lambda also
+lists its gateways and routes. Select a compatible gateway there to register a route
+with that Lambda, or remove an existing binding. Tool Lambdas can manage their
+AgentCore gateway registrations from the same tab.
+
+App-owned HTTP and WebSocket gateway **Settings** expose **Deploy** and the configured
+authorizer switch. Turning off Cognito makes protected HTTP routes unavailable and
+leaves public routes available. Turning off the WebSocket authorizer removes the
+gateway's `$connect` authorization check with its Lambda declaration retained.
+Older apps can declare a default API from the gateway inspector using **Declare gateway**.
+Gateway settings require a compatible installed framework.
+
+For gateways, **Remove resource → Review removal** previews how applying prunes the
+gateway's declared connections in the same source transaction. For HTTP and WebSocket
+this detaches routes and keeps the Lambda and service definitions. An AgentCore
+removal takes the gateway out of each affected agent's ordered selection and
+keeps the tool Lambda definitions.
+The review regenerates contracts and validates affected source before Apply.
+Removing a default API records its absence, so recreating it starts with no
+pruned routes. Deployed resources change on a separately reviewed deployment.
 
 The chooser supports arrow keys, Home/End and Escape with focus returned to its trigger.
 Unavailable choices explain their configuration/validation blocker in the menu.
@@ -115,14 +143,14 @@ states do not change the reviewed-source transaction or deploy authorization.
 
 | Creator | Current source behavior / boundary |
 | --- | --- |
-| Function / API route | Node TypeScript zip handler plus literal section and root array registration; HTTP/WebSocket/event categories. Compatible existing routed Lambda aliases are appended to the original literal section, preserving local references, imports, settings and construct identity. New WebSocket modules use `Partial<WebSocketSection>`; existing modules retain their authored type. Other runtimes/images remain manually authored |
+| Function / API route | Node TypeScript zip handler plus literal section and root array registration. HTTP and WebSocket routes can reuse functions of the same category, preserving local references, imports, settings and construct identity. New WebSocket modules use `Partial<WebSocketSection>`. AgentCore tools use the tool scaffold below |
 | Stack | Application stack exposing an SQS queue or private, encrypted, retained S3 bucket, catalog type import/declaration and actual CDK entrypoint instantiation; custom members remain source-owned |
 | VPC | Create an independent VPC module and registry entry. Each has its own map island and settings; prod builds it when used. Placement edits generate imported references and subnet settings together |
 | Workflow | Identity workflow or initial sequence of existing event Lambdas/tasks through the existing DSL |
 | Service / task | Node source, Dockerfile, declaration; service manifest and generated Compose/lock changes join the review where needed. No new arbitrary Docker execution path |
 | Agent | Contract, deterministic echo starter by default or explicit model/tool loop using shared model configuration and selected existing gateways, workspace manifest and TypeScript configuration; echo requires no provider/model setup |
-| AgentCore API | Explicit composable gateway declaration with optional tool IDs and independent Deploy; no handler scaffold, empty gateways allowed |
-| Agent tool | Adjacent Zod request/response/description contract and `tool` or default `authenticatedTool` wrapper, configured Lambda directory, literal tools section registration; no separate user-pool declaration |
+| API gateway | App-owned HTTP or WebSocket declaration in `apiGateways`, or AgentCore declaration in `gateways`. HTTP links the configured Cognito pool and client. AgentCore accepts optional tools and independent Deploy |
+| AgentCore tool function | Adjacent Zod request/response/description contract and `tool` or default `authenticatedTool` wrapper, configured Lambda directory, tools section registration, and optional AgentCore gateway attachment |
 | Input / secret | Catalog declaration and commented template keys; no authored environment values or secret provisioning |
 
 Workload creation accepts an explicit implementation directory and create/existing-code
@@ -239,11 +267,12 @@ with readiness errors and are never constructed automatically by permission edit
 `removal.ts` checks connections across both modes. **Review removal** includes all
 declarations for a Lambda, including HTTP aliases and its WebSocket route, and prunes
 literal AgentCore Gateway tool entries and supported native event attachments. Triggers
-declared on the event disappear with its declaration. The inspector links to affected
-connections. Computed lists, workflow steps, handshake authorization and remaining native
-event lookups need a source edit before removal can apply. **Review removal** shows those
-connection edits, generated references, and implementation files being removed from the active source
-tree. Studio saves a copy in `archived-workloads/<kind>/<id>/` by default. The **Delete
+declared on the event disappear with its declaration. Review shows connection edits,
+generated references and implementation files being removed from the active source tree.
+Typed callers, workflow steps, computed lists, handshake authorization and remaining
+native event lookups can require source edits. **Review removal** opens even when those
+references block removal. Resolve the issues listed in the review before applying.
+Studio saves a copy in `archived-workloads/<kind>/<id>/` by default. The **Delete
 folder without an archive** switch opts into deletion. Apply rechecks the folder
 inventory and removes reviewed empty directories within the source transaction.
 A failed apply rolls back its file and directory changes while preserving concurrent edits.
@@ -260,8 +289,9 @@ one accidentally. An existing intentional overlap can keep its CIDR while other
 settings change. A VPC can be removed only after workloads, the database and all
 other source imports/re-exports have stopped using it. Removal reviews the registry,
 import, exclusive declaration module and map descriptions together, and uses the
-same conflict checks, guarded rollback as creation. Custom modules or computed
-references stay source-owned and produce an actionable refusal.
+same conflict checks and guarded rollback as creation. Review remains available for an
+in-use VPC and names its consumers. Custom modules or computed references require
+source edits identified in the review.
 
 Descriptions for every family use `framework-config/studio/descriptions.ts`, which the existing Inspector reads and edits. Optional input/secret consumer bindings reuse compatible catalog imports and the framework's ARN or startup-value delivery. Inputs/secrets share declarations across graphs. Environment-linked values remain independent in each mode's protected input file; source parameters store public values in their declaration. Creation refuses collisions, incompatible route reuse, nonliteral compositions and unknown references. Apply selects the created entity and saves the reviewed authored/generated artifacts; it does not deploy or start containers. Preview generation can fail when offline npm cache/workspace inputs are insufficient. Browser usability and live provisioned behavior require separate checks. The [capability matrix](../reference/capabilities.md) distinguishes implemented source paths from external validation.
 

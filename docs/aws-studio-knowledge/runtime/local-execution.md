@@ -68,6 +68,19 @@ Source selector. Cached evidence survives restarts without recovering executions
 | Workflow | `LocalWorkflowEngine` delegates the [shared IR interpreter](../framework/workflows.md) to Lambda/task/integration/agent executors and callback broker |
 | Agent | [LocalAgentSupervisor and Gateway emulation](../framework/agents-and-tools.md) provide session processes and contract-enforced tools |
 
+The default HTTP API uses `/api` and the default WebSocket API uses the WebSocket
+server's existing URL. Named HTTP gateways use `/__gateway/<key>` followed by the
+route path. Named WebSocket gateways use `/__gateway/<key>` on the WebSocket server.
+Each gateway dispatches only its local routes and uses its own authorization settings.
+Gateway deployment and handler deployment both determine which routes are served.
+An HTTP gateway with authorization off omits routes that require sign-in and continues
+serving public routes. Turning off a WebSocket gateway's authorizer stops validating the
+gateway handshake through the configured `$connect` authorizer. The `$connect` handler
+still runs with its own application logic.
+The local HTTP server resolves an explicit gateway's Cognito pool and client from the
+development resource export or declared inputs before verifying a bearer token. HTTP
+clients can use the local API port directly or proxy `/__gateway` through their dev server.
+
 Node zip execution supports the configured Node handler path; a Python zip declaration does not imply local Python support. Environment fingerprints prevent reuse after environment changes; source changes restart the owner through Watch. These processes are not a security sandbox. Closing an executor cancels active cold-only calls as well as warm workers; closing a pool also cancels cold overflow calls. Both become terminal and refuse new invocations. An already cancelled invocation never launches a handler. Local workloads use ordinary host and Docker networking without VPC egress guards or forced dual-stack SDK endpoints. Local success does not verify deployed VPC reachability.
 
 Runtime `runTask` / `startWorkflow` in [invocation.ts](../../../packages/aws-studio/src/runtime/invocation.ts) consume declared descriptors and select local runner or AWS transport. Never branch in application code to choose transport. Local caller/binding checks are not cryptographic IAM. Poll terminal outcomes when testing; an accepted start is not a completed task/workflow.

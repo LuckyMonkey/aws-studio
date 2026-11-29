@@ -187,7 +187,7 @@ export function PrivateZonesWorkspace() {
       {error ? <p className="text-label text-refuse" role="alert">{error}</p> : null}
       {saved?.deploymentProblems.length ? <div className="my-3 text-label text-refuse" role="status">{saved.deploymentProblems.map(problem => <p key={problem}>{problem}</p>)}</div> : null}
       <p className={documentSupportClasses}>Review Changes saves declarations only. Deployment, DNS resolution, TCP reachability and application authentication have separate validation.</p>
-      {saved && pending?.operation !== "remove" ? <button className={buttonClasses({ variant: "quiet", tone: "danger", className: "mt-3" })} disabled={draft.dirty} onClick={() => draft.setPrivateZone({ kind: "privateZone", operation: "remove", id: saved.id })}>Remove private zone from application</button> : null}
+      {saved && pending?.operation !== "remove" ? <button className={buttonClasses({ variant: "quiet", tone: "danger", className: "mt-3" })} disabled={draft.dirty} onClick={() => draft.setPrivateZone({ kind: "privateZone", operation: "remove", id: saved.id })}>Remove resource</button> : null}
       {pending?.operation === "remove" ? <p role="status" className="text-label">Zone removal is staged. Review its source diff before applying; AWS deletion requires a separate deployment.</p> : null}
     </fieldset> : null}
   </DocumentCard>;

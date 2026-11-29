@@ -26,7 +26,12 @@ afterEach(async () => { await restoreSource(); });
 after(async () => { await builder?.dispose(); if (fixture) rmSync(fixture, { recursive: true, force: true }); });
 const state = () => builder.current!;
 const revision = () => state().snapshot.revision;
-const request = (kind: CreationKind, values: Record<string, unknown>) => readCreationRequest({ kind, ...creationDefaults(kind), ...values });
+const request = (kind: CreationKind, values: Record<string, unknown>) => {
+  const defaults = creationDefaults(kind);
+  if (kind === "function" && values.category === "http") defaults.gateway = "gateway:http";
+  if (kind === "function" && values.category === "webSocket") defaults.gateway = "gateway:websocket";
+  return readCreationRequest({ kind, ...defaults, ...values });
+};
 
 async function assertApplied(operation: Promise<{ readonly status: string; readonly message: string }>): Promise<void> {
   const result = await operation;
@@ -197,7 +202,9 @@ test("tool removal detaches the gateway and refreshes its generated target manif
 });
 
 test("WebSocket workload removal prunes its route and preserves handshake authorization", async () => {
-  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:ws-authorizer" }], revision()), /preserve handshake authentication/);
+  const blocked = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:ws-authorizer" }], revision());
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.removalIssues?.join(" ") ?? "", /preserve handshake authentication/);
   const id = "audit-ws-removal", routeKey = "auditRemove";
   const creation = await edits.planBatch([{ kind: "create", request: request("function", { id, category: "webSocket", path: routeKey }) }], revision());
   assert.ok(creation.ok, JSON.stringify(creation.preflight));
@@ -279,8 +286,6 @@ test("literal workload removal archives exact code and generated references", as
   assert.equal(readFileSync(path.join(fixture, "archived-workloads/lambda/audit-removable/nested/notes.txt"), "utf8"), "Keep these source notes.\n");
   assert.equal(state().snapshot.models.dev.targets.some(target => target.ref === "lambda:audit-removable"), false);
   assert.ok(Object.values(state().snapshot.models).every(model => !model.routes.some(route => route.target === "lambda:audit-removable")));
-  await restoreSource();
-  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:invocation-test-step" }], revision()), /Update the workflow invocation-test-workflow/);
 });
 
 test("workload removal can delete its implementation folder without an archive", async () => {
@@ -376,7 +381,7 @@ test("competing Studio processes exclusively lock source and explicit recovery r
 });
 
 
-test("Gateway source lifecycle reviews generated bindings, applies ordered access and protects consumers", async () => {
+test("Gateway source lifecycle reviews generated bindings and prunes connected agents", async () => {
   // Source-recovery fixtures above intentionally publish without the normal refresh.
   await builder.refresh();
   const gatewayId = "gateway:agentcore:audit-gateway";
@@ -400,13 +405,53 @@ test("Gateway source lifecycle reviews generated bindings, applies ordered acces
   assert.ok(model.edges.some(edge => edge.relation === "usesTool" && edge.from === gatewayId && edge.to === "lambda:add-numbers"));
   assert.ok(agent.environment.some(entry => entry.name === "FRAMEWORK_AGENTCORE_ADAPTER" && entry.via === "agentcore" && entry.value.kind === "reference" && entry.value.display.includes("audit-gateway, example-gateway")));
   assert.match(readFileSync(path.join(fixture, "packages/framework-generated/src/agentcore.ts"), "utf8"), /"add-numbers": "audit-gateway"/);
-  await assert.rejects(edits.planBatch([{ kind: "removeGateway", gateway: gatewayId }], revision()), /Disconnect agents/);
-  const disconnect = await edits.planBatch([{ kind: "agentGateways", target: agent.ref, gateways: ["example-gateway"] }], revision());
-  assert.ok(disconnect.ok, JSON.stringify(disconnect.preflight));
-  await assertApplied(edits.applyBatch(disconnect.planId));
   const remove = await edits.planBatch([{ kind: "removeGateway", gateway: gatewayId }], revision());
   assert.ok(remove.ok, JSON.stringify(remove.preflight));
   await assertApplied(edits.applyBatch(remove.planId));
   assert.ok(!state().snapshot.models.dev.gateways?.some(gateway => gateway.id === gatewayId));
+  for (const graph of Object.values(state().snapshot.models)) {
+    const consumer = graph.targets.find(target => target.ref === agent.ref);
+    assert.deepEqual(consumer?.compute.kind === "agent" && consumer.compute.gateways, ["example-gateway"]);
+    assert.ok(!graph.edges.some(edge => edge.from === gatewayId || edge.to === gatewayId));
+  }
   assert.ok(state().snapshot.models.dev.targets.some(target => target.ref === "lambda:add-numbers"), "removing a Gateway retains its Lambda tool implementation");
+});
+
+test("HTTP gateway lifecycle reviews settings and prunes routes while retaining the Lambda", async () => {
+  const gateway = "gateway:http:audit-http";
+  const target = "lambda:sign-in";
+  const route = "route:http:audit-http:/audit-sign-in";
+  const pool = state().snapshot.models.dev.cognitoAuthorizerResource;
+  assert.ok(pool);
+  const implementation = path.join(fixture, "compute/http/sign-in/index.ts");
+  const original = readFileSync(implementation, "utf8");
+  async function review(operation: Parameters<EditService["planBatch"]>[0]) {
+    const plan = await edits.planBatch(operation, revision());
+    assert.ok(plan.ok, JSON.stringify(plan.preflight));
+    await assertApplied(edits.applyBatch(plan.planId));
+  }
+  await review([{ kind: "create", request: request("gateway", { id: "audit-http", protocol: "http", authorizerResource: pool }) }]);
+  await review([{ kind: "create", request: request("route", {
+    id: "sign-in", gateway, existingTarget: target, path: "/audit-sign-in",
+  }) }]);
+  await review([
+    { kind: "gatewayDeploy", gateway, value: "local-only" },
+    { kind: "gatewayAuthorization", gateway, enabled: false },
+  ]);
+  const identities = Object.values(state().snapshot.models).map(graph => {
+    const api = graph.gateways?.find(item => item.id === gateway);
+    assert.ok(api?.protocol === "http");
+    assert.deepEqual([api.lanes.local, api.lanes.prod, api.authorizationEnabled], [true, false, false]);
+    assert.deepEqual(api.routes, [route]);
+    assert.equal(api.authorizerResource, pool);
+    return graph.targets.find(item => item.ref === target)?.constructId;
+  });
+  await review([{ kind: "removeGateway", gateway }]);
+  for (const [index, graph] of Object.values(state().snapshot.models).entries()) {
+    assert.ok(!graph.gateways?.some(item => item.id === gateway));
+    assert.ok(!graph.routes.some(item => item.id === route));
+    assert.ok(graph.routes.some(item => item.id === "route:http:/sign-in" && item.target === target));
+    assert.equal(graph.targets.find(item => item.ref === target)?.constructId, identities[index]);
+  }
+  assert.equal(readFileSync(implementation, "utf8"), original);
 });

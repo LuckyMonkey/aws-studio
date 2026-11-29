@@ -7,6 +7,7 @@ import type { ClientEnvironmentMappings } from "../shared/client-environment";
 import type { DatabasePlacementEdit } from "../shared/managed-database";
 import type { DatabaseSettingsInput } from "aws-studio/config/database";
 import type { CreationKind, CreationRequest } from "../shared/creation";
+import type { GatewayOperation } from "../shared/gateway-operations";
 import type { NetworkSettings, PlacementEdit } from "../shared/networks";
 
 export interface EnvironmentEdit extends DeploymentInputEdit { readonly key: string; readonly original?: string }
@@ -40,13 +41,23 @@ export interface TriggerEntry { readonly kind: "triggers"; readonly key: string;
 export interface NativeEntry { readonly kind: "native"; readonly key: string; readonly edge: string; readonly error?: string }
 export interface FailureEntry { readonly kind: "failure"; readonly key: string; readonly event: string; readonly value: FailureDestinationSettings | null; readonly error?: string }
 export interface ClientMappingEntry { readonly kind: "clientEnvironment"; readonly key: string; readonly mappings: ClientEnvironmentMappings; readonly count: number; readonly error?: string }
-export interface CreationEntry { readonly kind: "create"; readonly key: "create"; readonly resourceKind: CreationKind; readonly form: Readonly<Record<string, string | number | boolean>>; readonly request?: CreationRequest; readonly error?: string; readonly environmentVariable?: string; readonly inputSettings?: { readonly defaultValue: string; readonly choices: string; readonly linkedToEnv: boolean; readonly value: string } }
+export interface CreationEntry {
+  readonly kind: "create";
+  readonly key: "create";
+  readonly resourceKind: CreationKind;
+  readonly form: Readonly<Record<string, string | number | boolean>>;
+  readonly request?: CreationRequest;
+  readonly error?: string;
+  readonly environmentVariable?: string;
+  readonly inputSettings?: { readonly defaultValue: string; readonly choices: string; readonly linkedToEnv: boolean; readonly value: string };
+  readonly functionSettings?: CreationEntry["form"];
+}
 export interface PlacementEntry { readonly kind: "placement"; readonly key: string; readonly edit: PlacementEdit; readonly error?: string }
 export interface NetworkEntry { readonly kind: "network"; readonly key: string; readonly network: string; readonly settings: NetworkSettings; readonly error?: string }
 export interface NetworkRemovalEntry { readonly kind: "removeNetwork"; readonly key: string; readonly network: string; readonly error?: string }
 export interface DatabaseEntry { readonly kind: "database"; readonly key: string; readonly database: string; readonly settings: DatabaseSettingsInput; readonly error?: string }
 export interface DatabasePlacementEntry { readonly kind: "databasePlacement"; readonly key: string; readonly edit: DatabasePlacementEdit; readonly error?: string }
-export interface GatewayConfigurationEntry { readonly kind: "gatewayConfiguration"; readonly key: string; readonly operation: Extract<DraftEdit, { kind: "agentGateways" | "gatewayTools" | "gatewayDeploy" | "removeGateway" }>; readonly error?: string }
+export interface GatewayConfigurationEntry { readonly kind: "gatewayConfiguration"; readonly key: string; readonly operation: GatewayOperation; readonly error?: string }
 export interface OperationEntry { readonly kind: "operation"; readonly key: string; readonly operation: Extract<DraftEdit, { kind: "deploy" | "implementation" | "connection" | "removeWorkload" | "identityPolicy" | "iamPolicy" }>; readonly error?: string }
 export type DraftEntry =
   | { readonly kind: "frameworkUpgrade"; readonly key: "frameworkUpgrade"; readonly error?: string }

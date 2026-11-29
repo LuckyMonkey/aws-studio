@@ -1,5 +1,6 @@
 import { sourceEditBlocked } from "../editing-state";
-import { InspectorDisclosure, InspectorSection, InspectorSwitch } from "./InspectorUI";
+import { InspectorSection, InspectorSwitch } from "./InspectorUI";
+import { ResourceRemoval } from "./ResourceRemoval";
 import { Select, TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -13,7 +14,6 @@ import {
   inspectorFullWidthHelpClasses,
   inspectorNoteClasses,
   inspectorIntroClasses,
-  inspectorActionGroupClasses,
 } from "../inspector-ui";
 import { CREATORS } from "../../shared/creation";
 import type { ModelTarget } from "../../shared/model";
@@ -163,21 +163,12 @@ export function NetworkControls({ id }: { readonly id: string }) {
   const error = draft
     .getSnapshot()
     .entries.find((entry) => entry.kind === "network" && entry.network === network.id)?.error;
-  const assigned = Object.values(snapshot.models).some(
-    (model) =>
-      model.databaseNetworkId === network.id ||
-      model.targets.some(
-        (target) => target.placement.kind === "vpc" && target.placement.networkId === network.id,
-      ),
-  );
-  const used =
-    assigned ||
-    Object.values(snapshot.models).some(
-      (model) => model.networks?.find((item) => item.id === network.id)?.builtInProd,
-    );
   const database = Object.values(snapshot.models).flatMap((graph) =>
     graph.managedDatabase?.networkId === network.id ? [graph.managedDatabase] : [],
   )[0];
+  const pendingRemoval = draftState.entries.some(
+    (entry) => entry.kind === "removeNetwork" && entry.network === network.id,
+  );
   return (
     <>
       <InspectorSection
@@ -308,29 +299,14 @@ export function NetworkControls({ id }: { readonly id: string }) {
           ) : null}
         </div>
       </InspectorSection>
-      <InspectorDisclosure title="Remove VPC">
-        <p className={inspectorIntroClasses}>
-          Removes this unused declaration and registry entry through diff review. Applying source
-          does not delete AWS resources.
-        </p>
-        <div className={inspectorActionGroupClasses}>
-          <button
-            className={buttonClasses({ variant: "neutral" })}
-            disabled={disabled || used || draft.dirty}
-            onClick={() => {
-              draft.removeNetwork(network.id);
-              void draft.review();
-            }}
-          >
-            Review VPC removal
-          </button>
-          {used ? (
-            <p className={inspectorNoteClasses}>
-              Reassign workloads, the database, and native resource references before removal.
-            </p>
-          ) : null}
-        </div>
-      </InspectorDisclosure>
+      <ResourceRemoval
+        disabled={disabled || draft.dirty}
+        status={pendingRemoval ? "modified" : undefined}
+        onReview={() => {
+          draft.removeNetwork(network.id);
+          void draft.review();
+        }}
+      />
     </>
   );
 }

@@ -15,12 +15,14 @@ import {
   type FrameworkConfig,
   type LambdaTarget,
 } from "aws-studio/config";
+import { markInfrastructure } from "./framework-inventory";
 import { FrameworkTargetRegistry } from "./framework-target-registry";
 
 export interface WebSocketApiStackProps extends cdk.StackProps {
   config: FrameworkConfig;
   inputs?: DeployLane;
   targets: FrameworkTargetRegistry;
+  gateway?: string;
   /**
    * Which CDK graph this is. The router carries it for the same reason the
    * handler stack does: the connection-management grants below are applied to
@@ -47,13 +49,18 @@ export class WebSocketApiStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: WebSocketApiStackProps) {
     super(scope, id, props);
     validateFrameworkConfig(props.config);
+    const gateway = props.gateway ?? "websocket";
 
     this.api = new apigatewayv2.WebSocketApi(this, "MyWebSocketAPI", {
+      ...(gateway === "websocket" ? {} : { apiName: `${this.stackName}-WebSocketApi` }),
       routeSelectionExpression: "$request.body.action",
       // Dual-stack, so a handler inside the VPC, where only IPv6 leaves, can
       // still push to its connections through this API's own endpoint.
       ipAddressType: apigatewayv2.IpAddressType.DUAL_STACK,
     });
+    if (props.config.apiGateways?.[gateway]) {
+      markInfrastructure(this.api, gateway === "websocket" ? "gateway:websocket" : `gateway:websocket:${gateway}`);
+    }
     this.apiId = this.api.apiId;
 
     this.stage = new apigatewayv2.WebSocketStage(this, "ProdStage", {
@@ -69,7 +76,8 @@ export class WebSocketApiStack extends cdk.Stack {
     //
     // The token is the identity source, so API Gateway refuses a handshake
     // that carries none without invoking the authorizer at all.
-    const authorizerTarget = getWebSocketAuthorizerIn(props.config, "cloud", props.inputs);
+    const routes = getWebSocketRoutesIn(props.config, "cloud", props.inputs, gateway);
+    const authorizerTarget = getWebSocketAuthorizerIn(props.config, "cloud", props.inputs, gateway);
     const webSocketAuthorizer = authorizerTarget
       ? new authorizers.WebSocketLambdaAuthorizer(
           "WebSocketLambdaAuthorizer",
@@ -78,9 +86,7 @@ export class WebSocketApiStack extends cdk.Stack {
         )
       : undefined;
 
-    for (const [routeKey, target] of Object.entries(
-      getWebSocketRoutesIn(props.config, "cloud", props.inputs),
-    )) {
+    for (const [routeKey, target] of Object.entries(routes)) {
       const idPrefix = constructName(routeKey);
       const route = this.api.addRoute(routeKey, {
         integration: new integrations.WebSocketLambdaIntegration(
@@ -101,7 +107,7 @@ export class WebSocketApiStack extends cdk.Stack {
       }
     }
 
-    this.grantConnectionManagement(props);
+    this.grantConnectionManagement(props, gateway, new Set(Object.values(routes)));
 
     new cdk.CfnOutput(this, "WebSocketAPIEndpoint", {
       value: `wss://${this.api.apiId}.execute-api.${this.region}.${cdk.Aws.URL_SUFFIX}/${this.stage.stageName}`,
@@ -121,14 +127,14 @@ export class WebSocketApiStack extends cdk.Stack {
    * the resource back in the handler stack — is what keeps the dependency
    * pointing one way.
    */
-  private grantConnectionManagement(props: WebSocketApiStackProps): void {
-    // The handlers this deployment built; only a prod deployment builds this stack.
+  private grantConnectionManagement(props: WebSocketApiStackProps, gateway: string, routes: ReadonlySet<LambdaTarget>): void {
     for (const target of getCloudTargets(props.config, ["webSocket", "http"], props.mode, { inputs: props.inputs })) {
       if (!target.cloud.manageConnections) continue;
-
-      const handler = props.targets.requireLambda(
-        toTargetReference("lambda", target.id) as LambdaTarget,
-      );
+      const reference = toTargetReference("lambda", target.id) as LambdaTarget;
+      // HTTP publishers use the application's default WebSocket API. A WebSocket
+      // handler uses the API whose routes invoke it.
+      if (target.role === "http" ? gateway !== "websocket" : !routes.has(reference)) continue;
+      const handler = props.targets.requireLambda(reference);
       if (!handler.role) {
         throw new Error(
           `Framework target "${target.reference}" declares cloud.manageConnections, but its function has no role to attach the policy to.`,

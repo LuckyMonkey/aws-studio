@@ -53,7 +53,9 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
     finally { transferRunning.current = false; setTransferring(false); }
   };
   const comments = review?.kind === "batch" ? (review.plan.comments ?? []) : [];
+  const removalIssues = review?.kind === "batch" ? review.plan.removalIssues : undefined;
   const manualComments = comments.some((comment) => comment.manualReason);
+  const closeReview = () => removalIssues ? draft.discard() : draft.backToEditing();
   return (
     <dialog
       ref={dialog}
@@ -61,14 +63,14 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
       aria-labelledby="preview-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!writing) draft.backToEditing();
+        if (!writing) closeReview();
       }}
       data-slot="preview"
     >
       <header className={dialogHeaderClasses}>
         <p className={dialogSubtitleClasses}>Inspector draft</p>
         <h2 id="preview-title" className={dialogTitleClasses}>
-          Review {draft.count} {draft.count === 1 ? "change" : "changes"}
+          {removalIssues ? "Review removal" : `Review ${draft.count} ${draft.count === 1 ? "change" : "changes"}`}
         </h2>
       </header>
       <div className={dialogBodyClasses}>
@@ -120,7 +122,17 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
             ) : null}
           </div>
         ) : null}
-        {review ? (
+        {removalIssues ? (
+          <section className={checkClasses("refused")} data-slot="check" aria-labelledby="removal-blocked">
+            <h3 id="removal-blocked" className={checkTitleClasses}>
+              <AlertTriangle size={16} aria-hidden />
+              Removal blocked
+            </h3>
+            <ul className="m-0 pl-4.5">
+              {removalIssues.map(issue => <li key={issue} className={checkMessageClasses}>{issue}</li>)}
+            </ul>
+          </section>
+        ) : review ? (
           <>
             {review.kind === "batch" && review.plan.rename ? (
               <section
@@ -346,7 +358,7 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
         ) : null}
       </div>
       <footer className={dialogFooterClasses}>
-        {review && !review.plan.ok ? (
+        {review && !review.plan.ok && !removalIssues ? (
           <span className="mr-auto text-caption text-refuse wrap-anywhere vp-540:w-full">
             {manualComments
               ? "Resolve the source comment, then refresh this review."
@@ -357,11 +369,12 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
           className={buttonClasses({ variant: "quiet" })}
           disabled={writing}
           autoFocus
-          onClick={() => draft.backToEditing()}
+          onClick={closeReview}
         >
-          Back to Editing
+          {removalIssues ? "Close" : "Back to Editing"}
         </button>
         <button
+          hidden={!!removalIssues}
           className={buttonClasses({ variant: "quiet" })}
           disabled={writing}
           onClick={() => draft.discard()}
@@ -369,7 +382,7 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
           Discard All
         </button>
         <button
-          hidden={review?.kind !== "batch" || activatesDependencies === true}
+          hidden={review?.kind !== "batch" || activatesDependencies === true || !!removalIssues}
           className={buttonClasses({ variant: "quiet" })}
           disabled={!review?.plan.ok || checking || writing || !!draftState.error || draft.invalid || draft.conflict}
           onClick={() => void transferToCoding()}

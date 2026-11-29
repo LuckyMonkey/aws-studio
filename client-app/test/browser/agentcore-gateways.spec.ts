@@ -1,6 +1,38 @@
 import { test, expect, assertAccessible, type StudioFixture } from "./support/test";
-import { location } from "./support/scenarios";
+import { batchPlan, location } from "./support/scenarios";
+import { gatewaysOf } from "../../shared/gateways";
 import { withConnectionAuthorizations } from "../../shared/permissions";
+
+const pool = "resource:cognito.userPool";
+
+function apiGatewayFixture(studio: StudioFixture) {
+  for (const model of Object.values(studio.response.snapshot.models)) {
+    const base = model.targets[0]!;
+    const http = { ...model.routes[0]!, id: "route:http:orders:/orders", path: "/orders", browserPath: "/api/orders", methods: ["GET"], auth: true };
+    const socket = { id: "route:ws:updates:status", kind: "webSocket" as const, path: "status", target: "lambda:status", origin: 'webSocket["status"]', auth: false };
+    const connect = { ...socket, id: "route:ws:updates:$connect", path: "$connect", auth: true, authorizer: "lambda:upgrade-authorizer" };
+    const mount = { ...http, id: "route:service:orders:/reports/*", target: "service:reports", path: "/reports/*", browserPath: "/api/reports/*", kind: "service" as const, methods: "*" as const, auth: false };
+    const routes = [http, socket, connect, mount];
+    Object.assign(model, {
+      cognitoAuthorizerResource: pool,
+      resources: [...model.resources, { id: pool, path: ["cognito", "userPool"], kind: "member", absent: false, typeText: "IUserPool" }],
+      targets: [...model.targets,
+        { ...base, ref: socket.target, id: "status", title: "Status", role: "webSocket", origins: [socket.origin] },
+        { ...base, ref: connect.authorizer, id: "upgrade-authorizer", title: "Upgrade authorizer", role: "webSocketAuthorizer" },
+      ],
+      routes: [...model.routes, ...routes],
+      gateways: [
+        ...gatewaysOf(model),
+        { id: "gateway:http:orders", protocol: "http", title: "Orders API", routes: [http.id, mount.id], lanes: base.lanes, stackResource: "framework-stack:OrdersHttpApiGatewayStack", origin: 'apiGateways["orders"]', authorizerResource: pool, authorizationEnabled: true },
+        { id: "gateway:websocket:updates", protocol: "websocket", title: "Updates API", routes: [socket.id, connect.id], lanes: base.lanes, stackResource: "framework-stack:UpdatesWebSocketApiStack", origin: 'apiGateways["updates"]', authorizer: connect.authorizer, authorizationEnabled: true },
+      ],
+    });
+  }
+  for (const [id, origin] of [["gateway:http:orders", 'apiGateways["orders"]'], ["gateway:websocket:updates", 'apiGateways["updates"]']]) {
+    Object.assign(studio.response.snapshot.source.entities, { [id]: { origin, key: location, value: location } });
+    Object.assign(studio.response.snapshot.source.editability, { [id]: { deploy: { kind: "absent" }, authorization: { kind: "absent" } } });
+  }
+}
 
 function gatewaysFixture(studio: StudioFixture) {
   for (const model of Object.values(studio.response.snapshot.models)) {
@@ -68,15 +100,24 @@ test("AgentCore gateways expose tools and independent deployment with an empty s
 
 for (const width of [1440, 390]) test(`API creator switches HTTP WebSocket and AgentCore while preserving identity at ${width}px`, async ({ page, studio }) => {
   await page.setViewportSize({ width, height: 1000 });
+  apiGatewayFixture(studio);
   await studio.goto();
   await page.getByRole("button", { name: "Add to application", exact: true }).click();
   await page.getByRole("dialog", { name: "Add to application", exact: true }).getByRole("button", { name: "API", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create API", exact: true });
   const type = dialog.getByRole("combobox", { name: "Type", exact: true });
   await expect(type).toHaveValue("http");
-  await dialog.getByRole("textbox", { name: "Stable identifier", exact: true }).fill("new-gateway");
-  await type.selectOption("webSocket");
-  await expect(dialog.getByRole("textbox", { name: "Route path or WebSocket key", exact: true })).toHaveValue("new-gateway");
+  const id = dialog.getByRole("textbox", { name: "Stable identifier", exact: true });
+  const cognito = dialog.getByRole("combobox", { name: "Cognito user pool", exact: true });
+  const review = dialog.getByRole("button", { name: "Review generated changes", exact: true });
+  await id.fill("new-gateway");
+  await expect(review).toBeDisabled();
+  await cognito.selectOption(pool);
+  await expect(review).toBeEnabled();
+  await type.selectOption("websocket");
+  await expect(cognito).toHaveCount(0);
+  await expect(id).toHaveValue("new-gateway");
+  await expect(review).toBeEnabled();
   await type.selectOption("agentcore");
   await expect(dialog.getByRole("textbox", { name: "Stable identifier", exact: true })).toHaveValue("new-gateway");
   await expect(dialog.getByRole("textbox", { name: "Implementation directory", exact: true })).toHaveCount(0);
@@ -86,5 +127,126 @@ for (const width of [1440, 390]) test(`API creator switches HTTP WebSocket and A
   expect(JSON.stringify(studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body)).toContain('"kind":"gateway"');
   await page.getByRole("button", { name: "Back to Editing", exact: true }).click();
   await dialog.getByRole("button", { name: "Cancel creation", exact: true }).click();
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
+});
+
+for (const gateway of [
+  { id: "gateway:http:orders", route: "route:http:orders:/orders", label: "GET /api/orders", category: "http", field: "Route path", value: "/second-order" },
+  { id: "gateway:websocket:updates", route: "route:ws:updates:status", label: "status", category: "webSocket", field: "WebSocket route key", value: "second-status" },
+] as const) test(`route reviews stay scoped to ${gateway.id}`, async ({ page, studio }) => {
+  apiGatewayFixture(studio);
+  await studio.goto(`/?select=${encodeURIComponent(gateway.id)}`);
+  const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
+  if (gateway.category === "http") {
+    await inspector.locator("summary").filter({ hasText: /^Settings$/ }).click();
+    await expect(inspector.getByRole("button", { name: "cognito.userPool", exact: true })).toBeVisible();
+  }
+  await inspector.locator("summary").filter({ hasText: /^Routes/ }).click();
+  const remove = inspector.getByRole("button", { name: `Remove route ${gateway.label}`, exact: true });
+  await remove.click();
+  await expect(inspector.getByText("Removal staged", { exact: true })).toBeVisible();
+  await inspector.getByRole("button", { name: `Undo removal of ${gateway.label}`, exact: true }).click();
+  await expect(inspector.getByText("Removal staged", { exact: true })).toHaveCount(0);
+  await remove.click();
+  await page.getByRole("button", { name: "Review Changes", exact: true }).click();
+  const plans = () => studio.requests.filter(request => request.path === "/api/edits/batch/plan");
+  expect(JSON.stringify(plans()[0]?.body)).toContain(JSON.stringify({ kind: "removeGatewayRoute", gateway: gateway.id, route: gateway.route }));
+  await page.getByRole("button", { name: "Back to Editing", exact: true }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await inspector.getByRole("button", { name: "Add route", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create API route", exact: true });
+  await expect(dialog.getByRole("combobox", { name: "Gateway", exact: true })).toHaveValue(gateway.id);
+  await dialog.getByRole("textbox", { name: "Stable identifier", exact: true }).fill("second-route");
+  await dialog.getByRole("textbox", { name: gateway.field, exact: true }).fill(gateway.value);
+  await dialog.getByRole("button", { name: "Review generated changes", exact: true }).click();
+  const creation = JSON.stringify(plans().at(-1)?.body);
+  expect(creation).toContain('"kind":"route"');
+  expect(creation).toContain(`"gateway":"${gateway.id}"`);
+  expect(creation).toContain(`"path":"${gateway.value}"`);
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
+});
+
+test("a protected gateway opens removal review with Apply disabled", async ({ page, studio }) => {
+  gatewaysFixture(studio);
+  const gateway = "gateway:agentcore:arithmetic";
+  for (const model of Object.values(studio.response.snapshot.models)) {
+    Object.assign(model, { ownership: { ...model.ownership, [gateway]: { managedBy: "framework", basis: "declared" } } });
+  }
+  const issue = "This gateway's declaration is protected.";
+  const diagnostics = [{ severity: "error", stage: "validate", message: issue }];
+  studio.reply("POST", "/api/edits/batch/plan", async route => {
+    await route.fulfill({ json: {
+      ...batchPlan(),
+      ok: false,
+      summaries: [`Remove ${gateway}`],
+      removalIssues: [issue],
+      preflight: {
+        dev: { mode: "dev", ok: false, diagnostics },
+        prod: { mode: "prod", ok: false, diagnostics },
+      },
+    } });
+  });
+  await studio.goto(`/?select=${encodeURIComponent(gateway)}`);
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const removal = inspector.locator("[data-slot=resource-removal]");
+  await removal.locator("summary").click();
+  await removal.getByRole("button", { name: "Review removal", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review removal" });
+  await expect(review.getByText(issue, { exact: true })).toBeVisible();
+  await expect(review.getByRole("button", { name: "Apply All", exact: true })).toBeDisabled();
+  expect(studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({ edits: [{ kind: "removeGateway", gateway }] });
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
+});
+
+for (const gateway of [
+  { id: "gateway:http:orders", setting: "Cognito authorizer", link: "cognito.userPool", inactive: "Unavailable while the Cognito authorizer is off" },
+  { id: "gateway:websocket:updates", setting: "Lambda authorizer", link: "Upgrade authorizer", inactive: "Handshake authorizer off" },
+] as const) test(`edits scoped deployment and authorization for ${gateway.id}`, async ({ page, studio }) => {
+  apiGatewayFixture(studio);
+  await studio.goto(`/?select=${encodeURIComponent(gateway.id)}`);
+  const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
+  await inspector.locator("summary").filter({ hasText: /^Settings$/ }).click();
+  const picker = inspector.getByRole("combobox", { name: "Deploy", exact: true });
+  await picker.selectOption("cloud-only");
+  await expect(inspector.locator("[data-slot=inspector-kind] [data-environment=dev]")).toHaveAttribute("data-enabled", "false");
+  await expect(inspector.locator("[data-slot=inspector-kind] [data-environment=prod]")).toHaveAttribute("data-enabled", "true");
+  const authorizer = inspector.getByRole("switch", { name: gateway.setting, exact: true });
+  await expect(authorizer).toHaveAttribute("aria-checked", "true");
+  await authorizer.click();
+  await expect(authorizer).toHaveAttribute("aria-checked", "false");
+  await expect(inspector.getByRole("button", { name: gateway.link, exact: true })).toBeVisible();
+  await inspector.locator("summary").filter({ hasText: /^Routes/ }).click();
+  await expect(inspector.getByText(gateway.inactive)).toBeVisible();
+  await assertAccessible(page);
+  await page.getByRole("button", { name: "Review Changes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Apply All", exact: true })).toBeVisible();
+  expect(studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({
+    edits: [
+      { kind: "gatewayDeploy", gateway: gateway.id, value: "cloud-only" },
+      { kind: "gatewayAuthorization", gateway: gateway.id, enabled: false },
+    ],
+  });
+  await page.getByRole("button", { name: "Back to Editing", exact: true }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(authorizer).toHaveAttribute("aria-checked", "true");
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
+});
+
+for (const gateway of [
+  "gateway:http:orders",
+  "gateway:websocket:updates",
+  "gateway:agentcore:arithmetic",
+  "gateway:http",
+]) test(`reviews removal with connections for ${gateway}`, async ({ page, studio }) => {
+  if (gateway.startsWith("gateway:agentcore:")) gatewaysFixture(studio);
+  else apiGatewayFixture(studio);
+  await studio.goto(`/?select=${encodeURIComponent(gateway)}`);
+  const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
+  const removal = inspector.locator("[data-slot=resource-removal]");
+  await removal.locator("summary").click();
+  await expect(removal).toHaveText(/^Remove resource\s*Apply removes the gateway and its connections from the project configuration\.\s*Review removal$/);
+  await removal.getByRole("button", { name: "Review removal", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Apply All", exact: true })).toBeVisible();
+  expect(studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({ edits: [{ kind: "removeGateway", gateway }] });
   expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
 });

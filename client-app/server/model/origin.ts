@@ -17,6 +17,7 @@ export const SECTIONS = [
   "tools",
   "agents",
   "gateways",
+  "apiGateways",
 ] as const;
 
 export type Section = (typeof SECTIONS)[number];
@@ -28,7 +29,7 @@ export interface ParsedOrigin {
   readonly chain: readonly string[];
 }
 
-const ORIGIN = /^(http|webSocket|events|services|tasks|workflows|tools|agents|gateways)\["(.+?)"\]((?:\.[A-Za-z]+)*)$/;
+const ORIGIN = /^(http|webSocket|events|services|tasks|workflows|tools|agents|gateways|apiGateways)\["(.+?)"\]((?:\.[A-Za-z]+)*)$/;
 
 export function parseOrigin(origin: string): ParsedOrigin | undefined {
   if (origin === "defaults") return { section: "defaults", key: "defaults", chain: [] };
@@ -43,7 +44,7 @@ export function parseOrigin(origin: string): ParsedOrigin | undefined {
 
 /** Where a message names an origin, the first one it names. */
 export function originInMessage(message: string): string | undefined {
-  return /(?:http|webSocket|events|services|tasks|workflows|tools|agents|gateways)\["[^"]+"\](?:\.authorizer)?/.exec(message)?.[0];
+  return /(?:http|webSocket|events|services|tasks|workflows|tools|agents|gateways|apiGateways)\["[^"]+"\](?:\.authorizer)?/.exec(message)?.[0];
 }
 
 /**

@@ -7,10 +7,13 @@ export function drawnAs(model: ModeModel): Readonly<Record<string, string>> {
   const representatives: Record<string, string> = {};
   for (const gateway of gatewaysOf(model)) {
     if (gateway.protocol === "agentcore") continue;
-    representatives[gateway.stackResource] = gateway.id;
-    for (const resource of model.resources) if (resource.stackClass === (gateway.protocol === "http" ? "HttpApiGatewayStack" : "WebSocketApiStack")) representatives[resource.id] = gateway.id;
+    if (gateway.stackResource) representatives[gateway.stackResource] = gateway.id;
+    for (const route of gateway.routes) representatives[route] = gateway.id;
+    if (gateway.id === `gateway:${gateway.protocol}`) {
+      for (const resource of model.resources) if (resource.stackClass === (gateway.protocol === "http" ? "HttpApiGatewayStack" : "WebSocketApiStack")) representatives[resource.id] = gateway.id;
+    }
   }
-  for (const route of model.routes) representatives[route.id] = route.kind === "agent" ? route.target : route.kind === "webSocket" ? "gateway:websocket" : "gateway:http";
+  for (const route of model.routes) if (route.kind === "agent") representatives[route.id] = route.target;
   // A catalog group is one building: its inputs, secrets and nested groups stand in it, as fields stand in a stack.
   const resources = new Map(model.resources.map((resource) => [resource.id, resource]));
   for (const resource of model.resources) {

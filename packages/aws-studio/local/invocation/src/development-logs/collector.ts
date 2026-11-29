@@ -50,10 +50,12 @@ export function developmentLogResourceIds(
     ]);
   for (const route of normalized.http)
     ids.add(
-      `route:${route.type === "service" ? "service" : "http"}:${route.path}`,
+      `route:${route.type === "service" ? "service" : "http"}:${route.gateway ? `${route.gateway}:` : ""}${route.path}`,
     );
   for (const route of normalized.webSocket)
-    ids.add(`route:ws:${route.routeKey}`);
+    ids.add(`route:ws:${route.gateway ? `${route.gateway}:` : ""}${route.routeKey}`);
+  for (const [id, gateway] of Object.entries(config.apiGateways ?? {}))
+    if (gateway && id !== gateway.protocol) ids.add(`gateway:${gateway.protocol}:${id}`);
   for (const route of getAgentBrowserRoutes(config))
     ids.add(`route:agent:${route.path}`);
   if (config.resources) {

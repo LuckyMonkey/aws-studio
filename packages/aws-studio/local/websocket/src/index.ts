@@ -8,9 +8,12 @@ import env from "dotenv";
 import { getLocalBrowserOrigins } from "aws-studio/local/origins";
 import { LocalLambdaExecutor } from "aws-studio/local";
 import {
+  apiGatewayEnabled,
   getWebSocketAuthorizerIn,
   getWebSocketRoutesIn,
   validateFrameworkConfig,
+  type DeployLane,
+  type FrameworkConfig,
   type LambdaTarget,
 } from "aws-studio/config";
 import { loadFrameworkConfig } from "aws-studio/config/source";
@@ -26,18 +29,36 @@ import {
 // The project this runs for, loaded by root: see loadFrameworkConfig.
 const framework = loadFrameworkConfig();
 
-export interface LocalWebSocketOptions {
-  readonly executor: Pick<LocalLambdaExecutor, "invoke">;
+interface LocalWebSocketGateway {
   readonly routes: Readonly<Record<string, LambdaTarget>>;
   readonly authorizerTarget?: LambdaTarget;
+}
+
+export interface LocalWebSocketOptions extends Partial<LocalWebSocketGateway> {
+  readonly executor: Pick<LocalLambdaExecutor, "invoke">;
   readonly browserOrigins: readonly string[];
+  readonly gateways?: ReadonlyMap<string, LocalWebSocketGateway>;
+}
+
+export function localWebSocketGateways(
+  config: FrameworkConfig,
+  inputs?: DeployLane,
+): Pick<LocalWebSocketOptions, "routes" | "authorizerTarget" | "gateways"> {
+  const gateway = (key: string): LocalWebSocketGateway => ({
+    routes: getWebSocketRoutesIn(config, "local", inputs, key),
+    authorizerTarget: getWebSocketAuthorizerIn(config, "local", inputs, key),
+  });
+  const enabled = (key: string) => apiGatewayEnabled(config, key, "local", inputs);
+  const gateways = new Map(Object.entries(config.apiGateways ?? {})
+    .filter(([key, declaration]) => declaration && key !== "websocket" && declaration.protocol === "websocket" && enabled(key))
+    .map(([key]) => [key, gateway(key)]));
+  return { ...(enabled("websocket") ? gateway("websocket") : {}), gateways };
 }
 
 /** The two local gateway servers, injectable without starting an application runtime. */
 export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
   const executor = options.executor;
-  const webSocketRoutes = options.routes;
-  const authorizerTarget = options.authorizerTarget;
+  const defaultGateway = options.routes && { routes: options.routes, authorizerTarget: options.authorizerTarget };
 
   interface Connection {
     readonly socket: WebSocket;
@@ -45,15 +66,21 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
     readonly connectedAt: number;
     readonly domainName: string;
     readonly headers: IncomingMessage["headers"];
+    readonly gatewayKey?: string;
+    readonly routes: LocalWebSocketGateway["routes"];
     readonly authorizer?: Record<string, unknown>;
   }
   const connections = new Map<string, Connection>();
   const socketIds = new WeakMap<WebSocket, string>();
   const routeIds = new WeakMap<DevelopmentCorrelation, string>();
-  const markRoute = (correlation: DevelopmentCorrelation, routeKey: string) => {
-    if (Object.prototype.hasOwnProperty.call(webSocketRoutes, routeKey)) routeIds.set(correlation, `route:ws:${routeKey}`);
+  const gatewayIds = new WeakMap<DevelopmentCorrelation, string>();
+  const markGateway = (correlation: DevelopmentCorrelation, key: string | undefined) => {
+    if (key) gatewayIds.set(correlation, `gateway:websocket:${key}`);
   };
-  const observe = (kind: string, correlation: DevelopmentCorrelation, details?: unknown, outcome?: string, level: "info" | "warn" | "error" = "info") => observeDevelopment({ resourceId: "gateway:websocket", kind, correlation, relatedResourceIds: routeIds.has(correlation) ? [routeIds.get(correlation)!] : [], details, outcome, level });
+  const markRoute = (correlation: DevelopmentCorrelation, key: string | undefined, routes: LocalWebSocketGateway["routes"], routeKey: string) => {
+    if (Object.prototype.hasOwnProperty.call(routes, routeKey)) routeIds.set(correlation, `route:ws:${key ? `${key}:` : ""}${routeKey}`);
+  };
+  const observe = (kind: string, correlation: DevelopmentCorrelation, details?: unknown, outcome?: string, level: "info" | "warn" | "error" = "info") => observeDevelopment({ resourceId: gatewayIds.get(correlation) ?? "gateway:websocket", kind, correlation, relatedResourceIds: routeIds.has(correlation) ? [routeIds.get(correlation)!] : [], details, outcome, level });
   const errorDetails = (error: unknown) => error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : error;
   const send = (socket: WebSocket, body: string, correlation: DevelopmentCorrelation, source: string) => {
     observe("websocket.push.attempted", correlation, { source, bytes: Buffer.byteLength(body), body: sanitizeDevelopmentValue(body, { contentType: "text/plain", secrets: developmentSecrets() }).value }, "attempted");
@@ -91,8 +118,9 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
     let supplied: DevelopmentCorrelation = {};
     if (typeof diagnosticHeader === "string" && diagnosticHeader.length <= 2048) { try { supplied = sanitizeDevelopmentCorrelation(JSON.parse(diagnosticHeader)); } catch { /* Optional evidence only. */ } }
     const correlation = newDevelopmentCorrelation({ ...supplied, connectionId });
-    observe("websocket.management.received", correlation, { method: req.method });
     const connection = connections.get(connectionId);
+    markGateway(correlation, connection?.gatewayKey);
+    observe("websocket.management.received", correlation, { method: req.method });
     if (!connection || connection.socket.readyState !== WebSocket.OPEN) {
       observe("websocket.management.gone", correlation, { method: req.method }, "gone", "warn");
       json(res, 410, { message: "Gone" }, { "x-amzn-errortype": "GoneException" });
@@ -154,10 +182,16 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
   server.on("upgrade", async (request, socket, head) => {
     const connectionId = randomUUID();
     const correlation = newDevelopmentCorrelation({ connectionId, requestId: randomUUID() });
-    markRoute(correlation, "$connect");
-    observe("websocket.connect.received", correlation, { path: (request.url ?? "/").split("?")[0] });
+    const pathname = (request.url ?? "/").split("?")[0]!;
+    const named = pathname === "/__gateway" || pathname.startsWith("/__gateway/");
+    const gatewayKey = named ? /^\/__gateway\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\/?$/.exec(pathname)?.[1] : undefined;
+    const gateway = named ? options.gateways?.get(gatewayKey ?? "") : defaultGateway;
+    markGateway(correlation, gatewayKey);
+    if (gateway) markRoute(correlation, gatewayKey, gateway.routes, "$connect");
+    observe("websocket.connect.received", correlation, { path: pathname });
     try {
-      if (!Object.keys(webSocketRoutes).length) { observe("websocket.connect.rejected", correlation, { reason: "no-local-routes" }, "rejected", "warn"); rejectHandshake(socket, 404, "Not Found"); return; }
+      if (!gateway || !Object.keys(gateway.routes).length) { observe("websocket.connect.rejected", correlation, { reason: "no-local-routes" }, "rejected", "warn"); rejectHandshake(socket, 404, "Not Found"); return; }
+      const { routes: webSocketRoutes, authorizerTarget } = gateway;
       // `ws` performs no same-origin check of its own, so without this any page
       // in the browser could open a credentialed socket against this server.
       const requestOrigin = request.headers.origin;
@@ -177,13 +211,14 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
         (multiValueQueryParams[key] ??= []).push(value);
       }
       const connectedAt = Date.now();
+      const apiId = gatewayKey ?? "local";
 
       let authorizer: Record<string, unknown> | undefined;
       if (authorizerTarget) {
         const authorizerEvent = {
           type: "REQUEST",
-          methodArn: "arn:aws:execute-api:local:local:local/prod/$connect",
-          requestContext: { connectionId, apiId: "local", stage: "prod", routeKey: "$connect", eventType: "CONNECT" },
+          methodArn: `arn:aws:execute-api:local:local:${apiId}/prod/$connect`,
+          requestContext: { connectionId, apiId, stage: "prod", routeKey: "$connect", eventType: "CONNECT" },
           queryStringParameters: singleValueQueryParams,
           headers: request.headers as Record<string, string>,
         };
@@ -220,6 +255,7 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
         webSocketRoutes.$connect,
         createConnectEvent({
           connectionId,
+          apiId,
           requestId: correlation.requestId,
           connectedAt,
           domainName,
@@ -248,6 +284,8 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
           connectedAt,
           domainName,
           headers: request.headers,
+          gatewayKey,
+          routes: webSocketRoutes,
           ...(authorizer ? { authorizer } : {}),
         });
         socketIds.set(ws, connectionId);
@@ -268,8 +306,10 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
       ws.close(1011, "Missing connection id");
       return;
     }
+    const { gatewayKey, routes: webSocketRoutes } = connection;
     const eventOptions = {
       connectionId,
+      apiId: gatewayKey ?? "local",
       connectedAt: connection.connectedAt,
       domainName: connection.domainName,
       headers: connection.headers,
@@ -279,6 +319,7 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
     ws.on("message", async (message, isBinary) => {
       const messageId = randomUUID();
       const correlation = newDevelopmentCorrelation({ ...connection.correlation, spanId: randomUUID(), parentSpanId: connection.correlation.spanId, requestId: messageId, messageId });
+      markGateway(correlation, gatewayKey);
       // Routed as API Gateway routes it: $request.body.action when the message
       // is JSON naming a declared route, $default otherwise — including when it
       // is not JSON at all. The body the handler receives is the message itself.
@@ -294,7 +335,7 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
           ? (action as keyof typeof webSocketRoutes)
           : "$default";
       const target = webSocketRoutes[routeKey as keyof typeof webSocketRoutes];
-      if (target) markRoute(correlation, routeKey);
+      if (target) markRoute(correlation, gatewayKey, webSocketRoutes, routeKey);
       observe("websocket.message.received", correlation, { routeKey, target, body: isBinary ? "[binary message omitted]" : sanitizeDevelopmentValue(body, { contentType: "text/plain", secrets: developmentSecrets() }).value });
       if (!target) {
         observe("websocket.route.unmatched", correlation, { routeKey }, "unmatched", "warn");
@@ -322,7 +363,8 @@ export function createLocalWebSocketRuntime(options: LocalWebSocketOptions) {
 
     ws.on("close", async (statusCode, reason) => {
       const correlation = newDevelopmentCorrelation({ ...connection.correlation, spanId: randomUUID(), parentSpanId: connection.correlation.spanId, requestId: randomUUID() });
-      markRoute(correlation, "$disconnect");
+      markGateway(correlation, gatewayKey);
+      markRoute(correlation, gatewayKey, webSocketRoutes, "$disconnect");
       observe("websocket.disconnect.observed", correlation, { statusCode, reason: reason.toString() }, "disconnected");
       connections.delete(connectionId);
       if (!webSocketRoutes.$disconnect) return;
@@ -365,8 +407,7 @@ if (require.main === module) {
   const developmentLogProducer = initializeDevelopmentLogProducer({ component: "websocket-api" });
   const executor = new LocalLambdaExecutor({ config: framework });
   const runtime = createLocalWebSocketRuntime({ executor,
-    routes: getWebSocketRoutesIn(framework, "local", localDeployInputs()),
-    authorizerTarget: getWebSocketAuthorizerIn(framework, "local", localDeployInputs()),
+    ...localWebSocketGateways(framework, localDeployInputs()),
     browserOrigins: getLocalBrowserOrigins(),
   });
   const port = Number(process.env.PORT) || 8081;

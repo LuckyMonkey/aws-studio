@@ -11,6 +11,7 @@ import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as logs from "aws-cdk-lib/aws-logs";
 import {
+  apiGatewayDeclaration,
   getDeclaredHttpMethods,
   getHttpRoutes,
   getPublicRoutePath,
@@ -23,6 +24,8 @@ import {
   type ServiceTarget,
 } from "aws-studio/config";
 import type { IUserPool, IUserPoolClient } from "aws-cdk-lib/aws-cognito";
+import { markInfrastructure } from "./framework-inventory";
+import { resolveLinkedResource } from "./framework-resources";
 import { FrameworkTargetRegistry } from "./framework-target-registry";
 
 /**
@@ -43,10 +46,9 @@ export interface HttpApiGatewayStackProps extends cdk.StackProps {
   config: FrameworkConfig;
   inputs?: DeployLane;
   targets: FrameworkTargetRegistry;
+  gateway?: string;
   /**
-   * The user pool this API authorizes against, supplied by the composition root
-   * rather than forwarded through a handler stack: the API/router and the
-   * handlers are separate consumers of one Cognito contract.
+   * The composition root's user pool for applications with an implicit HTTP API.
    */
   cognito: CognitoResources;
   frontendUrls: string[];
@@ -87,12 +89,34 @@ function routeMethods(route: HttpRouteDefinition): apigwv2.HttpMethod[] {
     : route.methods.map((method) => HTTP_METHODS[method]);
 }
 
+function cognitoAuthorizer(scope: cdk.Stack, props: HttpApiGatewayStackProps, gateway: string): apigwv2.IHttpRouteAuthorizer | undefined {
+  const id = "HttpUserPoolAuthorizer";
+  const settings = apiGatewayDeclaration(props.config, gateway);
+  if (settings?.authorization === false) return undefined;
+  if (settings?.protocol !== "http") {
+    return new authorizers.HttpUserPoolAuthorizer(id, props.cognito.userPool, {
+      userPoolClients: [props.cognito.userPoolClient],
+    });
+  }
+
+  const origin = `apiGateways[${JSON.stringify(gateway)}].authorizer`;
+  const userPoolId = resolveLinkedResource(scope, settings.authorizer.userPoolId, origin, true);
+  const clientId = resolveLinkedResource(scope, settings.authorizer.userPoolClientId, origin, true);
+  if (typeof userPoolId !== "string" || !userPoolId || typeof clientId !== "string" || !clientId) {
+    throw new Error(`${origin} must resolve to a Cognito user pool ID and client ID.`);
+  }
+  return new authorizers.HttpJwtAuthorizer(id, `https://cognito-idp.${scope.region}.amazonaws.com/${userPoolId}`, {
+    jwtAudience: [clientId],
+  });
+}
+
 export class HttpApiGatewayStack extends cdk.Stack {
   public readonly apiDomainName: string;
 
   constructor(scope: Construct, id: string, props: HttpApiGatewayStackProps) {
     super(scope, id, props);
     validateFrameworkConfig(props.config);
+    const gateway = props.gateway ?? "http";
 
     const accessLogGroup = new logs.LogGroup(this, "HttpApiAccessLogs", {
       retention: logs.RetentionDays.ONE_WEEK,
@@ -106,13 +130,16 @@ export class HttpApiGatewayStack extends cdk.Stack {
         allowOrigins: props.frontendUrls,
         // Derived from the manifest, not listed: the preflight surface stays
         // exactly as wide as the routes that exist.
-        allowMethods: getDeclaredHttpMethods(props.config, "cloud", props.inputs).map(
+        allowMethods: getDeclaredHttpMethods(props.config, "cloud", props.inputs, gateway).map(
           (method) => CORS_METHODS[method],
         ),
         allowHeaders: ["Content-Type", "Authorization"],
         allowCredentials: true,
       },
     });
+    if (props.config.apiGateways?.[gateway]) {
+      markInfrastructure(api, gateway === "http" ? "gateway:http" : `gateway:http:${gateway}`);
+    }
 
     this.apiDomainName = `${api.apiId}.execute-api.${this.region}.${cdk.Aws.URL_SUFFIX}`;
     // A custom-domain website imports this id. Keep that historical export
@@ -139,22 +166,14 @@ export class HttpApiGatewayStack extends cdk.Stack {
       },
     });
 
-    const userPool = props.cognito.userPool;
-    const userPoolClient = props.cognito.userPoolClient;
-    const userPoolAuthorizer = new authorizers.HttpUserPoolAuthorizer(
-      "HttpUserPoolAuthorizer",
-      userPool,
-      {
-        identitySource: ["$request.header.Authorization"],
-        userPoolClients: [userPoolClient],
-      },
-    );
+    const userPoolAuthorizer = cognitoAuthorizer(this, props, gateway);
 
     const addRoutes = (
       route: HttpRouteDefinition,
       routePath: string,
       integration: apigwv2.HttpRouteIntegration,
     ) => {
+      if (route.auth && !userPoolAuthorizer) throw new Error(`${route.origin} requires a Cognito authorizer.`);
       api.addRoutes({
         path: routePath,
         methods: routeMethods(route),
@@ -199,7 +218,7 @@ export class HttpApiGatewayStack extends cdk.Stack {
     // Routes whose target is disabled for the cloud scope are skipped here, so
     // a deploy toggle in framework.config.ts removes the resource and the route
     // that would have pointed at nothing.
-    for (const [, route] of getHttpRoutes(props.config, "cloud", props.inputs)) {
+    for (const [, route] of getHttpRoutes(props.config, "cloud", props.inputs, gateway)) {
       // The `-api` suffix is redundant in a CloudFormation id, and dropping it
       // is what the existing logical ids already do. Kept for that reason only.
       const idPrefix = constructName(route.target.replace(/-api$/, ""));

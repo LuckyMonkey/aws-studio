@@ -111,7 +111,10 @@ test("Studio assigns catalog, declared and structural ownership in both modes", 
 
 test("the server refuses changes to definitions Studio does not own, and allows developer-owned ones", async () => {
   await assert.rejects(edits.planBatch([{ kind: "field", intent: { target: "lambda:platform", field: "lambda.memorySize", value: 512 } }], revision()), /lambda:platform: the AWS Studio platform maintains it/);
-  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:platform" }], revision()), /platform maintains it/);
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:platform" }], revision());
+  assert.equal(removal.ok, false);
+  assert.match(removal.removalIssues?.join(" ") ?? "", /platform maintains it/);
+  await assert.rejects(edits.applyBatch(removal.planId), /Fix the rejected settings/);
   await assert.rejects(edits.planBatch([{ kind: "route", route: "route:http:/platform", value: "/moved" }], revision()), /platform maintains it/);
   await assert.rejects(edits.planBatch([{ kind: "resourceConfig", intent: { resource: "resource:fixed", kind: "input", fromEnv: "RENAMED", group: "", requirements: {}, modes: { dev: { present: true, required: false, default: "one" }, prod: { present: true, required: false, default: "one" } } } }], revision()), /platform maintains it/);
   // The shared definition stays protected when either mode assigns it to the framework.

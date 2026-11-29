@@ -216,12 +216,19 @@ export function buildSourceIndex(
       }
     }
     for (const gateway of model.gateways ?? []) {
-      if (gateway.protocol !== "agentcore") continue;
+      if (!gateway.origin) continue;
       const source = locateOrigin(repositoryRoot, files, located, gateway.origin);
       if (source) entities[gateway.id] = source;
       const parsed = parseOrigin(gateway.origin), entry = parsed && findEntry(located, parsed), value = entry && entryValue(files, entry);
       const declaration = value && parsed && declarationObject(value, parsed.section, parsed.chain);
-      if (declaration && !("unsupported" in declaration)) editability[gateway.id] = { deploy: propertyAt(declaration.object, ["deploy"]).editability, tools: literalListEditability(declaration.object, "tools", gateway.tools) };
+      if (declaration && !("unsupported" in declaration)) {
+        editability[gateway.id] = {
+          deploy: propertyAt(declaration.object, ["deploy"]).editability,
+          ...(gateway.protocol === "agentcore"
+            ? { tools: literalListEditability(declaration.object, "tools", gateway.tools) }
+            : { authorization: propertyAt(declaration.object, ["authorization"]).editability }),
+        };
+      }
     }
     for (const route of model.routes) {
       const source = locateOrigin(repositoryRoot, files, located, route.origin);

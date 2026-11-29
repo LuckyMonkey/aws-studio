@@ -264,6 +264,8 @@ export interface ModelRoute {
   /** `route:http:/graphql`, `route:service:/example-service/*`, `route:ws:$connect`, `route:agent:/chat/example`. */
   readonly id: string;
   readonly kind: "http" | "service" | "webSocket" | "agent";
+  /** API Gateway ID for a route on a project-declared endpoint. */
+  readonly gateway?: string;
   readonly path: string;
   /** What the browser calls: under /api for HTTP and services, as declared for agents. */
   readonly browserPath?: string;
@@ -549,6 +551,8 @@ export interface ModeModel {
   /** Framework-projected token previews, including role-specific development placement. */
   readonly deployChoices?: Readonly<Record<TargetRole, Readonly<Record<string, { readonly local: boolean; readonly cloud: boolean; readonly dev: boolean; readonly prod: boolean }>>>>;
   readonly gateways?: readonly import("./gateways").ModelGateway[];
+  readonly cognitoAuthorizerResource?: string;
+  readonly cognitoAuthorizerReferences?: { readonly userPoolId: readonly string[]; readonly userPoolClientId: readonly string[] };
   readonly triggers?: readonly import("./triggers").TriggerBinding[];
   readonly triggerAdapters?: readonly import("./triggers").TriggerAdapterMetadata[];
   /** The framework's CDK-derived supported names, independent of regional availability. */

@@ -19,6 +19,7 @@ export type LocalWebSocketEvent = Omit<
 
 type EventOptions = {
   connectionId: string;
+  apiId?: string;
   requestId?: string;
   domainName: string;
   connectedAt: number;
@@ -71,7 +72,7 @@ function requestContext(
     requestId,
     domainName: options.domainName,
     connectionId: options.connectionId,
-    apiId: "local",
+    apiId: options.apiId ?? "local",
     ...(options.authorizer ? { authorizer: options.authorizer } : {}),
   };
 }

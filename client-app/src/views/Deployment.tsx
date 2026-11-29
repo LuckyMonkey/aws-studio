@@ -1,4 +1,5 @@
 import { gatewaysOf, type ModelGateway } from "../../shared/gateways";
+import { deployLanes } from "aws-studio/config";
 import {
   InspectorCount,
   InspectorSummary,
@@ -34,23 +35,19 @@ export function useHoverEnvironments(entity: Parameters<typeof nodeHoverFacts>[0
   };
 }
 
-/** AgentCore gateways have an independent, draft-aware deployment setting. */
-export function useGatewayEnvironments(gateway: Extract<ModelGateway, { protocol: "agentcore" }>) {
-  const { snapshot, draft } = useStudio();
+/** Saved gateways use projected lanes; a staged token previews the pending setting. */
+export function useGatewayEnvironments(gateway: ModelGateway) {
+  const { draftState } = useStudio();
   const hover = useHoverEnvironments("gateway", gateway.id);
-  const value = draft.gatewayDeploy(gateway.id);
-  const places = (["dev", "prod"] as const).map(mode => {
-    const graph = snapshot.models[mode];
-    const saved = gatewaysOf(graph).find(item => item.id === gateway.id);
-    const lanes = saved && typeof value === "string"
-      ? previewDeploymentLanes({ lanes: saved.lanes, role: "agent" }, value, graph.deployChoices?.agent)
-      : saved?.lanes;
-    const local = mode === "dev" && lanes?.local;
-    const cloud = mode === "dev" ? lanes?.dev : lanes?.prod;
-    return [mode, { enabled: !!local || !!cloud, description: [local ? "Your machine" : undefined, cloud ? "AgentCore Gateway" : undefined].filter(Boolean).join(" + ") || "Not deployed" }] as const;
-  });
-  const result = Object.fromEntries(places) as Record<Mode, { enabled: boolean; description: string }>;
-  return { ...hover, availability: { dev: result.dev.enabled, prod: result.prod.enabled }, descriptions: { dev: result.dev.description, prod: result.prod.description }, unavailableDescription: { dev: result.dev.description, prod: result.prod.description } };
+  const pending = draftState.entries.find(entry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayDeploy" && entry.operation.gateway === gateway.id);
+  if (pending?.kind !== "gatewayConfiguration" || pending.operation.kind !== "gatewayDeploy" || typeof pending.operation.value !== "string") return hover;
+  const token = pending.operation.value === "inherit" ? "both" : pending.operation.value;
+  const lanes = deployLanes("agent", token);
+  const descriptions = {
+    dev: lanes.local ? "Your machine" : "Not deployed",
+    prod: lanes.prod ? gateway.protocol === "agentcore" ? "AgentCore Gateway" : `API Gateway ${gateway.title}` : "Not deployed",
+  };
+  return { ...hover, availability: { dev: lanes.local, prod: lanes.prod }, descriptions, unavailableDescription: descriptions };
 }
 
 /** The map's workload location, including staged Deploy changes. */

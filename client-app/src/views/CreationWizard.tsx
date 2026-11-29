@@ -1,5 +1,6 @@
 import { gatewaysOf } from "../../shared/gateways";
 import { sourceEditBlocked } from "../editing-state";
+import { titleOf } from "../lookup";
 import { Select, TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -32,6 +33,16 @@ import { TagRows } from "./Tags";
 import { deploymentSettingLabel } from "../deployment";
 import { resourceOutputEnvironmentName } from "aws-studio/config";
 
+const functionCategory: CreationField = {
+  key: "category",
+  label: "Function category",
+  initial: "event",
+  options: ["event", "http", "webSocket", "tool"],
+};
+const sharedFunctionSettings = [
+  "id", "description", "tags", "directory", "implementation", "bindingResource", "bindingVariable",
+] as const;
+
 /** Forms are part of InspectorDraft: review/back, source conflicts, navigation,
  * browser exit, discard and apply all share the existing session lifecycle. */
 export function CreationWizard({
@@ -41,7 +52,7 @@ export function CreationWizard({
   readonly entry: CreationEntry;
   readonly back: () => void;
 }) {
-  const { draft, draftState, model, snapshot, live, response } = useStudio();
+  const { draft, draftState, model, snapshot, index, live, response } = useStudio();
   const dialog = useRef<HTMLDialogElement>(null);
   const prefix = useId();
   const [tagError, setTagError] = useState<string>();
@@ -49,10 +60,22 @@ export function CreationWizard({
   const touch = (field: string) =>
     setTouched((current) => (current.has(field) ? current : new Set([...current, field])));
   const creator = CREATORS[entry.resourceKind];
-  const api = entry.resourceKind === "route" || entry.resourceKind === "gateway";
+  const api = entry.resourceKind === "gateway";
+  const cognito = snapshot.models.dev.cognitoAuthorizerResource;
+  const cognitoPool = cognito === snapshot.models.prod.cognitoAuthorizerResource ? cognito : undefined;
   const catalogInput = entry.resourceKind === "input" || entry.resourceKind === "secret";
   const linkedToEnv = entry.resourceKind === "secret" || entry.form.linkedToEnv !== false;
   const disabled = sourceEditBlocked({ draftState, draft, model, live });
+  const functionCreation = entry.resourceKind === "function" || entry.resourceKind === "tool";
+  const routeCreation = entry.resourceKind === "route";
+  const category = entry.resourceKind === "tool" ? "tool" : entry.form.category;
+  const gatewayProtocol = category === "http" ? "http"
+    : category === "webSocket" ? "websocket"
+      : category === "tool" ? "agentcore" : undefined;
+  const compatibleGateways = gatewayProtocol ? gatewaysOf(model).filter(gateway => gateway.protocol === gatewayProtocol) : [];
+  const gatewayId = String(entry.form.gateway ?? "");
+  const gatewaySelected = !!gatewayId;
+  const gatewayAvailable = compatibleGateways.some(gateway => gateway.id === gatewayId);
   useEffect(() => {
     const element = dialog.current!;
     if (!draftState.reviewOpen && !draftState.pendingNavigation) element.showModal();
@@ -60,24 +83,29 @@ export function CreationWizard({
   }, [draftState.reviewOpen, draftState.pendingNavigation]);
   let problem: CreationValidationError | undefined;
   const newWebSocket =
-    (entry.resourceKind === "function" || entry.resourceKind === "route") &&
-    entry.form.category === "webSocket" &&
+    category === "webSocket" && gatewaySelected &&
     !entry.form.existingTarget;
   let webSocketCondition: ReturnType<typeof webSocketCreationCondition>;
   let webSocketConditionProblem: CreationValidationError | undefined;
   if (newWebSocket)
     try {
-      webSocketCondition = webSocketCreationCondition(Object.values(snapshot.models));
+      webSocketCondition = webSocketCreationCondition(Object.values(snapshot.models), gatewayId);
     } catch (error) {
       if (error instanceof CreationValidationError) webSocketConditionProblem = error;
     }
   try {
     const request = readCreationRequest({ kind: entry.resourceKind, ...entry.form });
     if (request.kind === "vpc") problem = networkCreationProblem(request, model.networks ?? []);
+    if (api && entry.form.protocol === "http" && (!cognitoPool || entry.form.authorizerResource !== cognitoPool))
+      problem = new CreationValidationError("authorizerResource", "Select the application's configured Cognito user pool.");
+    if (routeCreation && !gatewaySelected)
+      problem = new CreationValidationError("gateway", "Select a gateway for this route.");
+    if ((functionCreation || routeCreation) && gatewaySelected && !gatewayAvailable)
+      problem = new CreationValidationError("gateway", "Choose a compatible gateway.");
     if (newWebSocket && entry.form.deploy !== "none") {
-      problem = webSocketConditionProblem;
+      problem ??= webSocketConditionProblem;
       if (webSocketCondition && entry.form.deploy !== "both")
-        problem = new CreationValidationError(
+        problem ??= new CreationValidationError(
           "deploy",
           "Choose Use $connect condition or Off for this WebSocket handler.",
         );
@@ -86,7 +114,11 @@ export function CreationWizard({
     if (error instanceof CreationValidationError) problem = error;
   }
   const fields = creator.fields.filter((field) => {
-    if (api && field.key === "category") return false;
+    if (api) {
+      if (["protocol", "authorizerResource"].includes(field.key)) return false;
+      if (["tools", "deploy"].includes(field.key)) return entry.form.protocol === "agentcore";
+    }
+    if ((functionCreation || routeCreation) && ["category", "gateway", "path", "method", "head"].includes(field.key)) return false;
     if (entry.resourceKind === "input") {
       if (["envName", "required", "defaultValue"].includes(field.key)) return linkedToEnv;
       if (field.key === "value") return !linkedToEnv;
@@ -101,19 +133,39 @@ export function CreationWizard({
       return entry.form.template === "identity-pool";
     const lambda = entry.resourceKind === "function" || entry.resourceKind === "route";
     if (!lambda) return true;
-    if (field.key === "head") return entry.form.category === "http" && entry.form.method === "GET";
-    if (field.key === "localReplay") return entry.form.category === "event";
-    if (entry.form.category === "event" && ["path", "method", "auth"].includes(field.key))
-      return false;
-    if (entry.form.category === "webSocket" && ["method", "auth"].includes(field.key)) return false;
-    if (
-      entry.resourceKind === "route" &&
-      entry.form.existingTarget &&
-      !["description", "category", "path", "method", "existingTarget", "tags", "head"].includes(field.key)
-    )
-      return false;
+    if (field.key === "localReplay") return category === "event";
+    if (field.key === "auth" && category !== "http") return false;
+    if (routeCreation && entry.form.existingTarget)
+      return ["description", "existingTarget", "tags"].includes(field.key);
     return true;
   });
+  const apiFields = api ? creator.fields.filter(field =>
+    field.key === "protocol" || field.key === "authorizerResource" && entry.form.protocol === "http",
+  ) : [];
+  const firstFields: CreationField[] = functionCreation ? [functionCategory] : [];
+  if ((functionCreation || routeCreation) && gatewayProtocol) {
+    const protocol = { http: "HTTP", websocket: "WebSocket", agentcore: "AgentCore" }[gatewayProtocol];
+    firstFields.push({
+      key: "gateway",
+      label: routeCreation ? "Gateway" : "Gateway (optional)",
+      initial: "",
+      options: ["", ...compatibleGateways.map(gateway => gateway.id), ...(gatewaySelected && !gatewayAvailable ? [gatewayId] : [])],
+      help: compatibleGateways.length ? undefined : `No ${protocol} gateways are available.`,
+    });
+    if (gatewaySelected) {
+      for (const field of creator.fields) {
+        if (field.key === "path") {
+          firstFields.push({
+            ...field,
+            label: category === "http" ? "Route path" : "WebSocket route key",
+            help: category === "http" ? "Enter a path beginning with /." : "Enter an action or $connect, $disconnect, $default.",
+          });
+        }
+        if (category === "http" && (field.key === "method" || (field.key === "head" && entry.form.method === "GET")))
+          firstFields.push(field);
+      }
+    }
+  }
   const render = (field: CreationField) => {
     const id = `${prefix}-${field.key}`;
     const serverError = draftState.error?.startsWith(`${field.key}: `)
@@ -135,10 +187,35 @@ export function CreationWizard({
       [help ? `${id}-help` : undefined, error ? `${id}-error` : undefined]
         .filter(Boolean)
         .join(" ") || undefined;
-    const value = entry.form[field.key];
+    const value = field.key === "category" && functionCreation ? category : entry.form[field.key] ?? field.initial;
     const update = (next: string | number | boolean) => {
       touch(field.key);
+      if (field.key === "category" && functionCreation) {
+        const kind = next === "tool" ? "tool" : "function";
+        const settings = entry.resourceKind === "function" ? entry.form : entry.functionSettings;
+        const form = { ...creationDefaults(kind), ...(kind === "function" ? settings : {}) };
+        for (const key of sharedFunctionSettings) {
+          if (key in form && key in entry.form) form[key] = entry.form[key]!;
+        }
+        if (kind === "function" && form.category !== next) {
+          form.category = next;
+          form.gateway = "";
+          form.path = "";
+          form.head = false;
+        }
+        draft.setCreation(kind, form, tagError);
+        return;
+      }
       const form = { ...entry.form, [field.key]: next };
+      if (field.key === "protocol") {
+        form.authorizerResource = "";
+        form.tools = "";
+        form.deploy = "both";
+      }
+      if (field.key === "gateway" && !next) {
+        if ("path" in form) form.path = "";
+        if ("head" in form) form.head = false;
+      }
       if (field.key === "linkedToEnv") {
         if (next) {
           form.defaultValue = String(entry.form.value ?? "");
@@ -158,12 +235,6 @@ export function CreationWizard({
           .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
           .replaceAll("-", "_")
           .toUpperCase();
-      const route = (name: string, category: unknown) =>
-        entry.resourceKind === "service"
-          ? `/${name}/*`
-          : category === "webSocket"
-            ? name
-            : `/${name}`;
       if (field.key === "vpc" && next && form.subnet === "none") form.subnet = "private";
       if (field.key === "vpc" && !next && ["function", "route"].includes(entry.resourceKind))
         form.subnet = "none";
@@ -177,18 +248,9 @@ export function CreationWizard({
             form.className === `${old[0]?.toUpperCase() ?? ""}${old.slice(1)}Stack`)
         )
           form.className = `${next[0]?.toUpperCase() ?? ""}${next.slice(1)}Stack`;
-        if (
-          entry.resourceKind !== "agent" &&
-          "path" in form &&
-          (!form.path || form.path === route(old, form.category))
-        )
-          form.path = route(next, form.category);
+        if (entry.resourceKind === "service" && (!form.path || form.path === `/${old}/*`))
+          form.path = `/${next}/*`;
       }
-      if (
-        field.key === "category" &&
-        (!form.path || form.path === route(String(form.id), entry.form.category))
-      )
-        form.path = route(String(form.id), next);
       if ("head" in form && (form.category !== "http" || form.method !== "GET")) form.head = false;
       if (field.key === "bindingResource" && !form.bindingVariable) {
         const resource = model.resources.find((resource) => resource.id === next);
@@ -208,10 +270,11 @@ export function CreationWizard({
               ? "_SECRET_ARN"
               : "");
       }
-      draft.setCreation(entry.resourceKind, form);
+      draft.setCreation(entry.resourceKind, form, tagError);
     };
-    const options =
-      field.key === "vpc"
+    const options = field.key === "authorizerResource"
+      ? ["", ...(cognitoPool ? [cognitoPool] : [])]
+      : field.key === "vpc"
         ? ["", ...(model.networks ?? []).map((network) => network.id)]
         : field.key === "bindingResource"
           ? [
@@ -250,6 +313,10 @@ export function CreationWizard({
           .includes(option),
     );
     const optionLabel = (option: string) => {
+      if (field.key === "protocol")
+        return option === "http" ? "HTTP" : option === "websocket" ? "WebSocket" : "AgentCore";
+      if (field.key === "authorizerResource")
+        return option ? titleOf(index, option) : cognitoPool ? "Select a Cognito user pool…" : "No configured Cognito user pool";
       if (field.key === "implementation")
         return option === "existing" ? "Use existing code" : "Create starter files";
       if (field.key === "starter")
@@ -286,7 +353,7 @@ export function CreationWizard({
       if (field.key === "category")
         return (
           (
-            { event: "Event Lambda", http: "HTTP Lambda", webSocket: "WebSocket Lambda" } as Record<
+            { event: "Event Lambda", http: "HTTP Lambda", webSocket: "WebSocket Lambda", tool: "Agent tool Lambda" } as Record<
               string,
               string
             >
@@ -295,6 +362,10 @@ export function CreationWizard({
       if (field.key === "vpc") {
         const network = model.networks?.find((network) => network.id === option);
         return network?.name ? `${network.name} (${network.id})` : option || "None";
+      }
+      if (field.key === "gateway") {
+        if (!option) return routeCreation ? "Select a gateway" : "None";
+        return compatibleGateways.find(gateway => gateway.id === option)?.title ?? "Unavailable gateway";
       }
       return option || "None";
     };
@@ -383,16 +454,18 @@ export function CreationWizard({
               disabled={disabled}
               aria-invalid={!!error}
               aria-describedby={describedBy}
+              required={field.key === "authorizerResource" || field.key === "gateway" && routeCreation}
             >
               {options.map((option) => (
                 <option
                   key={option}
                   value={option}
                   disabled={
-                    field.key === "deploy" &&
+                    (field.key === "gateway" && option === gatewayId && !!option && !gatewayAvailable) ||
+                    (field.key === "deploy" &&
                     !!(webSocketCondition || webSocketConditionProblem) &&
                     option !== "none" &&
-                    (option !== "both" || !!webSocketConditionProblem)
+                    (option !== "both" || !!webSocketConditionProblem))
                   }
                 >
                   {optionLabel(option)}
@@ -410,6 +483,7 @@ export function CreationWizard({
               disabled={disabled}
               aria-invalid={!!error}
               aria-describedby={describedBy}
+              required={field.key === "path" && (functionCreation || routeCreation)}
               autoComplete="off"
               spellCheck={false}
             />
@@ -472,6 +546,19 @@ export function CreationWizard({
       ) ||
       "",
   );
+  const implementationPreview = implementationDirectory && !entry.form.existingTarget ? (
+    <details className="col-span-full" data-slot="implementation-preview">
+      <summary className="cursor-pointer py-2">Implementation files</summary>
+      <p className="text-caption text-graphite">
+        {entry.resourceKind === "agent" ? "Repository root" : "cdk-app"}: {" "}
+        <code>{implementationDirectory}</code>.{" "}
+        {entry.form.implementation === "existing"
+          ? "Existing files are validated and preserved."
+          : "The application template defines the starter files. Review lists every proposed file."}{" "}
+        The declared construct identity is resolved during review; deployment is separate.
+      </p>
+    </details>
+  ) : null;
   return (
     <dialog
       ref={dialog}
@@ -486,7 +573,7 @@ export function CreationWizard({
       <header className={dialogHeaderClasses}>
         <p className={dialogSubtitleClasses}>Add to application · Configure → Review → Apply</p>
         <h2 id={`${prefix}-title`} className={dialogTitleClasses}>
-          {api ? "Create API" : catalogInput
+          {functionCreation ? "Create function" : routeCreation ? "Create API route" : api ? "Create API" : catalogInput
             ? "Create input parameter or secret"
             : entry.resourceKind === "vpc"
               ? "Create VPC"
@@ -501,52 +588,18 @@ export function CreationWizard({
             catalog group under Advanced settings.
           </p>
         ) : null}
-        {implementationDirectory && !entry.form.existingTarget ? (
-          <details data-slot="implementation-preview">
-            <summary className="cursor-pointer py-2">Implementation files</summary>
-            <p className="text-caption text-graphite">
-              {entry.resourceKind === "agent" ? "Repository root" : "cdk-app"}:{" "}
-              <code>{implementationDirectory}</code>.{" "}
-              {entry.form.implementation === "existing"
-                ? "Existing files are validated and preserved."
-                : "The application template defines the starter files. Review lists every proposed file."}{" "}
-              The declared construct identity is resolved during review; deployment is separate.
-            </p>
-          </details>
-        ) : null}
+        {!firstFields.length ? implementationPreview : null}
         <fieldset
           className="m-0 min-w-0 border-0 p-0"
           disabled={disabled}
-          aria-label={`${catalogInput ? "Input parameter or secret" : creator.label} settings`}
+          aria-label={`${functionCreation ? "Function" : catalogInput ? "Input parameter or secret" : creator.label} settings`}
           data-slot="creation-form-fields"
         >
           <div
             className="grid grid-cols-2 gap-4 m-0 vp-560:grid-cols-[1fr]"
             data-slot="creation-fields"
           >
-            {api ? (
-              <div className="col-span-full grid min-w-0 gap-2" data-slot="creation-field" data-creation-field data-wide="true">
-                <label className="text-label font-medium" htmlFor={`${prefix}-api-type`}>Type</label>
-                <Select id={`${prefix}-api-type`} disabled={disabled} value={entry.resourceKind === "gateway" ? "agentcore" : String(entry.form.category)} onChange={event => {
-                  const kind = event.target.value === "agentcore" ? "gateway" : "route";
-                  const defaults = creationDefaults(kind);
-                  const form = Object.fromEntries(CREATORS[kind].fields.map(field => [field.key, entry.form[field.key] ?? defaults[field.key]!])) as Record<string, string | number | boolean>;
-                  if (kind === "route") {
-                    form.category = event.target.value;
-                    if (entry.resourceKind === "gateway" || entry.form.category !== event.target.value) {
-                      form.path = event.target.value === "webSocket" ? String(form.id) : `/${String(form.id)}`;
-                      form.existingTarget = "";
-                      form.head = false;
-                    }
-                  }
-                  draft.setCreation(kind, form, tagError);
-                }}>
-                  <option value="http">HTTP</option>
-                  <option value="webSocket">WebSocket</option>
-                  <option value="agentcore">AgentCore</option>
-                </Select>
-              </div>
-            ) : null}
+            {apiFields.map(render)}
             {catalogInput ? (
               <div
                 className="col-span-full grid min-w-0 grid-cols-[minmax(0,1fr)_auto] content-start items-center gap-x-3 gap-y-1"
@@ -596,6 +649,8 @@ export function CreationWizard({
                 </div>
               </div>
             ) : null}
+            {firstFields.map(render)}
+            {firstFields.length ? implementationPreview : null}
             {fields.filter((field) => !field.advanced).map(render)}
           </div>
           {fields.some((field) => field.advanced) ? (

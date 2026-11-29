@@ -37,9 +37,13 @@ export function rewriteDescription(text: string, entity: string, value: string):
 }
 
 /** Route keys move simultaneously so path swaps preserve each route's documentation. */
-export function renameRouteDescriptions(text: string, routes: readonly { before: string; after: string }[]): string {
+export function renameRouteDescriptions(text: string, routes: readonly { before: string; after: string; gateway?: string }[]): string {
   const { source, properties } = parseDescriptions(text);
-  const moves = routes.filter((route) => route.before !== route.after).map((route) => ({ before: `route:http:${route.before}`, after: `route:http:${route.after}` }));
+  const moves = routes.filter((route) => route.before !== route.after).map(route => {
+    const key = route.gateway?.split(":")[2];
+    const prefix = key ? `route:http:${key}:` : "route:http:";
+    return { before: prefix + route.before, after: prefix + route.after };
+  });
   const edits = moves.flatMap((move) => {
     const property = properties.get(move.before);
     if (!property) return [];

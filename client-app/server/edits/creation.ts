@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { defineNetwork, type InterfaceEndpointService } from "aws-studio/config";
+import { locateConfigSource } from "aws-studio/source-index";
 import { readCreationRequest, CreationValidationError, defaultImplementationDirectory, networkCreationProblem, webSocketCreationCondition, type CreationRequest } from "../../shared/creation";
 import { DESCRIPTION_FILE } from "../../shared/descriptions";
 import { rewriteDescription } from "../descriptions";
@@ -18,13 +19,23 @@ import type { ScaffoldParameters, ScaffoldSnapshot, ScaffoldTemplateId } from "a
 import { renderStarter } from "./scaffolding";
 import { resourceAlias, addResourceImport } from "./resource-alias";
 import { frameworkExport } from "../source/factories";
+import { SourceFiles } from "../source";
+import { apiGatewayId, gatewaysOf } from "../../shared/gateways";
+import { attachGatewayTool } from "./gateways";
 
-export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] } }
+export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly gatewayTool?: { readonly gateway: string; readonly tool: string }; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] } }
 export interface CreationSource { readonly overrides: ReadonlyMap<string, string>; readonly before: ReadonlyMap<string, string | null>; readonly expected: CreationExpectation; readonly impact: readonly string[]; readonly templates: readonly ScaffoldSnapshot[] }
 const q = JSON.stringify;
 function refuse(field: string, message: string): never { throw new CreationValidationError(field, message); }
 
 export function creationCapability(request: CreationRequest): { readonly feature: string; readonly field: string; readonly label: string } | undefined {
+  if (request.kind === "gateway" && request.protocol && request.protocol !== "agentcore") {
+    return { feature: "application-api-gateways", field: "protocol", label: "Application-owned HTTP and WebSocket gateways" };
+  }
+  if ((request.kind === "function" || request.kind === "route") && request.category !== "event"
+    && request.gateway !== undefined && request.gateway !== `gateway:${request.category.toLowerCase()}`) {
+    return { feature: "application-api-gateways", field: "gateway", label: "Selecting a named gateway or leaving a Lambda unattached" };
+  }
   if ((request.kind === "function" || request.kind === "route") && request.head) {
     return { feature: "http-get-with-head", field: "head", label: "Registering HEAD with GET" };
   }
@@ -215,12 +226,12 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
   };
   const models = Object.values(state.snapshot.models);
   const targetExists = (id: string) => models.some((model) => model.targets.some((target) => target.id === id));
-  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
+  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; gatewayTool?: CreationExpectation["gatewayTool"]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
   const impact = ["Creates the reviewed source as one reviewed operation. AWS deployment and secret provisioning remain separate actions."];
   const selectedVpc = "vpc" in request && request.vpc ? state.built.located?.networks.find(network => network.id === request.vpc) : undefined;
   if ("vpc" in request && request.vpc && !selectedVpc) return refuse("vpc", "Select a registered VPC with a source declaration.");
   function register(section: string, _id: string, expression: string, imports = "") {
-    const relative = `framework-config/workloads/${section.toLowerCase()}.ts`;
+    const relative = `framework-config/workloads/${section === "apiGateways" ? "api-gateways" : section.toLowerCase()}.ts`;
     const absolute = path.join(root, relative);
     const types: Record<string, string> = { http: "HttpSection", webSocket: "WebSocketSection", events: "EventsSection", workflows: "WorkflowsSection", services: "ServicesSection", tasks: "TasksSection", agents: "AgentsSection", tools: "ToolsSection", gateways: "GatewaysSection" };
     let rootText = read("framework.config.ts");
@@ -228,14 +239,16 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     const rootProperty = findProperty(rootCall.object, section);
     if (rootProperty.spread || (rootProperty.property && !ts.isPropertyAssignment(rootProperty.property))) throw new EditError(422, "Compose workload sections as literal arrays before creating workloads.");
     const array = rootProperty.property && unwrap(rootProperty.property.initializer);
-    if (array && (!ts.isArrayLiteralExpression(array) || array.elements.some(ts.isSpreadElement))) throw new EditError(422, "Compose workload sections as literal arrays before creating workloads.");
+    const singleGatewayMap = section === "apiGateways" && array && ts.isIdentifier(array) ? array : undefined;
+    if (array && !singleGatewayMap && (!ts.isArrayLiteralExpression(array) || array.elements.some(ts.isSpreadElement))) throw new EditError(422, "Compose workload sections as literal arrays before creating workloads.");
     const composed: { local: string; exported: string }[] = [];
     for (const statement of rootCall.source.statements) {
       if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !statement.moduleSpecifier.text.startsWith(".") || statement.importClause?.isTypeOnly || path.resolve(root, statement.moduleSpecifier.text.replace(/\.(?:js|ts)$/, "")) !== absolute.replace(/\.ts$/, "")) continue;
       if (!existsSync(absolute) && existsSync(path.join(absolute.replace(/\.ts$/, ""), "index.ts"))) throw new EditError(422, `Creating ${relative} would shadow a composed directory index. Import that existing module with its explicit /index path in framework.config.ts first, so both declarations keep their source ownership.`);
       const bindings = statement.importClause?.namedBindings;
       if (!bindings || !ts.isNamedImports(bindings)) continue;
-      for (const binding of bindings.elements) if (!binding.isTypeOnly && array && ts.isArrayLiteralExpression(array) && array.elements.some(item => ts.isIdentifier(item) && item.text === binding.name.text)) composed.push({ local: binding.name.text, exported: binding.propertyName?.text ?? binding.name.text });
+      for (const binding of bindings.elements) if (!binding.isTypeOnly && (singleGatewayMap?.text === binding.name.text
+        || array && ts.isArrayLiteralExpression(array) && array.elements.some(item => ts.isIdentifier(item) && item.text === binding.name.text))) composed.push({ local: binding.name.text, exported: binding.propertyName?.text ?? binding.name.text });
     }
     if (composed.length > 1) throw new EditError(422, `The canonical ${relative} contributes several section exports. Choose its declaration owner in source before adding a workload here.`);
     const exported = composed[0]?.exported ?? section;
@@ -263,7 +276,8 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     } else {
       const sectionType = section === "webSocket" ? "Partial<WebSocketSection>" : types[section];
       const merged = creationImports(absolute, "", imports, expression);
-      fresh(relative, formatNewModule(relative, `${merged.text}import type { ${types[section]} } from "../workload-types";\n\nexport const ${exported} = ${merged.expression} satisfies ${sectionType};\n`));
+      const typeImport = section === "apiGateways" ? 'import type { FrameworkApiGateways } from "aws-studio/config";' : `import type { ${types[section]} } from "../workload-types";`;
+      fresh(relative, formatNewModule(relative, `${merged.text}${typeImport}\n\nexport const ${exported} = ${merged.expression} satisfies ${section === "apiGateways" ? "FrameworkApiGateways" : sectionType};\n`));
     }
     if (composed.length) return;
     const merged = creationImports(path.join(root, "framework.config.ts"), rootText, `import { ${exported} } from ${q("./" + relative.replace(/\.ts$/, ""))};\n`, exported);
@@ -272,9 +286,11 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     const { source, object } = objectCall("framework.config.ts", rootText, "defineFrameworkConfig");
     const prop = findProperty(object, section).property;
     if (prop && ts.isPropertyAssignment(prop)) {
-      const current = unwrap(prop.initializer) as ts.ArrayLiteralExpression;
-      const end = current.end - 1;
-      rootText = rootText.slice(0, end) + `${current.elements.length && !current.elements.hasTrailingComma ? "," : ""} ${symbol}` + rootText.slice(end);
+      const current = unwrap(prop.initializer);
+      if (ts.isArrayLiteralExpression(current)) {
+        const end = current.end - 1;
+        rootText = rootText.slice(0, end) + `${current.elements.length && !current.elements.hasTrailingComma ? "," : ""} ${symbol}` + rootText.slice(end);
+      } else rootText = rootText.slice(0, current.getStart(source)) + `[${current.getText(source)}, ${symbol}]` + rootText.slice(current.end);
     } else rootText = insertExpression(rootText, source, object, [section], `[${symbol}]`);
     put("framework.config.ts", rootText);
   }
@@ -381,10 +397,20 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
       : "Adds the input's value in its source declaration. Environment files and templates are unchanged.");
   } else if (request.kind === "function" || request.kind === "route") {
     const section = request.category === "event" ? "events" : request.category === "http" ? "http" : "webSocket";
-    const routeId = request.category === "http" ? `route:http:${request.path}` : `route:ws:${request.path}`;
-    if (request.category !== "event" && models.some(model => model.routes.some(route => route.id === routeId))) {
+    const protocol = request.category === "http" ? "http" : "websocket";
+    const gatewayId = request.gateway || apiGatewayId(protocol);
+    const attached = request.category !== "event" && !(request.kind === "function" && request.gateway === "");
+    const gateways = models.map(model => gatewaysOf(model).find(gateway => gateway.id === gatewayId && gateway.protocol === protocol));
+    if (attached && request.gateway && gateways.some(gateway => !gateway)) return refuse("gateway", "Choose a gateway of the selected function category declared in both modes.");
+    const gatewayKey = gatewayId.split(":")[2];
+    const routeId = `route:${protocol === "http" ? "http" : "ws"}:${gatewayKey ? `${gatewayKey}:` : ""}${request.path}`;
+    if (attached && models.some(model => model.routes.some(route => route.id === routeId))) {
       return refuse("path", `The route ${request.path} already exists. Review its declaration to change the registered methods.`);
     }
+    const keys = new Set(state.built.located?.sections[section].map(entry => entry.key));
+    const requestedKey = attached && !gatewayKey ? request.path : section === "http" ? `/${request.id}` : request.id;
+    let sourceKey = requestedKey;
+    if (request.category !== "event") for (let suffix = 2; keys.has(sourceKey); suffix++) sourceKey = `${requestedKey === "/" ? "/root" : requestedKey}-${suffix}`;
     if (request.head) impact.push("Registers GET and HEAD with the same handler and authorization in local development and API Gateway.");
     let declaration: string;
     let target = `lambda:${request.id}`;
@@ -400,31 +426,41 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
       const parsed = parse("entry.ts", wrapper);
       const node = unwrap(parsed.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!.initializer!);
       if (!ts.isObjectLiteralExpression(node) || node.properties.some(ts.isSpreadAssignment)) throw new EditError(422, "Reuse requires an explicit routed Lambda declaration.");
+      const settings = new Map<string, string>();
       if (request.category === "http") {
-        const methods = setProperty("entry.ts", wrapper, node, parsed, "methods", request.method === "*" ? q("*") : `[${q(request.method)}]`);
-        const next = parse("entry.ts", methods);
-        const entry = unwrap(next.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!.initializer!) as ts.ObjectLiteralExpression;
-        const withHead = request.head || findProperty(entry, "head").property
-          ? setProperty("entry.ts", methods, entry, next, "head", request.head ? "true" : "false")
-          : methods;
-        const final = parse("entry.ts", withHead);
-        declaration = final.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!.initializer!.getText(final);
+        settings.set("methods", request.method === "*" ? q("*") : `[${q(request.method)}]`);
+        if (request.head || findProperty(node, "head").property) settings.set("head", request.head ? "true" : "false");
       }
+      const route = findProperty(node, "route").property;
+      const detached = route && ts.isPropertyAssignment(route) && unwrap(route.initializer).kind === ts.SyntaxKind.FalseKeyword;
+      if (detached || route || sourceKey !== request.path) settings.set("route", q(request.path));
+      if (gatewayKey || findProperty(node, "gateway").property) {
+        // A default binding can omit gateway even on older applications.
+        settings.set("gateway", q(gatewayKey ?? protocol));
+      }
+      let updated = wrapper;
+      for (const [key, value] of settings) {
+        const next = parse("entry.ts", updated);
+        const entry = unwrap(next.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!.initializer!) as ts.ObjectLiteralExpression;
+        updated = setProperty("entry.ts", updated, entry, next, key, value);
+      }
+      const final = parse("entry.ts", updated);
+      declaration = final.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!.initializer!.getText(final);
       const source = parse(location.file, text);
       const value = expressionAt(source, location.start, location.end);
       const owner = value?.parent;
       const sectionObject = owner && ts.isPropertyAssignment(owner) ? owner.parent : undefined;
       if (!sectionObject || !ts.isObjectLiteralExpression(sectionObject) || sectionObject.properties.some(ts.isSpreadAssignment)) throw new EditError(422, "Reuse requires a literal section object, so its existing imports and local references can be preserved.");
-      if (findProperty(sectionObject, request.path).property) return refuse("path", "This route key is already declared. Edit its methods in the existing declaration.");
-      put(location.file, insertGeneratedEntry(location.file, text, source, sectionObject, request.path, declaration));
+      if (detached) put(location.file, text.slice(0, location.start) + declaration + text.slice(location.end));
+      else put(location.file, insertGeneratedEntry(location.file, text, source, sectionObject, sourceKey, declaration));
       target = existing.ref;
       impact.push("The new route reuses the existing function's authentication and all target settings; its construct identity and handler are preserved.");
     } else {
       uniqueTarget(request.id);
       let deploy = q(request.deploy);
       let conditionalDeploy = false;
-      if (request.category === "webSocket" && request.deploy !== "none") {
-        const condition = webSocketCreationCondition(models);
+      if (attached && request.category === "webSocket" && request.deploy !== "none") {
+        const condition = webSocketCreationCondition(models, gatewayId);
         if (condition) {
           if (request.deploy !== "both") return refuse("deploy", "This WebSocket handler must use the $connect condition. Choose Use $connect condition or Off.");
           const selector = models[0]!.resources.find(resource => resource.id === condition.resource);
@@ -445,12 +481,13 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
       const auth = request.category === "http" && request.auth;
       const replay = request.category === "event" && request.localReplay;
       starter(request.category === "http" ? auth ? "lambda/http-authenticated" : "lambda/http" : request.category === "webSocket" ? "lambda/websocket" : replay ? "lambda/event" : "lambda/event-result", directory);
-      declaration = `{ tags: ${q(request.tags ?? {})}, directory: ${q(directory)}, ${request.category !== "event" ? `id: ${q(request.id)},` : ""} deploy: ${deploy}, runtime: ${q(request.runtime)}, packaging: "zip", architecture: ${q(request.architecture)}, memorySize: ${request.memory}, timeoutSeconds: ${request.timeout}, ${replay ? "localReplay: true," : ""} subnet: ${q(request.subnet)}, ${selectedVpc ? "vpc: studioVpc," : ""} ${request.category === "http" ? `methods: ${request.method === "*" ? q("*") : `[${q(request.method)}]`}, ${request.head ? "head: true," : ""} ${auth ? "auth: true, userPool: true," : ""}` : ""} ${binding(request, false)} }`;
-      register(section, request.id, `{ ${q(request.category === "event" ? request.id : request.path)}: ${declaration} }`, request.bindingResource || conditionalDeploy ? bindingImport : "");
+      const routeSetting = request.category === "event" ? "" : !attached ? "route: false," : sourceKey !== request.path ? `route: ${q(request.path)},` : "";
+      declaration = `{ tags: ${q(request.tags ?? {})}, directory: ${q(directory)}, ${request.category !== "event" ? `id: ${q(request.id)},` : ""} ${routeSetting} ${gatewayKey ? `gateway: ${q(gatewayKey)},` : ""} deploy: ${deploy}, runtime: ${q(request.runtime)}, packaging: "zip", architecture: ${q(request.architecture)}, memorySize: ${request.memory}, timeoutSeconds: ${request.timeout}, ${replay ? "localReplay: true," : ""} subnet: ${q(request.subnet)}, ${selectedVpc ? "vpc: studioVpc," : ""} ${request.category === "http" ? `methods: ${request.method === "*" ? q("*") : `[${q(request.method)}]`}, ${request.head ? "head: true," : ""} ${auth ? "auth: true, userPool: true," : ""}` : ""} ${binding(request, false)} }`;
+      register(section, request.id, `{ ${q(request.category === "event" ? request.id : sourceKey)}: ${declaration} }`, request.bindingResource || conditionalDeploy ? bindingImport : "");
       expected.targets.push(target);
       impact.push(`Handler: ${directory}/index.ts. TypeScript zip packaging; other runtimes and images remain source-authored.`);
     }
-    if (request.category !== "event") expected.routes.push(routeId);
+    if (attached) expected.routes.push(routeId);
     if (request.head) expected.httpHead = { route: routeId, target };
     expected.select = request.kind === "route" ? routeId : target;
   } else if (request.kind === "task" || request.kind === "service") {
@@ -485,19 +522,68 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     expected.select = `agent:${request.id}`; expected.targets.push(expected.select);
     impact.push(modelStarter ? "Uses @repo/models shared provider selection, secrets and IAM. Model calls incur provider charges." : "Echo returns the message without calling a model or requiring model provider inputs.", "Adds a workspace with declared dependencies and a TypeScript check. Rebuild local development images for the new workspace before invoking it locally.");
   } else if (request.kind === "gateway") {
-    const id = `gateway:agentcore:${request.id}`;
-    if (models.some(model => model.gateways?.some(gateway => gateway.id === id))) refuse("id", "This Gateway identifier already exists.");
-    for (const tool of request.tools) if (!models.every(model => model.targets.some(target => target.role === "tool" && target.id === tool))) refuse("tools", "Choose existing Lambda tool identifiers.");
-    register("gateways", request.id, `{ ${q(request.id)}: { tags: ${q(request.tags ?? {})}, tools: ${q(request.tools)}, deploy: ${q(request.deploy)} } }`);
-    expected.select = id; expected.gateways = [id];
-    impact.push("The Gateway owns its selected Lambda targets. Agents select it through gateways; IAM invocation grants and runtime connection metadata are derived automatically. No authored environment values are written.");
+    const protocol = request.protocol ?? "agentcore";
+    if (protocol !== "agentcore") {
+      const id = apiGatewayId(protocol, request.id);
+      if (models.some(model => gatewaysOf(model).some(gateway => gateway.id === id && gateway.origin))) refuse("id", "This gateway identifier is already declared.");
+      if ((request.id === "http" || request.id === "websocket") && request.id !== protocol) refuse("id", "This identifier is reserved for the default gateway of the other protocol.");
+      const existing = state.built.located?.sections.apiGateways.find(entry => entry.key === request.id);
+      const file = existing?.file ?? path.join(root, "framework-config/workloads/api-gateways.ts");
+      const relative = toRelative(root, file);
+      const previous = existing ? read(relative) : undefined;
+      if (existing && previous?.slice(existing.valueSpan.start, existing.valueSpan.end).trim() !== "false") {
+        refuse("id", "This gateway identifier is already declared in source.");
+      }
+      let imports = "";
+      let authorizer = "";
+      if (protocol === "http") {
+        const references = models[0]!.cognitoAuthorizerReferences;
+        if (!references || models.some(model => model.cognitoAuthorizerResource !== request.authorizerResource || JSON.stringify(model.cognitoAuthorizerReferences) !== JSON.stringify(references))) refuse("authorizerResource", "Choose the Cognito pool and client configured in both app graphs.");
+        const reference = (parts: readonly string[]) => {
+          const catalog = models[0]!.resources.find(resource => resource.id === `resource:${parts.join(".")}` && resource.kind === "input") ? "inputs" : "stacks";
+          if (!imports.includes(`{ ${catalog}`)) imports = addResourceImport(root, file, imports, catalog, catalog, state.built.located);
+          return catalog + parts.map(part => `[${q(part)}]`).join("");
+        };
+        authorizer = `authorizer: { userPoolId: ${reference(references.userPoolId)}, userPoolClientId: ${reference(references.userPoolClientId)} },`;
+      }
+      const declaration = `{ protocol: ${q(protocol)}, ${authorizer} tags: ${q(request.tags ?? {})} }`;
+      if (existing && previous !== undefined) {
+        const merged = creationImports(file, previous, imports, declaration);
+        const files = new SourceFiles(new Map([...overrides, [file, merged.text]]));
+        const registry = locateConfigSource(path.join(root, "framework.config.ts"), { repositoryRoot: root, host: files.host() });
+        const marker = registry.sections.apiGateways.find(entry => entry.key === request.id && entry.file === file);
+        if (!marker || merged.text.slice(marker.valueSpan.start, marker.valueSpan.end).trim() !== "false") {
+          refuse("id", "The removed gateway marker could not be located in source.");
+        }
+        put(relative, merged.text.slice(0, marker.valueSpan.start) + merged.expression + merged.text.slice(marker.valueSpan.end));
+      } else {
+        register("apiGateways", request.id, `{ ${q(request.id)}: ${declaration} }`, imports);
+      }
+      expected.select = id; expected.gateways = [id];
+      impact.push("Creates an app-owned gateway. Add routes from the gateway inspector. AWS deployment is a separate operation.");
+    } else {
+      const id = `gateway:agentcore:${request.id}`;
+      if (models.some(model => model.gateways?.some(gateway => gateway.id === id))) refuse("id", "This Gateway identifier already exists.");
+      for (const tool of request.tools) if (!models.every(model => model.targets.some(target => target.role === "tool" && target.id === tool))) refuse("tools", "Choose existing Lambda tool identifiers.");
+      register("gateways", request.id, `{ ${q(request.id)}: { tags: ${q(request.tags ?? {})}, tools: ${q(request.tools)}, deploy: ${q(request.deploy)} } }`);
+      expected.select = id; expected.gateways = [id];
+      impact.push("The Gateway owns its selected Lambda targets. Agents select it through gateways; IAM invocation grants and runtime connection metadata are derived automatically. No authored environment values are written.");
+    }
   } else if (request.kind === "tool") {
     uniqueTarget(request.id);
     const directory = request.directory || defaultImplementationDirectory("tool", request.id)!;
     starter(request.auth ? "tool/authenticated" : "tool/public", directory);
     register("tools", request.id, `{ ${q(request.id)}: { tags: ${q(request.tags ?? {})}, directory: ${q(directory)}, ${request.deploy !== "inherit" ? `deploy: ${q(request.deploy)},` : ""} ${request.auth ? "auth: true," : ""} ${binding(request, false)} } }`, request.bindingResource ? bindingImport : "");
     expected.select = `lambda:${request.id}`; expected.targets.push(expected.select);
-    impact.push("A tool follows the gateways that declare it. Add this tool to a gateway to enable execution; creation neither invokes a model nor deploys a Gateway.");
+    if (request.gateway) {
+      const gatewayId = request.gateway;
+      if (models.some(model => !gatewaysOf(model).some(gateway => gateway.id === gatewayId && gateway.protocol === "agentcore"))) refuse("gateway", "Choose an AgentCore gateway declared in both modes.");
+      const changes = new Map(overrides);
+      attachGatewayTool(root, state, gatewayId, request.id, changes);
+      for (const [file, text] of changes) if (overrides.get(file) !== text) put(toRelative(root, file), text);
+      expected.gatewayTool = { gateway: gatewayId, tool: request.id };
+    }
+    impact.push(request.gateway ? `Registers the Lambda tool on ${request.gateway}.` : "Add this tool to an AgentCore gateway to expose it to agents.");
   } else if (request.kind === "auth-provider") {
     const relative = "framework-config/auth/additional-providers.ts";
     let text = read(relative);

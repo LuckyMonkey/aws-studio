@@ -146,10 +146,26 @@ export class InspectorDraft {
     const key = `gatewayDeploy:${gateway}`;
     this.put(key, JSON.stringify(original) === JSON.stringify(value) ? undefined : { kind: "gatewayConfiguration", key, operation: { kind: "gatewayDeploy", gateway, value }, ...(typeof value !== "string" && !value.when.equals.trim() ? { error: "Enter a matching value." } : {}) });
   }
+  private savedGatewayAuthorization(gateway: string): boolean {
+    const saved = gatewaysOf(this.state.baseline.models[this.state.mode]).find(item => item.id === gateway);
+    return !!saved && saved.protocol !== "agentcore" && (saved.authorizationEnabled ?? !!(saved.authorizer || saved.authorizerResource));
+  }
+  gatewayAuthorization(gateway: string): boolean {
+    const operation = this.state.entries.find((entry): entry is GatewayConfigurationEntry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayAuthorization" && entry.operation.gateway === gateway)?.operation;
+    return operation?.kind === "gatewayAuthorization" ? operation.enabled : this.savedGatewayAuthorization(gateway);
+  }
+  setGatewayAuthorization(gateway: string, enabled: boolean): void {
+    const key = `gatewayAuthorization:${gateway}`;
+    this.put(key, enabled === this.savedGatewayAuthorization(gateway) ? undefined : { kind: "gatewayConfiguration", key, operation: { kind: "gatewayAuthorization", gateway, enabled } });
+  }
   removeGateway(gateway: string): void {
     if (this.dirty) throw new Error("Apply or discard pending changes before removing a gateway.");
     const key = `removeGateway:${gateway}`;
     this.put(key, { kind: "gatewayConfiguration", key, operation: { kind: "removeGateway", gateway } });
+  }
+  setGatewayRouteRemoval(gateway: string, route: string, remove: boolean): void {
+    const key = `removeGatewayRoute:${gateway}:${route}`;
+    this.put(key, remove ? { kind: "gatewayConfiguration", key, operation: { kind: "removeGatewayRoute", gateway, route } } : undefined);
   }
   discardOperation(key: string): void {
     if (this.state.busy || !this.state.entries.some(entry => entry.key === key && entry.kind === "operation")) return;
@@ -211,7 +227,7 @@ export class InspectorDraft {
     this.put(`databasePlacement:${edit.database}`, base?.id === edit.database && base.networkId === edit.vpc && base.subnet === edit.subnet ? undefined : { kind: "databasePlacement", key: `databasePlacement:${edit.database}`, edit, error });
   }
   creation(): CreationEntry | undefined { return this.state.entries.find((entry): entry is CreationEntry => entry.kind === "create"); }
-  beginCreation(kind: CreationKind): void {
+  beginCreation(kind: CreationKind, initial?: CreationEntry["form"]): void {
     if (this.creation()?.resourceKind === kind) return;
     if (this.dirty) throw new Error("Apply or discard pending changes before starting another creation.");
     const form = creationDefaults(kind);
@@ -229,7 +245,7 @@ export class InspectorDraft {
     if (kind === "vpc") {
       form.cidr = unusedNetworkCidr(Object.values(this.state.baseline.models).flatMap(model => model.networks ?? [])) ?? "";
     }
-    this.setCreation(kind, form);
+    this.setCreation(kind, { ...form, ...initial });
   }
   setCreation(resourceKind: CreationKind, form: CreationEntry["form"], errorOverride?: string): void {
     let request: CreationRequest | undefined;
@@ -239,10 +255,14 @@ export class InspectorDraft {
     error = errorOverride ?? error;
     // Keep parameter-only editor values outside the strict secret form/request.
     // The draft outlives the wizard when returning to the resource chooser.
+    const previous = this.creation();
     const inputSettings = resourceKind === "input" ? { defaultValue: String(form.defaultValue ?? ""), choices: String(form.choices ?? ""), linkedToEnv: form.linkedToEnv !== false, value: String(form.value ?? "") }
-      : resourceKind === "secret" ? this.creation()?.inputSettings : undefined;
-    const environmentVariable = (resourceKind === "input" || resourceKind === "secret") && form.envName === this.creation()?.environmentVariable ? this.creation()?.environmentVariable : undefined;
-    this.put("create", { kind: "create", key: "create", resourceKind, form, request, error, ...(inputSettings ? { inputSettings } : {}), ...(environmentVariable ? { environmentVariable } : {}) });
+      : resourceKind === "secret" ? previous?.inputSettings : undefined;
+    const environmentVariable = (resourceKind === "input" || resourceKind === "secret") && form.envName === previous?.environmentVariable ? previous?.environmentVariable : undefined;
+    const functionSettings = resourceKind === "tool" && previous
+      ? previous.resourceKind === "function" ? previous.form : previous.functionSettings
+      : undefined;
+    this.put("create", { kind: "create", key: "create", resourceKind, form, request, error, ...(inputSettings ? { inputSettings } : {}), ...(environmentVariable ? { environmentVariable } : {}), ...(functionSettings ? { functionSettings } : {}) });
   }
   /** Start the normal source creation review in the environment variable's own row. */
   beginEnvironmentInput(name: string, secret = false): void {
@@ -387,7 +407,7 @@ export class InspectorDraft {
     if (!capability?.code || this.state.busy) return;
     let error = codeNameError(name);
     if (this.state.entries.some(entry => entry.kind === "rename" && entry.entity !== entity)) error ??= "Review one code rename at a time.";
-    if (this.state.entries.some(entry => entry.kind === "create" || entry.kind === "removeNetwork" || (entry.kind === "operation" && entry.operation.kind === "removeWorkload" || entry.kind === "gatewayConfiguration" && entry.operation.kind === "removeGateway"))) error ??= "Apply or discard creation and removal changes before renaming code.";
+    if (this.state.entries.some(entry => entry.kind === "create" || entry.kind === "removeNetwork" || (entry.kind === "operation" && entry.operation.kind === "removeWorkload" || entry.kind === "gatewayConfiguration" && ["removeGateway", "removeGatewayRoute"].includes(entry.operation.kind)))) error ??= "Apply or discard creation and removal changes before renaming code.";
     const resource = Object.values(this.state.baseline.models).flatMap(model => model.resources).find(resource => resource.id === entity);
     const configuration = this.state.entries.find((entry): entry is ResourceEntry => entry.kind === "resource" && entry.intent.resource === entity);
     if (resource && configuration && configuration.intent.group !== (resource.path.length > 1 ? resource.path[0]! : "")) error ??= "Apply or discard the group move before renaming code.";

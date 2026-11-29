@@ -2,14 +2,14 @@ import { useId, useState } from "react";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { ModelTarget } from "../../shared/model";
-import { workloadRemovalLinks } from "../../shared/workload-operations";
+import { sourceEditBlocked } from "../editing-state";
 import { useStudio } from "../studio";
-import { editorLink } from "../lookup";
-import { InspectorDisclosure, InspectorSwitch } from "./InspectorUI";
+import { InspectorSwitch } from "./InspectorUI";
+import { ResourceRemoval } from "./ResourceRemoval";
 import { SourceLines } from "./Written";
 import {
   inspectorActionGroupClasses,
-  inspectorIntroClasses,
+  inspectorFullWidthHelpClasses,
   inspectorLabelClasses,
   inspectorNoteClasses,
   inspectorSwitchFieldClasses,
@@ -63,65 +63,53 @@ export function ImplementationRepair({ target }: { readonly target: ModelTarget 
 }
 
 export function WorkloadRemoval({ target }: { readonly target: ModelTarget }) {
-  const { draft, draftState, model, live, snapshot, select } = useStudio();
-  const source = snapshot.source.entities[target.ref]?.value;
-  const models = Object.values(snapshot.models);
-  const links = workloadRemovalLinks(target.ref, models, snapshot.source.cdkLinks.edges);
-  const affected = [
-    ...[...links.gateways].map(id => ({ id, name: models.flatMap(item => item.gateways ?? []).find(gateway => gateway.id === id)?.title ?? id })),
-    ...[...links.routes.values()].map(route => ({ id: route.id, name: route.path })),
-    ...[...links.nativeTriggers.values()].map(edge => ({ id: edge.id, name: edge.label })),
-  ];
+  const { draft, draftState, model, live } = useStudio();
   const [deleteImplementation, setDeleteImplementation] = useState(false);
   const switchId = useId();
-  const disabled = !!draftState.busy || draft.conflict || model.stale || live.evaluating || draft.dirty;
+  const disabled = sourceEditBlocked({ draftState, draft, model, live }) || draft.dirty;
+  const pending = draftState.entries.some(
+    (entry) =>
+      entry.kind === "operation" &&
+      entry.operation.kind === "removeWorkload" &&
+      entry.operation.target === target.ref,
+  );
   return (
-    <InspectorDisclosure title="Remove workload">
-      <p className={inspectorIntroClasses}>
-        Remove this workload from the project configuration.
-      </p>
-      {affected.length ? <div className={inspectorActionGroupClasses}>
-        <p className={inspectorNoteClasses}>Removal also disconnects these references.</p>
-        <ul className="m-0 grid list-none gap-1 p-0">
-          {affected.map(({ id, name }) => <li key={id}><button type="button" className={buttonClasses({ variant: "link" })} onClick={() => select(id)}>{name}</button></li>)}
-        </ul>
-      </div> : null}
-      {links.blockers.size ? <ul className="m-0 grid list-none gap-1 p-0">
-        {[...links.blockers].map(([id, reason]) => <li key={id} className={inspectorNoteClasses}>{reason}</li>)}
-      </ul> : null}
+    <ResourceRemoval
+      disabled={disabled}
+      status={pending ? "modified" : undefined}
+      onReview={() => {
+        draft.stageOperation({
+          kind: "removeWorkload",
+          target: target.ref,
+          deleteImplementation: !!target.directory && deleteImplementation,
+        });
+        void draft.review();
+      }}
+    >
       {target.directory ? (
-        <div className={inspectorSwitchFieldClasses}>
-          <label className={inspectorLabelClasses} htmlFor={switchId}>Delete folder without an archive</label>
-          <InspectorSwitch id={switchId} label="Delete folder without an archive" checked={deleteImplementation}
-            onChange={setDeleteImplementation} disabled={disabled} describedBy={`${switchId}-folder`} />
-          <p className={cx(inspectorNoteClasses, "col-span-full")} id={`${switchId}-folder`}>
-            {deleteImplementation ? <>Apply deletes <code>{target.directory}</code> and its files.</>
-              : <>Apply removes <code>{target.directory}</code> and saves its files in <code>archived-workloads/</code>.</>}
-          </p>
+        <div data-slot="fields">
+          <div className={inspectorSwitchFieldClasses} data-slot="field">
+            <label className={inspectorLabelClasses} htmlFor={switchId} data-slot="field-label">
+              Delete folder without an archive
+            </label>
+            <InspectorSwitch
+              id={switchId}
+              label="Delete folder without an archive"
+              checked={deleteImplementation}
+              onChange={setDeleteImplementation}
+              disabled={disabled}
+              describedBy={`${switchId}-folder`}
+            />
+            <p className={cx(inspectorFullWidthHelpClasses, "m-0")} id={`${switchId}-folder`}>
+              {deleteImplementation ? (
+                <>Apply deletes <code>{target.directory}</code> and its files.</>
+              ) : (
+                <>Apply removes <code>{target.directory}</code> and saves its files in <code>archived-workloads/</code>.</>
+              )}
+            </p>
+          </div>
         </div>
       ) : null}
-      <div className={inspectorActionGroupClasses}>
-        <button
-          type="button"
-          className={buttonClasses({ variant: "quiet" })}
-          disabled={disabled || links.blockers.size > 0}
-          onClick={() => {
-            draft.stageOperation({ kind: "removeWorkload", target: target.ref, deleteImplementation: !!target.directory && deleteImplementation });
-            void draft.review();
-          }}
-        >
-          Review removal
-        </button>
-        <p className={inspectorNoteClasses}>
-          AWS removal requires a separate deployment review.
-          {source ? (
-            <>
-              {" "}
-              <a href={editorLink(snapshot.repositoryRoot, source)}>Open declaration</a>.
-            </>
-          ) : null}
-        </p>
-      </div>
-    </InspectorDisclosure>
+    </ResourceRemoval>
   );
 }

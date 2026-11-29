@@ -24,9 +24,8 @@ const options = [
   { kind: "workflow", icon: Workflow },
   { kind: "service", icon: Container },
   { kind: "task", icon: Container },
-  { kind: "route", icon: Route, label: "API" },
+  { kind: "gateway", icon: Route, label: "API" },
   { kind: "agent", icon: Bot },
-  { kind: "tool", icon: SquareFunction },
   { kind: "input", icon: Plus, label: "Input parameter or secret" },
   { kind: "auth-provider", icon: KeyRound },
 ] satisfies { kind: CreationKind; icon: typeof Plus; label?: string }[];
@@ -169,11 +168,12 @@ export function AddMenu() {
                   title={CREATORS[kind].help}
                   onClick={() => {
                     const start = () => {
-                      draft.beginCreation(kind);
+                      draft.beginCreation(kind, kind === "gateway" ? { protocol: "http" } : undefined);
                       setOpen(false);
                     };
                     if (
-                      creation?.resourceKind === kind || (kind === "route" && creation?.resourceKind === "gateway") ||
+                      creation?.resourceKind === kind ||
+                      (kind === "function" && creation?.resourceKind === "tool") ||
                       (kind === "input" && creation?.resourceKind === "secret")
                     )
                       setOpen(false);

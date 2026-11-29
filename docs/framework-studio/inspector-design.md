@@ -28,7 +28,8 @@ Deployment information follows the resource's actual configuration authority:
 | --- | --- |
 | HTTP, WebSocket, authorizer, event and tool Lambdas; services, tasks, workflows, agents | Deploy lives in Settings; each input's requirements live in Configuration and inputs; review validates both environments |
 | Tool with no authored override | Inherit follows consuming agents; explicit Deploy overrides it |
-| API gateway, stack member, network component | Header pills explain availability; activating a pill exposes ownership and navigation to handlers, stack or VPC |
+| Application-owned gateway | Settings owns Deploy and the API authorizer where applicable. Header pills preview staged deployment choices |
+| Implicit API gateway, stack member, network component | Header pills explain availability and link to handlers, the stack or VPC |
 | Catalog input, secret or group | Header pills show declaration availability; groups summarize how many entries are declared. Entries retain their own pills. Sources, requirements and consumers explain delivery |
 | Native/framework stack, managed database, VPC island | Header pill details explain ownership and offer navigation; no ineffective independent workload flag |
 | CDK/client environment file and input/environment islands | No Deployment section; CDK environment files holds one Framework managed CDK environment; Client environment files holds client mappings without an ownership badge. Each CDK variable row edits both files' values side by side |
@@ -257,22 +258,22 @@ The picker supports search, arrow keys, Home/End and Escape. Escape returns focu
 the opening control. Unavailable resources retain their reason; duplicate grants compare
 the exact method and object scope. Internal AWS graph state does not rename an IAM grant.
 Native method expressions belong under Configuration, while connection titles name the
-operation and resource. **Remove workload** is a separate supporting disclosure.
-**Review removal** opens the source review. A Lambda removal includes affected HTTP or
-WebSocket routes, gateway tool memberships, and editable event attachments. The inspector
-shows affected links and names dependencies that need a source edit, such as workflow steps
-and WebSocket handshake authorization. It also shows the implementation path. The folder
-is archived by default. An explicit switch opts
-into deletion without an archive. Deployed resources and their costs require a separate
-deployment review.
+operation and resource. Workloads, gateways and VPCs share the **Remove resource**
+disclosure with a short description and **Review removal** action. Private hosted zones
+offer removal in their editor. Inspect relationships in Connections, Tools, Routes or
+on the map. The source review shows the removal diff and supported connection changes.
+If a dependency or source restriction prevents a diff, the review lists what to resolve
+and disables Apply. For workloads with an implementation folder, the disclosure shows
+the path and archives its files by default. **Delete folder without an archive** opts
+into deletion. Deployed resources and their costs require a separate deployment review.
 
 Every inspector opens the same way: the identity header, then its **Description**, then a
 compact **Tags** disclosure wherever the selection has tags. This holds for workloads, routes,
 catalog resources, gateways, databases, islands, fixtures, environment files and single
 connections, so Description sits in the same place whatever is selected. A bundled connection
 has no description of its own; each row leads with its relationship's description instead.
-Framework-built stacks and the API gateways they hold edit Tags like any stack; the editor
-writes `stacks` in `framework.config.ts`.
+Framework-built stacks and their implicit API gateways edit class-level `stackTags`.
+Application-owned gateways keep tags on the gateway declaration.
 Workloads and routes place the shared deployment controls (`src/views/Deployment.tsx`)
 inside **Settings**; infrastructure keeps its availability and ownership in header pill details.
 Catalog inputs, secrets and groups proceed directly to their input settings.
@@ -289,7 +290,7 @@ for event Lambdas during development. Conditional Deploy selects a non-secret in
 and compares one literal value in a grouped, full-width form. The input's catalog name
 and environment variable appear separately so neither crowds the selector; helpers and
 validation remain associated with their controls. Saved settings and review show each
-environment's outcome. API gateway headers reuse the catalog's framed Framework managed badge.
+environment's outcome. Implicit API gateway headers reuse the catalog's framed Framework managed badge.
 Workload and route pills reuse the map's per-environment runtime and placement formatter,
 including staged Deploy choices. Replay help remains with the Local replay setting.
 Infrastructure catalog pills reuse map locations such as CloudFormation stack, stack membership,
@@ -333,9 +334,19 @@ Triggers, connections, environment bindings and permissions keep their own secti
 Route inspectors group their owner's API authorizer under Settings and preview its
 draft access state. Path editing remains with the owning Lambda's Settings.
 
+Application-owned gateways share a **Settings** disclosure for Deploy and authorization.
+HTTP shows the Cognito authorizer switch and its user pool. Protected HTTP routes become
+unavailable while that authorization is off. WebSocket shows a Lambda authorizer switch
+for the configured `$connect` Lambda. Turning it off allows unauthenticated handshakes.
+The resource link stays visible when authorization is off. AgentCore authenticates with
+IAM and uses the same Deploy control.
+
+Gateway removal reviews the declaration and connection changes together. Applying
+saves application source and retains connected workload declarations and implementation files.
+
 Fresh resource inspectors start with disclosures closed, including **Permissions**,
-**Settings**, **Workload access**, stack **Resources** and **Exports**,
-and gateway **Routes** and **Connection authorizer**. Their full heading is the native
+**Settings**, **Workload access**, workflow **Steps**, stack **Resources** and **Exports**,
+gateway **Routes**, and **Remove resource**. Their full heading is the native
 keyboard-operable toggle. Counts stay visible when collapsed; Permissions and Settings
 also retain their pending-change status, and Settings exposes invalid drafts as
 **Needs attention**. This includes deployment, required-input, route, authorizer, replay, build and placement edits,

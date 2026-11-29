@@ -12,7 +12,7 @@ import {
 
 const requests = new WeakMap<
   express.Request,
-  { correlation: DevelopmentCorrelation; routeId?: string }
+  { correlation: DevelopmentCorrelation; routeId?: string; gatewayId?: string }
 >();
 export function requestDevelopmentCorrelation(
   req: express.Request,
@@ -75,7 +75,7 @@ export function observeHttpDevelopment(
   } = {},
 ): void {
   observeDevelopment({
-    resourceId: options.resourceId ?? "gateway:http",
+    resourceId: options.resourceId ?? requests.get(req)?.gatewayId ?? "gateway:http",
     kind,
     details:
       options.level === "error" && sensitiveDevelopmentPath(req.path)
@@ -88,9 +88,11 @@ export function observeHttpDevelopment(
   });
 }
 /** Place before CORS, route matching, body parsing and authorization. */
-export function installDevelopmentHttpIngress(app: express.Express): void {
+export function installDevelopmentHttpIngress(app: express.Express, gatewayIdForPath?: (path: string) => string): void {
   app.use((req, res, next) => {
     const correlation = requestDevelopmentCorrelation(req);
+    const gatewayId = gatewayIdForPath?.(req.path) ?? "gateway:http";
+    requests.get(req)!.gatewayId = gatewayId;
     const startedAt = Date.now();
     observeHttpDevelopment(
       req,
@@ -102,7 +104,7 @@ export function installDevelopmentHttpIngress(app: express.Express): void {
       if (ended) return;
       ended = true;
       observeDevelopment({
-        resourceId: "gateway:http",
+        resourceId: gatewayId,
         kind: `http.response.${outcome}`,
         correlation,
         relatedResourceIds: httpDevelopmentRouteIds(req),

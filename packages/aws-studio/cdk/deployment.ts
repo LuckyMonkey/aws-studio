@@ -146,7 +146,7 @@ export function resolveDeploymentInputs({ getContext, env, target, databaseSetti
   const retainStatefulResources = flag(settings.retainStatefulResources);
   const stateful = resolveStatefulResources(statefulResources, mode, retainStatefulResources);
 
-  // API Gateways are framework managed. Stale flags must never silently change a graph.
+  // API Gateway instances follow authored declarations and route availability.
   for (const [label, raw] of [
     ["DEPLOY_PROD_WEBSOCKET_API", env.DEPLOY_PROD_WEBSOCKET_API],
     ["DEPLOY_WEBSOCKET_API", env.DEPLOY_WEBSOCKET_API],
@@ -155,8 +155,8 @@ export function resolveDeploymentInputs({ getContext, env, target, databaseSetti
     ["-c enableWebSockets", getContext("enableWebSockets")],
   ] as const) {
     const value = optionalBoolean(raw, label);
-    if (value === false) throw new Error(`${label}=false is no longer supported. WebSocket API Gateway is framework managed. Remove this setting; use deploy: "local-only" or deploy: { when: { resource: resources.input, equals: "value" } } on handlers to control deployment.`);
-    if (value === true) warnings.push(`[cdk-app] ${label} is no longer read. WebSocket API Gateway is framework managed; remove the setting.`);
+    if (value === false) throw new Error(`${label}=false is no longer supported. Remove this setting; use deploy: "local-only" or deploy: { when: { resource: resources.input, equals: "value" } } on WebSocket handlers to control route deployment.`);
+    if (value === true) warnings.push(`[cdk-app] ${label} is no longer read. Remove it and configure WebSocket routes in the application declarations.`);
   }
 
   // Retired. The $connect authorizer declared in framework-config is the one

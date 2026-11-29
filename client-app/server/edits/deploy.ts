@@ -13,8 +13,8 @@ import { EditError } from "aws-studio/source/io";
 
 export function planDeploy(root: string, state: StudioState, edit: Extract<DraftEdit, { kind: "deploy" }>, overrides: Map<string, string>): void {
   const model = state.snapshot.models.dev;
-  const gateway = model.gateways?.find(item => item.id === edit.target && item.protocol === "agentcore");
-  const target = model.targets.find(item => item.ref === edit.target) ?? (gateway?.protocol === "agentcore" ? { origins: [gateway.origin] } : undefined);
+  const gateway = model.gateways?.find(item => item.id === edit.target);
+  const target = model.targets.find(item => item.ref === edit.target) ?? (gateway?.origin ? { origins: [gateway.origin] } : undefined);
   if (!target) throw new EditError(422, "Select a workload with an editable Deploy setting.");
   const value = edit.value;
   let resource: typeof model.resources[number] | undefined;

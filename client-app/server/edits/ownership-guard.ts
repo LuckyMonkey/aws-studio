@@ -105,8 +105,8 @@ export function assertStackSourceWritable(state: StudioState, relativeFile: stri
 /** Where an entity's declaration is written: key and value spans. */
 function locateDeclaration(root: string, model: ModeModel, located: LocatedConfigSource, catalog: ReadonlyMap<string, CatalogEntrySource>, files: SourceFiles, id: string): Declaration[] | undefined {
   const target = model.targets.find(target => target.ref === id);
-  const gateway = model.gateways?.find(gateway => gateway.id === id && gateway.protocol === "agentcore");
-  const origins = target?.origins ?? (gateway?.protocol === "agentcore" ? [gateway.origin] : undefined);
+  const gateway = model.gateways?.find(gateway => gateway.id === id);
+  const origins = target?.origins ?? (gateway?.origin ? [gateway.origin] : undefined);
   if (origins) {
     const found: Declaration[] = [];
     for (const origin of origins) {

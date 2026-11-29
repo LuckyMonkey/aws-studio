@@ -1,24 +1,72 @@
 import { test, expect, assertAccessible } from "./support/test";
+import { gatewaysOf } from "../../shared/gateways";
 
-const creators = ["Function", "Stack", "VPC", "Workflow", "Container service", "Container task", "API", "Agent", "Agent tool", "Input parameter or secret", "Authentication provider"] as const;
+const creators = ["Function", "Stack", "VPC", "Workflow", "Container service", "Container task", "API", "Agent", "Input parameter or secret", "Authentication provider"] as const;
 
 for (const width of [1440, 390]) test(`event creation defaults to replay and preserves the synchronous choice with keyboard input at ${width}px`, async ({ page, studio }) => {
   await page.setViewportSize({ width, height: 1000 });
+  for (const model of Object.values(studio.response.snapshot.models)) {
+    const gateways = gatewaysOf(model);
+    const http = gateways.find(gateway => gateway.protocol === "http")!;
+    Object.assign(model, { gateways: [...gateways, { ...http, id: "gateway:http:reports", title: "Reports API", routes: [], origin: 'apiGateways["reports"]' }] });
+  }
   await studio.goto();
   await page.getByRole("button", { name: "Add to application", exact: true }).click();
-  await page.getByRole("dialog", { name: "Add to application", exact: true }).getByRole("button", { name: "Function", exact: true }).click();
+  const chooser = page.getByRole("dialog", { name: "Add to application", exact: true });
+  await expect(chooser.getByRole("button", { name: "Agent tool", exact: true })).toHaveCount(0);
+  await chooser.getByRole("button", { name: "Function", exact: true }).click();
   const dialog = page.locator("dialog[open]"), replay = dialog.getByRole("switch", { name: "Local replay", exact: true });
   await expect(replay).toHaveAttribute("aria-checked", "true");
   await replay.focus(); await replay.press("Space");
   await expect(replay).toHaveAttribute("aria-checked", "false");
-  await dialog.getByRole("combobox", { name: "Function category", exact: true }).selectOption("http");
+  const category = dialog.getByRole("combobox", { name: "Function category", exact: true });
+  const review = dialog.getByRole("button", { name: "Review generated changes", exact: true });
+  await expect(dialog.locator("select, input, [role=switch]").first()).toHaveAttribute("id", (await category.getAttribute("id"))!);
+  await dialog.getByRole("textbox", { name: "Stable identifier", exact: true }).fill("gateway-function");
+  await category.selectOption("http");
   await expect(replay).toHaveCount(0);
-  await dialog.getByRole("combobox", { name: "Function category", exact: true }).selectOption("event");
+  const gateway = dialog.getByRole("combobox", { name: "Gateway (optional)", exact: true });
+  const path = dialog.getByRole("textbox", { name: "Route path", exact: true });
+  await expect(gateway.locator("option")).toHaveCount(3);
+  await expect(gateway).toHaveValue("");
+  await expect(path).toHaveCount(0);
+  await expect(review).toBeEnabled();
+  await gateway.selectOption("gateway:http");
+  await expect(path).toBeVisible();
+  await expect(review).toBeDisabled();
+  await path.fill("/gateway-function");
+  await expect(review).toBeEnabled();
+  await category.selectOption("tool");
+  await expect(dialog.getByRole("heading", { name: "Create function", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("switch", { name: "Act as the signed-in user", exact: true })).toBeVisible();
+  await expect(gateway.locator("option")).toHaveCount(1);
+  await category.selectOption("http");
+  await expect(gateway).toHaveValue("gateway:http");
+  await expect(path).toHaveValue("/gateway-function");
+  await category.selectOption("event");
   await expect(replay).toHaveAttribute("aria-checked", "false");
+  await category.selectOption("webSocket");
+  await expect(gateway.locator("option")).toHaveCount(1);
+  await expect(dialog.getByRole("textbox", { name: "WebSocket route key", exact: true })).toHaveCount(0);
+  await expect(review).toBeEnabled();
+  await review.click();
+  const backToEditing = page.getByRole("button", { name: "Back to Editing", exact: true });
+  await backToEditing.click();
+  await category.selectOption("http");
+  await gateway.selectOption("gateway:http:reports");
+  await dialog.getByRole("textbox", { name: "Stable identifier", exact: true }).fill("reports-function");
+  await expect(path).toHaveValue("");
+  await expect(review).toBeDisabled();
+  await path.fill("/reports");
   await assertAccessible(page);
+  await review.click();
+  await backToEditing.click();
   await dialog.getByRole("button", { name: "Cancel creation", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  expect(studio.requests.filter(request => request.method !== "GET")).toEqual([]);
+  const writes = studio.requests.filter(request => request.method !== "GET");
+  expect(writes.map(request => request.path)).toEqual(["/api/edits/batch/plan", "/api/edits/batch/plan"]);
+  expect(writes[0]?.body).toMatchObject({ edits: [{ kind: "create", request: { kind: "function", category: "webSocket", gateway: "", path: "" } }] });
+  expect(writes[1]?.body).toMatchObject({ edits: [{ kind: "create", request: { kind: "function", category: "http", gateway: "gateway:http:reports", path: "/reports" } }] });
 });
 
 for (const width of [1440, 390]) test(`all creation forms accept pointer input and keep expanded settings bounded at ${width}px`, async ({ page, studio }, testInfo) => {

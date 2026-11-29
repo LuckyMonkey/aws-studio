@@ -28,8 +28,12 @@ export type AuthenticatedCognitoSession = {
   payload: AuthenticatedCognitoPayload;
 };
 
+type CognitoPool = { userPoolId: string; userPoolClientId: string };
+
 export type HttpAuthSessionInput = {
   authorizationHeader?: string | null;
+  /** Resolve an explicitly declared gateway's authorizer after finding a bearer token. */
+  cognito?: () => CognitoPool;
 };
 
 /**
@@ -69,6 +73,7 @@ const INVALID_TOKEN_CODES = new Set([
 ]);
 
 let cognitoAuthConfig: CognitoAuthConfig | null = null;
+const gatewayAuthConfigs = new Map<string, CognitoAuthConfig>();
 
 /**
  * The pool's issuer. AWS_REGION where the runtime sets it, as Lambda does;
@@ -123,6 +128,7 @@ const getBearerTokenFromAuthorizationHeader = (
 /** The verified Cognito session behind an Authorization header, or `null`. */
 export async function getAuthenticatedHttpSession({
   authorizationHeader,
+  cognito,
 }: HttpAuthSessionInput): Promise<AuthenticatedCognitoSession | null> {
   // Bearer header only. The ID token is never written to a cookie, so a
   // cookie fallback could only ever match a stale one left over from the
@@ -133,7 +139,9 @@ export async function getAuthenticatedHttpSession({
     return null;
   }
 
-  const payload = await verifyCognitoIdToken(idToken);
+  const payload = cognito
+    ? await verifyToken(idToken, getGatewayAuthConfig(cognito()))
+    : await verifyCognitoIdToken(idToken);
   if (!payload) {
     return null;
   }
@@ -152,7 +160,22 @@ export async function getAuthenticatedHttpSession({
 export async function verifyCognitoIdToken(
   idToken: string,
 ): Promise<AuthenticatedCognitoPayload | null> {
-  const { audience, issuer, jwks } = getCognitoAuthConfig();
+  return verifyToken(idToken, getCognitoAuthConfig());
+}
+
+function getGatewayAuthConfig({ userPoolId, userPoolClientId }: CognitoPool): CognitoAuthConfig {
+  const issuer = cognitoIssuer({ USER_POOL_ID: userPoolId });
+  if (!issuer || !userPoolClientId) throw new AuthUnavailableError();
+  const key = JSON.stringify([issuer, userPoolClientId]);
+  let config = gatewayAuthConfigs.get(key);
+  if (!config) {
+    config = { audience: userPoolClientId, issuer, jwks: createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`)) };
+    gatewayAuthConfigs.set(key, config);
+  }
+  return config;
+}
+
+async function verifyToken(idToken: string, { audience, issuer, jwks }: CognitoAuthConfig): Promise<AuthenticatedCognitoPayload | null> {
   let payload: JWTPayload;
 
   try {

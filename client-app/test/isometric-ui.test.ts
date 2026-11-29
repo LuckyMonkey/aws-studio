@@ -441,6 +441,8 @@ test("new WebSocket creation labels its guarded handshake condition and retains 
   const wizard = ui.within(ui.screen.getByRole("dialog", { name: "Create function" }));
   ui.fireEvent.change(wizard.getByRole("textbox", { name: "Stable identifier" }), { target: { value: "conditional-action" } });
   ui.fireEvent.change(wizard.getByRole("combobox", { name: "Function category" }), { target: { value: "webSocket" } });
+  ui.fireEvent.change(wizard.getByRole("combobox", { name: "Gateway (optional)" }), { target: { value: "gateway:websocket" } });
+  ui.fireEvent.change(wizard.getByRole("textbox", { name: "WebSocket route key" }), { target: { value: "conditional-action" } });
   const deploy = wizard.getByRole("combobox", { name: "Execution lanes" }) as HTMLSelectElement;
   assert.equal(deploy.selectedOptions[0]!.textContent, "Use $connect condition");
   assert.match(document.getElementById(deploy.getAttribute("aria-describedby")!)!.textContent!, /ENABLE_WEB_SOCKET_API equals "true"/);

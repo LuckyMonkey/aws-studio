@@ -80,7 +80,7 @@ export function developmentLogScope(
         ...(route.kind === "agent"
           ? []
           : [
-              route.kind === "webSocket" ? "gateway:websocket" : "gateway:http",
+              route.gateway ?? (route.kind === "webSocket" ? "gateway:websocket" : "gateway:http"),
             ]),
       ],
       routeId: route.id,

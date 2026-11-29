@@ -61,7 +61,7 @@ import { assertFrameworkUserPool, USER_POOL_DECLARATION_EXAMPLE, USER_POOL_ENVIR
 import { resolveDatabasePool, type DatabasePoolSettings } from "../database-pool";
 import { assertDatabaseReference, type DatabaseReference } from "./database";
 import type { CloudRequirement, ResolvedCloudRequirement } from "./requirements";
-import { assertJsonArguments, isCdkResource, isGroupMember, type CdkResource, type NativeGrantBinding } from "./cdk-resources";
+import { assertJsonArguments, isCdkResource, isGroupMember, resourceAttributeKey, type CdkResource, type NativeGrantBinding } from "./cdk-resources";
 import { resourceAccess, type ResourceAccessBinding } from "./resource-access";
 export * from "./resource-access";
 import { accessResourceReference, isWorkloadArnReference, managedPolicy, normalizeCloudAccessStatement, type ManagedPolicyBinding } from "./iam-access";
@@ -514,6 +514,10 @@ export type HttpLambdaTargetDefinition<Catalog = AnyResourceCatalog> =
     TargetEnvironment<Catalog> &
     LambdaSourceSpec &
     HttpBindingSpec & {
+      /** Use the entry key by default, supply another path, or leave the Lambda unbound. */
+      readonly route?: UrlPath | false;
+      /** The app-owned HTTP gateway that carries this route. Defaults to "http". */
+      readonly gateway?: string;
       /** Register HEAD on this route using the same handler and authorization as GET. */
       readonly head?: boolean;
       /** Where this function and its HTTP route are deployed. */
@@ -527,6 +531,8 @@ export type WebSocketLambdaTargetDefinition<Catalog = AnyResourceCatalog> =
   LambdaTargetDefinition &
     TargetEnvironment<Catalog> &
     LambdaSourceSpec & {
+      readonly route?: WebSocketRouteName | false;
+      readonly gateway?: string;
       /**
        * Request authorizer for this route. Only `$connect` can carry one: API
        * Gateway authorizes the handshake, not the messages that follow.
@@ -1970,6 +1976,8 @@ export function resolveCloudValues(
 /** A container service, mounted at the public route that keys it. */
 export interface ServiceTargetDefinition<Catalog = AnyResourceCatalog>
   extends HttpBindingSpec, ServiceEnvironment<Catalog> {
+  /** Keep the service without mounting it on the default HTTP API. */
+  readonly route?: false;
   /**
    * Implementation directory, relative to the repository under compute/.
    * @example "compute/services/example-service"
@@ -2196,6 +2204,7 @@ export type WebSocketAuthorizerSpec<Catalog = AnyResourceCatalog> =
 
 /** A projected route: its public path plus the target identity runtime consumers need. */
 export interface HttpRouteDefinition extends HttpBindingSpec {
+  readonly gateway?: string;
   /**
    * Absolute public path, exactly as authored. A terminal `/*` catch-all is
    * supported only for a service, where the public prefix is stripped before
@@ -2214,6 +2223,7 @@ export interface HttpRouteDefinition extends HttpBindingSpec {
 
 /** A projected WebSocket route: its API Gateway route key and the Lambda behind it. */
 export interface WebSocketRouteDefinition {
+  readonly gateway?: string;
   readonly routeKey: string;
   readonly target: LambdaTarget;
   readonly authorizer?: LambdaTarget;
@@ -2337,6 +2347,8 @@ export interface FrameworkConfig {
   readonly agents?: FrameworkAgents;
   /** Explicit AgentCore MCP APIs, independent of their consuming agents. */
   readonly gateways?: FrameworkGateways;
+  /** Application-owned HTTP and WebSocket APIs, keyed independently of their routes. */
+  readonly apiGateways?: FrameworkApiGateways;
   /**
    * The application's VPC registry, from `defineNetwork(...)` declarations: its subnets' way
    * out, and its endpoints. Built only by a production deployment, and only
@@ -2363,6 +2375,34 @@ export interface FrameworkConfig {
    * class, such as `{ HttpApiGatewayStack: { tags: { area: "api" } } }`.
    */
   readonly stackTags?: FrameworkStackTags;
+}
+
+export type FrameworkApiGateway = {
+  readonly description?: string;
+  readonly tags?: DeclarationTags;
+  readonly managedBy?: ManagedBy;
+  readonly deploy?: DeploySetting;
+  /** Controls use of the configured authorizer while retaining its source. */
+  readonly authorization?: boolean;
+} & (
+  | { readonly protocol: "http"; readonly authorizer: FrameworkUserPool }
+  | { readonly protocol: "websocket"; readonly authorizer?: never }
+);
+/** The two reserved default keys accept false to remove their implicit gateway. */
+export type FrameworkApiGateways = Readonly<Record<string, FrameworkApiGateway | false>>;
+
+/** One explicit authored gateway, excluding implicit defaults and removal markers. */
+export function apiGatewayDeclaration(config: FrameworkConfig, key: string): FrameworkApiGateway | undefined {
+  const gateways = config.apiGateways;
+  return gateways && Object.prototype.hasOwnProperty.call(gateways, key) ? gateways[key] || undefined : undefined;
+}
+
+/** Whether this gateway serves routes in the requested execution lane. */
+export function apiGatewayEnabled(config: FrameworkConfig, key: string, scope: DeployScope, inputs?: DeployLane): boolean {
+  if (config.apiGateways?.[key] === false) return false;
+  const gateway = apiGatewayDeclaration(config, key);
+  if (!gateway) return key === "http" || key === "websocket";
+  return isDeploySettingEnabled(gateway.deploy ?? "both", scope, inputs, `apiGateways[${JSON.stringify(key)}]`);
 }
 
 /**
@@ -2425,6 +2465,7 @@ export interface FrameworkConfigInput {
   readonly tools?: SectionInput<FrameworkTools>;
   readonly agents?: SectionInput<FrameworkAgents>;
   readonly gateways?: SectionInput<FrameworkGateways>;
+  readonly apiGateways?: SectionInput<FrameworkApiGateways>;
   readonly networks?: readonly FrameworkNetwork[];
   readonly privateHostedZones?: readonly FrameworkPrivateHostedZone[];
   readonly database?: DatabaseReference;
@@ -2465,6 +2506,7 @@ type FlattenedConfig<Input> = {
     | "tools"
     | "agents"
     | "gateways"
+    | "apiGateways"
     ? Flatten<Input[Key]>
     : Input[Key];
 };
@@ -2552,6 +2594,7 @@ export function defineFrameworkConfig<const Input extends FrameworkConfigInput>(
     tools: mergeSection("tools", input.tools ?? {}),
     agents: mergeSection("agents", input.agents ?? {}),
     gateways: mergeSection("gateways", input.gateways ?? {}),
+    apiGateways: mergeSection("apiGateways", input.apiGateways ?? {}),
   };
 
   // Preserve eager validation of identities and shared directory ownership.
@@ -2583,23 +2626,28 @@ type StripCatchAll<Path extends string> = Path extends "/*"
     ? Mount
     : Path;
 
-/** Every public path the config declares, whatever its deploy scope. */
+type DefaultRouteKey<Key, Definition> = Definition extends { readonly gateway: infer Gateway }
+  ? Gateway extends "http" | "websocket" ? AuthoredRouteKey<Key, Definition> : never
+  : AuthoredRouteKey<Key, Definition>;
+type AuthoredRouteKey<Key, Definition> = Definition extends { readonly route: infer Route } ? Route & string : Key & string;
+
+/** Public paths on the application's default HTTP API, whatever their deploy scope. */
 export type HttpRouteKey<Config extends FrameworkConfig> =
-  | (keyof Config["http"] & string)
-  | (keyof Config["services"] & string);
+  Config extends { readonly apiGateways: { readonly http: false } } ? never
+    : | { [Key in keyof Config["http"]]: DefaultRouteKey<Key, Config["http"][Key]> }[keyof Config["http"]]
+      | { [Key in keyof Config["services"]]: AuthoredRouteKey<Key, Config["services"][Key]> }[keyof Config["services"]];
 
 type IsAuthenticatedRoute<
   Config extends FrameworkConfig,
   Key extends HttpRouteKey<Config>,
-> = Key extends keyof Config["http"]
-  ? Config["http"][Key] extends { readonly auth: true }
-    ? true
-    : false
-  : Key extends keyof Config["services"]
-    ? Config["services"][Key] extends { readonly auth: true }
-      ? true
-      : false
-    : false;
+> = true extends (
+  | { [Entry in keyof Config["http"]]: Key extends DefaultRouteKey<Entry, Config["http"][Entry]>
+    ? Config["http"][Entry] extends { readonly auth: true } ? true : false
+    : false }[keyof Config["http"]]
+  | { [Entry in keyof Config["services"]]: Key extends AuthoredRouteKey<Entry, Config["services"][Entry]>
+    ? Config["services"][Entry] extends { readonly auth: true } ? true : false
+    : false }[keyof Config["services"]]
+) ? true : false;
 
 /**
  * Route key -> the URL a client actually calls. A catch-all mount resolves to
@@ -2631,7 +2679,8 @@ export type WebSocketAuthorizerId<Config extends FrameworkConfig> = {
 }[keyof Config["webSocket"]];
 
 export type WebSocketRouteKey<Config extends FrameworkConfig> =
-  keyof Config["webSocket"] & string;
+  Config extends { readonly apiGateways: { readonly websocket: false } } ? never
+    : { [Key in keyof Config["webSocket"]]: DefaultRouteKey<Key, Config["webSocket"][Key]> }[keyof Config["webSocket"]];
 
 export function parseTargetReference(
   reference: TargetReference,
@@ -3147,6 +3196,31 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   const directoryOwners = new Map<string, MutableTarget>();
   const http: HttpRouteDefinition[] = [];
   const webSocket: WebSocketRouteDefinition[] = [];
+  for (const [id, gateway] of Object.entries(config.apiGateways ?? {})) {
+    const origin = `apiGateways["${id}"]`;
+    if (gateway === false && (id === "http" || id === "websocket")) continue;
+    if (!gateway || !TARGET_ID_PATTERN.test(id) || (gateway.protocol !== "http" && gateway.protocol !== "websocket")) {
+      throw new Error(`${origin} needs a kebab-case identifier and an HTTP or WebSocket protocol.`);
+    }
+    if ((id === "http" || id === "websocket") && gateway.protocol !== id) {
+      throw new Error(`${origin} is reserved for the default ${id} gateway.`);
+    }
+    validateTags(gateway.tags, origin);
+    validateManagedBy(gateway.managedBy, origin);
+    if (gateway.deploy !== undefined) assertDeploySetting(gateway.deploy, origin);
+    if (gateway.authorization !== undefined && typeof gateway.authorization !== "boolean") {
+      throw new Error(`${origin}.authorization must be true or false.`);
+    }
+    if (gateway.protocol === "http") assertFrameworkUserPool(gateway.authorizer);
+    else if (gateway.authorizer !== undefined) throw new Error(`${origin} configures its authorizer on $connect.`);
+  }
+  const routeGateway = (protocol: "http" | "websocket", key: string | undefined, origin: string) => {
+    if (key === undefined || key === protocol) return {};
+    if (apiGatewayDeclaration(config, key)?.protocol !== protocol) {
+      throw new Error(`${origin} must select a declared ${protocol} gateway.`);
+    }
+    return { gateway: key };
+  };
 
   const claim = (
     kind: TargetKind,
@@ -3341,9 +3415,10 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
     return target;
   };
 
-  for (const [routeKey, definition] of Object.entries(config.http)) {
-    const origin = `http["${routeKey}"]`;
-    assertHttpRouteKey(routeKey, origin, { allowCatchAll: false });
+  for (const [key, definition] of Object.entries(config.http)) {
+    const origin = `http["${key}"]`;
+    const routeKey = definition.route ?? key;
+    if (routeKey !== false) assertHttpRouteKey(routeKey, origin, { allowCatchAll: false });
     rejectObsoleteField(
       definition,
       "path",
@@ -3376,7 +3451,9 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       }
       methods = [...methods, "HEAD"];
     }
+    if (routeKey === false || config.apiGateways?.[definition.gateway ?? "http"] === false) continue;
     http.push({
+      ...routeGateway("http", definition.gateway, origin),
       path: routeKey,
       methods,
       ...(definition.auth === true ? { auth: true as const } : {}),
@@ -3387,15 +3464,10 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
     });
   }
 
-  for (const [routeKey, definition] of Object.entries(config.webSocket)) {
-    const origin = `webSocket["${routeKey}"]`;
-    assertWebSocketRouteKey(routeKey, origin);
-    rejectObsoleteField(
-      definition,
-      "route",
-      origin,
-      "The object key is the API Gateway route key now; remove the field.",
-    );
+  for (const [key, definition] of Object.entries(config.webSocket)) {
+    const origin = `webSocket["${key}"]`;
+    const routeKey = definition.route ?? key;
+    if (routeKey !== false) assertWebSocketRouteKey(routeKey, origin);
     if ((definition as { readonly localReplay?: true }).localReplay) {
       throw new Error(
         `${origin} declares localReplay, but it also declares a webSocket route. Only Lambdas that AWS invokes directly — no http or webSocket route — can capture for local replay.`,
@@ -3413,7 +3485,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
 
     let authorizer: MutableTarget | undefined;
     if (definition.authorizer) {
-      if (routeKey !== "$connect") {
+      if (routeKey !== "$connect" && routeKey !== false) {
         throw new Error(
           `${origin} declares an authorizer. API Gateway authorizes the connection handshake, so an authorizer belongs on the "$connect" route.`,
         );
@@ -3436,7 +3508,9 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       );
     }
 
+    if (routeKey === false || config.apiGateways?.[definition.gateway ?? "websocket"] === false) continue;
     webSocket.push({
+      ...routeGateway("websocket", definition.gateway, origin),
       routeKey,
       target: target.reference as LambdaTarget,
       ...(authorizer ? { authorizer: authorizer.reference as LambdaTarget } : {}),
@@ -3506,6 +3580,9 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   for (const [routeKey, definition] of Object.entries(config.services)) {
     const origin = `services["${routeKey}"]`;
     assertHttpRouteKey(routeKey, origin, { allowCatchAll: true });
+    if (definition.route !== undefined && definition.route !== false) {
+      throw new Error(`${origin}.route must be false or omitted.`);
+    }
     rejectObsoleteField(
       definition,
       "http",
@@ -3551,9 +3628,11 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       definition,
       origin,
     );
+    const methods = normalizeMethods(definition.methods, origin);
+    if (definition.route === false || config.apiGateways?.http === false) continue;
     http.push({
       path: routeKey,
-      methods: normalizeMethods(definition.methods, origin),
+      methods,
       ...(definition.auth === true ? { auth: true as const } : {}),
       type: "service",
       target: target.id,
@@ -3631,11 +3710,22 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   // Every declaration is compared, including one disabled in a scope, so
   // flipping a deploy toggle can never activate a collision that was hiding.
   for (const [index, left] of http.entries()) {
+    const authorizer = apiGatewayDeclaration(config, left.gateway ?? "http");
+    const target = targets.get(toTargetReference(left.type, left.target));
+    if (left.auth && authorizer?.protocol === "http" && config.userPool
+      && (target?.definition.userPool || target?.serviceDefinition?.userPool)
+      && (resourceAttributeKey(authorizer.authorizer.userPoolId) !== resourceAttributeKey(config.userPool.userPoolId)
+        || resourceAttributeKey(authorizer.authorizer.userPoolClientId) !== resourceAttributeKey(config.userPool.userPoolClientId))) {
+      throw new Error(`${left.origin} and its HTTP gateway must use the same Cognito pool and client for a handler with userPool: true.`);
+    }
     for (const right of http.slice(index + 1)) {
+      if (left.gateway === right.gateway && left.type === "lambda" && right.type === "lambda" && left.path === right.path) {
+        throw new Error(`HTTP Lambda routes ${left.origin} and ${right.origin} both declare ${left.path} on one gateway. Register its methods in one declaration.`);
+      }
       const methodOverlap = routeMethods(left).some((method) =>
         routeMethods(right).includes(method),
       );
-      if (methodOverlap && pathsOverlap(left.path, right.path)) {
+      if (left.gateway === right.gateway && methodOverlap && pathsOverlap(left.path, right.path)) {
         throw new Error(
           `HTTP routes ${left.origin} (${left.type}:${left.target}) and ${right.origin} (${right.type}:${right.target}) both accept ${exampleConflictingRequest(left, right)}. One request belongs to one route.`,
         );
@@ -3650,12 +3740,13 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   const agentRoutes = getAgentBrowserRoutes(config);
   for (const [index, agent] of agentRoutes.entries()) {
     const origin = `agents["${agent.id}"].route`;
+    if (agent.path === "/__gateway" || agent.path.startsWith("/__gateway/")) throw new Error(`${origin} uses the reserved local API gateway prefix /__gateway.`);
     for (const other of agentRoutes.slice(index + 1)) {
       if (agent.path === other.path) {
         throw new Error(`Browser route collision: ${origin} (agent:${agent.id}) and agents["${other.id}"].route (agent:${other.id}) both claim ${agent.path}. Choose a distinct route.`);
       }
     }
-    for (const route of http) {
+    for (const route of http.filter(route => route.gateway === undefined)) {
       const browserPath = route.path === "/" ? "/api" : `/api${route.path}`;
       if (pathsOverlap(agent.path, browserPath)) {
         throw new Error(`Browser route collision: ${origin} (agent:${agent.id}, ${agent.path}) and ${route.origin} (${route.type}:${route.target}, ${browserPath}) overlap at ${agent.path}. CloudFront routes by path regardless of HTTP method; choose a distinct route.`);
@@ -3667,12 +3758,23 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   assertOrchestrationIdentities(targets);
   assertReferencesAreDeclared(config, targets);
   assertInvocationEdges(targets, config);
-  const connect = webSocket.find(route => route.routeKey === "$connect");
-  if (connect?.authorizer) {
+  const keys = new Set<string>();
+  for (const route of webSocket) {
+    const key = `${route.gateway ?? "websocket"}:${route.routeKey}`;
+    if (keys.has(key)) throw new Error(`${route.origin} repeats WebSocket route ${key}.`);
+    keys.add(key);
+  }
+  for (const [id, gateway] of Object.entries(config.apiGateways ?? {})) {
+    if (gateway && gateway.protocol === "websocket" && gateway.authorization === true
+      && !webSocket.some(route => (route.gateway ?? "websocket") === id && route.routeKey === "$connect" && route.authorizer)) {
+      throw new Error(`apiGateways["${id}"] requires an authorizer on its $connect route before enabling authorization.`);
+    }
+  }
+  for (const connect of webSocket.filter(route => route.authorizer && route.routeKey === "$connect" && apiGatewayDeclaration(config, route.gateway ?? "websocket")?.authorization !== false)) {
     const connectTarget = targets.get(connect.target)!;
-    const authorizer = targets.get(connect.authorizer)!;
+    const authorizer = targets.get(connect.authorizer!)!;
     if (!deployFits(connectTarget.deploy, authorizer.deploy)) throw new Error("$connect deployment must fit inside its authorizer's deployment, including its condition.");
-    for (const route of webSocket) {
+    for (const route of webSocket.filter(route => route.gateway === connect.gateway)) {
       if (!deployFits(targets.get(route.target)!.deploy, connectTarget.deploy)) throw new Error(`${route.origin} deployment must fit inside $connect's deployment, including its condition, so the authorizer cannot be bypassed.`);
     }
   }
@@ -3799,6 +3901,14 @@ function assertReferencesAreDeclared(
 
   for (const gateway of getGateways(config)) {
     if (typeof gateway.deploy !== "string") check(gateway.deploy.when.resource as ResourceReference, "string", `gateways["${gateway.id}"]`, "deploy.when");
+  }
+  for (const [id, gateway] of Object.entries(config.apiGateways ?? {})) {
+    if (!gateway) continue;
+    const origin = `apiGateways["${id}"]`;
+    if (gateway.deploy && typeof gateway.deploy !== "string") check(gateway.deploy.when.resource as ResourceReference, "string", origin, "deploy.when");
+    if (gateway.protocol === "http") {
+      for (const [field, reference] of Object.entries(gateway.authorizer)) check(reference, "string", origin, `authorizer.${field}`);
+    }
   }
   for (const target of targets.values()) {
     const origin = target.origins[0] ?? target.reference;
@@ -4619,7 +4729,10 @@ export function isRouteEnabled(
   scope: DeployScope,
   inputs?: DeployLane,
 ): boolean {
-  return isTargetEnabled(config, route.type, route.target, scope, inputs);
+  const key = route.gateway ?? "http";
+  return apiGatewayEnabled(config, key, scope, inputs)
+    && !(route.auth && apiGatewayDeclaration(config, key)?.authorization === false)
+    && isTargetEnabled(config, route.type, route.target, scope, inputs);
 }
 
 /** HTTP routes that exist in the given scope, keyed by their public path. */
@@ -4627,17 +4740,19 @@ export function getHttpRoutes(
   config: FrameworkConfig,
   scope: DeployScope,
   inputs?: DeployLane,
+  gateway = "http",
 ): readonly (readonly [string, HttpRouteDefinition])[] {
   return normalizeFrameworkConfig(config)
-    .http.filter((route) => isRouteEnabled(config, route, scope, inputs))
+    .http.filter((route) => (route.gateway ?? "http") === gateway && isRouteEnabled(config, route, scope, inputs))
     .map((route) => [route.path, route] as const);
 }
 
 /** Every HTTP route the config declares, whatever its scope. */
 export function getAllHttpRoutes(
   config: FrameworkConfig,
+  gateway = "http",
 ): readonly HttpRouteDefinition[] {
-  return normalizeFrameworkConfig(config).http;
+  return normalizeFrameworkConfig(config).http.filter(route => (route.gateway ?? "http") === gateway);
 }
 
 // ---------------------------------------------------------------------------
@@ -4695,9 +4810,10 @@ export function getDeclaredHttpMethods(
   config: FrameworkConfig,
   scope: DeployScope,
   inputs?: DeployLane,
+  gateway = "http",
 ): readonly HttpMethod[] {
   const declared = new Set<HttpMethod>(["OPTIONS"]);
-  for (const [, route] of getHttpRoutes(config, scope, inputs)) {
+  for (const [, route] of getHttpRoutes(config, scope, inputs, gateway)) {
     for (const method of routeMethods(route)) {
       declared.add(method);
     }
@@ -4749,7 +4865,7 @@ export function getWebSocketRoutes<const Config extends FrameworkConfig>(
 > {
   const routes: Record<string, LambdaTarget> = {};
   for (const binding of normalizeFrameworkConfig(config).webSocket) {
-    routes[binding.routeKey] = binding.target;
+    if (binding.gateway === undefined) routes[binding.routeKey] = binding.target;
   }
   return routes as Readonly<
     Record<string, LambdaTarget> & Record<WebSocketRouteKey<Config>, LambdaTarget>
@@ -4760,8 +4876,9 @@ export function getWebSocketRoutes<const Config extends FrameworkConfig>(
 export function getWebSocketAuthorizer(
   config: FrameworkConfig,
 ): LambdaTarget | undefined {
+  if (apiGatewayDeclaration(config, "websocket")?.authorization === false) return undefined;
   for (const binding of normalizeFrameworkConfig(config).webSocket) {
-    if (binding.authorizer) return binding.authorizer;
+    if (binding.gateway === undefined && binding.authorizer) return binding.authorizer;
   }
   return undefined;
 }
@@ -4830,14 +4947,18 @@ export function validateFrameworkConfig(config: FrameworkConfig): void {
 }
 
 /** Value-aware WebSocket routes, shared by API Gateway and the local server. */
-export function getWebSocketRoutesIn(config: FrameworkConfig, scope: DeployScope, inputs?: DeployLane): Readonly<Record<string, LambdaTarget>> {
+export function getWebSocketRoutesIn(config: FrameworkConfig, scope: DeployScope, inputs?: DeployLane, gateway = "websocket"): Readonly<Record<string, LambdaTarget>> {
+  if (!apiGatewayEnabled(config, gateway, scope, inputs)) return {};
   const availability = createTargetAvailability(config);
-  return Object.fromEntries(normalizeFrameworkConfig(config).webSocket.filter(route => availability.enabled("lambda", route.target.slice(7), scope, inputs)).map(route => [route.routeKey, route.target]));
+  return Object.fromEntries(normalizeFrameworkConfig(config).webSocket.filter(route => (route.gateway ?? "websocket") === gateway && availability.enabled("lambda", route.target.slice(7), scope, inputs)).map(route => [route.routeKey, route.target]));
 }
-export function getWebSocketAuthorizerIn(config: FrameworkConfig, scope: DeployScope, inputs?: DeployLane): LambdaTarget | undefined {
-  const connect = normalizeFrameworkConfig(config).webSocket.find(route => route.routeKey === "$connect");
+export function getWebSocketAuthorizerIn(config: FrameworkConfig, scope: DeployScope, inputs?: DeployLane, gateway = "websocket"): LambdaTarget | undefined {
+  if (!apiGatewayEnabled(config, gateway, scope, inputs) || apiGatewayDeclaration(config, gateway)?.authorization === false) return undefined;
+  const connect = normalizeFrameworkConfig(config).webSocket.find(route => (route.gateway ?? "websocket") === gateway && route.routeKey === "$connect");
   return connect && isTargetEnabled(config, "lambda", connect.target.slice(7), scope, inputs) ? connect.authorizer : undefined;
 }
 export function listDeployConditions(config: FrameworkConfig): readonly import("./deploy").DeployCondition[] {
-  return [...new Map([...getFrameworkTargets(config), ...getGateways(config)].flatMap(target => typeof target.deploy === "string" ? [] : [[deployKey(target.deploy), target.deploy.when] as const])).values()];
+  const apiGateways = Object.values(config.apiGateways ?? {}).filter((gateway): gateway is FrameworkApiGateway => gateway !== false);
+  return [...new Map([...getFrameworkTargets(config), ...getGateways(config), ...apiGateways].flatMap(({ deploy }) =>
+    !deploy || typeof deploy === "string" ? [] : [[deployKey(deploy), deploy.when] as const])).values()];
 }
