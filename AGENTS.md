@@ -29,8 +29,9 @@ guide. Update the affected guide when an implementation contract changes.
   `projectModules(root)`. Studio's own host tooling resolves from the platform
   installation. Keep these issuers separate.
 - For new compatibility work, keep Studio and project runtime selection separate.
-  Check release compatibility before executing project code. Treat opening as
-  inspection. Make framework advances, layout migrations and missing resource
+  Check release compatibility before executing project code. Keep opening focused
+  on inspection and the documented setup of missing conventional CDK input files.
+  Make framework advances, layout migrations and missing resource
   prerequisites visible in reviewed changes. Reuse verified app wiring and
   preserve developer-owned implementations when a creator encounters a conflict.
 - Treat the application as the author of declarations, native stacks, handlers,

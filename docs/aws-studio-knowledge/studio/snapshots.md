@@ -34,10 +34,12 @@ related:
 
 `main` in [server/index.ts](../../../client-app/server/index.ts) discovers the checkout, admits its framework release and resolves its Node/npm before it prints a snapshot (`--print`) or calls `startServer`. [server.ts](../../../client-app/server/server.ts) binds loopback (default port 4590), builds services and watches source. Installed Studio serves its compiled frontend. The source checkout uses Vite.
 
-Open and Refresh observe existing CDK inputs. To initialize a missing file, choose
-**Create** for its mode in the CDK Environment inspector. Studio records an explicit
-setup failure for that mode and presents a retry. Open preserves app source, private
-inputs, receipts, the framework pin and dependencies. It can create or update
+Interactive startup initializes each missing conventional CDK input file from its
+own template after binding the port and before watching or evaluating the project.
+Existing files are preserved. Studio reports setup failures per mode and offers
+**Create** in **CDK environment** to retry or restore a file deleted during the
+session. Refresh and `--print` observe the files. Open preserves app source, receipts,
+the framework pin and dependencies. It can create or update
 `.cache/framework-studio/source-gate/coordination.sqlite` and its SQLite sidecars
 for coordination, and `.cache/framework-studio/cdk-links.json` for the published
 graph. Development Studio can also create Vite data in

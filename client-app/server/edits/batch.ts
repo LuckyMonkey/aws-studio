@@ -37,7 +37,7 @@ import { namingEntityRemap } from "../naming-continuity";
 import { networkSettings } from "../../shared/networks";
 import { planFailureDestination, planTriggers, validateTriggerBindings } from "./triggers";
 import { triggerTiming } from "../../shared/trigger-availability";
-import { assertStackFile, nativeSignature, planNativeRemovals, scanWith } from "./native-triggers";
+import { assertStackFile, nativeSignature, planNativeRemovals, retainedEventLookups, scanWith } from "./native-triggers";
 import { assertOwnershipAllows, assessOwnership, guardedOwner } from "./ownership-guard";
 import { ownershipSummaries, planOwnership } from "./ownership";
 import { CLIENT_ENVIRONMENT_FILE } from "../../shared/client-environment";
@@ -49,7 +49,7 @@ import { planImplementation } from "./implementation-scaffold";
 import type { ScaffoldSnapshot } from "aws-studio/scaffolding";
 import { assertStartersUnchanged } from "./scaffolding";
 import { planConnection } from "./connections";
-import { planWorkloadRemoval } from "./removal";
+import { planWorkloadRemoval, removeEmptyWorkloadDirectories, restoreWorkloadDirectories, type WorkloadRemovalPlan } from "./removal";
 import { SourceJournal } from "./journal";
 import { withSourceWrite } from "aws-studio/source/source-gate";
 import { planGatewayOperation } from "./gateways";
@@ -90,6 +90,7 @@ interface BatchChanges {
   readonly templates?: readonly ScaffoldSnapshot[];
   readonly operationModels?: Readonly<Record<"dev" | "prod", string>>;
   readonly networkRemovals?: readonly string[];
+  readonly workloadRemovals?: ReadonlyMap<string, WorkloadRemovalPlan>;
   readonly createdDirectories?: readonly string[];
   readonly creationModels?: Readonly<Record<"dev" | "prod", string>>;
 }
@@ -293,6 +294,7 @@ export class BatchEditor {
     } catch (error) { throw new EditError(422, error instanceof Error ? error.message : String(error)); }
     if (moves.length > 1 || moves.length && renames.length) throw new EditError(422, "Review one group move at a time, separately from a code rename.");
     const deletions = new Map<string, Change>();
+    const workloadRemovals = new Map<string, WorkloadRemovalPlan>();
     const creationBefore = new Map(creation?.before);
     let generationInputs: Readonly<Record<string, string>> | undefined;
     const generatedFiles = new Set<string>();
@@ -406,10 +408,17 @@ export class BatchEditor {
         continue;
       }
       if (edit.kind === "removeWorkload") {
-        for (const change of planWorkloadRemoval(this.root, state, edit.target, overrides)) { deletions.set(change.file, change); implementationFiles.add(change.file); }
+        if (workloadRemovals.has(edit.target)) throw new EditError(422, "Review one removal per workload.");
+        const removal = planWorkloadRemoval(this.root, state, edit.target, overrides, edit.deleteImplementation === true);
+        workloadRemovals.set(edit.target, removal);
+        for (const change of removal.changes) { deletions.set(change.file, change); implementationFiles.add(change.file); }
         for (const file of overrides.keys()) if (toRelative(this.root, file).startsWith("archived-workloads/")) implementationFiles.add(file);
         triggerSources = state.snapshot.source.capabilityFiles;
-        summaries.push(`Remove ${edit.target} declaration and archive its implementation under archived-workloads. Deployed AWS resources and data require a separate removal review.`); continue;
+        const folder = !removal.directory ? "" : removal.directories.length === 0 ? ` The folder ${removal.directory} is already absent.`
+          : edit.deleteImplementation ? ` Delete ${removal.directory} and its files without creating an archive.`
+          : ` Remove ${removal.directory}. Save a recovery copy of its files in archived-workloads/${edit.target.replace(":", "/")}/.`;
+        summaries.push(`Remove ${edit.target} declaration.${folder} Deployed AWS resources require a separate deployment review.`, ...removal.connectionSummaries);
+        continue;
       }
       const key = edit.kind === "tags" ? `tags:${tagOwner(model, edit.entity)}` : edit.kind === "ownership" ? `ownership:${tagOwner(model, edit.entity)}` : edit.kind === "databasePlacement" ? `databasePlacement:${edit.database}` : edit.kind === "database" ? `database:${edit.database}` : edit.kind === "removeNetwork" ? `removeNetwork:${edit.network}` : edit.kind === "placement" ? `placement:${edit.target}` : edit.kind === "network" ? `network:${edit.network}` : edit.kind === "clientEnvironment" ? "clientEnvironment" : edit.kind === "field" ? `${edit.intent.target}:${edit.intent.field}` : edit.kind === "description" ? `description:${edit.entity}` : edit.kind === "triggers" ? `triggers:${edit.event}` : edit.kind === "onFailure" ? `onFailure:${edit.event}` : edit.kind === "nativeTrigger" ? `native:${edit.edge}` : edit.route;
       if (seen.has(key)) throw new EditError(400, "A draft can change each setting only once.");
@@ -504,7 +513,10 @@ export class BatchEditor {
       }
       summaries.push(`${intent.target} — ${result.planned.summary}`);
     }
-    const nativeEdits = edits.flatMap((edit) => edit.kind === "nativeTrigger" ? [edit.edge] : []);
+    const nativeEdits = [...new Set([
+      ...edits.flatMap(edit => edit.kind === "nativeTrigger" ? [edit.edge] : []),
+      ...[...workloadRemovals.values()].flatMap(removal => removal.nativeTriggers),
+    ])];
     let native: ReturnType<typeof planNativeRemovals> | undefined;
     if (nativeEdits.length) {
       try { native = planNativeRemovals(this.root, state, nativeEdits, new SourceFiles(overrides)); }
@@ -581,7 +593,7 @@ export class BatchEditor {
       // once. A second full evaluation of the same candidate provided no extra
       // authority; Apply still revalidates it and checks the written models.
       let generated: Awaited<ReturnType<typeof generateCreationArtifacts>> | undefined;
-      try { generated = await generateCreationArtifacts(this.root, overrides, [...deletions.keys()]); }
+      try { generated = await generateCreationArtifacts(this.root, overrides, [...deletions.keys()], [...workloadRemovals.values()].flatMap(removal => removal.directories)); }
       catch (error) { generationFailure = { error }; }
       if (generated) {
         for (const [file, text] of generated.overrides) overrides.set(file, text);
@@ -681,7 +693,7 @@ export class BatchEditor {
           return [
             `Removes native ${edge.label} (${edge.from} → ${edge.to}) from ${edge.source!.file}:${edge.source!.line}; it stops on the next deploy.`,
             ...(adapter?.kind === "cognito" && !["postConfirmation", "postAuthentication"].includes(edge.label) ? [`⚠ Cognito stops calling ${edge.label} synchronously: any sign-up, sign-in or message validation it performs no longer runs.`] : []),
-            ...(remaining.length ? [] : [`${edge.to} keeps its declaration and will have no trigger.`]),
+            ...(remaining.length || workloadRemovals.has(edge.to) ? [] : [`${edge.to} keeps its declaration and will have no trigger.`]),
           ];
         }),
         "Compose Watch may restart local workloads after the source files are written. Deployment is a separate action."],
@@ -710,7 +722,8 @@ export class BatchEditor {
         `Apply activates the reviewed workspace dependencies with the source and lockfile using project Node ${dependencyReview.runtime.version} and npm ${dependencyReview.runtime.npmVersion}.`,
       ] };
     }
-    this.plans.set(response.planId, { checked, dependencyReview, namingSources: [...namingSources], namingFingerprint, namingHashes, entityRemap, ...(entityRemap ? { namingModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) } } : {}), label: creation ? `Create ${creation.expected.select}` : `${edits.length} inspector changes`, response, revision, hashes, changes, edits, routes, replayTargets, replaySources, triggerSources, commentOptions: { comments: Object.fromEntries(comments.map(comment => [comment.id, comment.resolution])) }, generatedFiles: [...generatedFiles], generationInputs, ...(addedDirectories.length ? { createdDirectories: [...new Set(addedDirectories)] } : {}), implementationFiles: [...implementationFiles], templates, ...(edits.some(edit => edit.kind === "iamPolicy" || edit.kind === "deploy" || edit.kind === "connection" || edit.kind === "removeWorkload" || ["agentGateways", "gatewayTools", "gatewayDeploy", "removeGateway", "privateZone"].includes(edit.kind)) ? { operationModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) } } : {}), ...(deletions.size ? { networkRemovals: [...deletions.keys()], createdDirectories: [...new Set([...addedDirectories, ...[...deletions.keys()].map(file => path.dirname(file))])] } : {}), ...((native || policyFiles.size) ? { cdkSources: [...new Set([...(native?.changes.keys() ?? []), ...policyFiles])] } : {}), ...(creation ? { creation: creation.expected, creationModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) }, createdDirectories: [...new Set(changes.filter((change) => change.before === null).flatMap((change) => {
+    const workloadFiles = new Set([...workloadRemovals.values()].flatMap(removal => removal.changes.map(change => change.file)));
+    this.plans.set(response.planId, { checked, dependencyReview, namingSources: [...namingSources], namingFingerprint, namingHashes, entityRemap, ...(entityRemap ? { namingModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) } } : {}), label: creation ? `Create ${creation.expected.select}` : `${edits.length} inspector changes`, response, revision, hashes, changes, edits, routes, replayTargets, replaySources, triggerSources, commentOptions: { comments: Object.fromEntries(comments.map(comment => [comment.id, comment.resolution])) }, generatedFiles: [...generatedFiles], generationInputs, ...(addedDirectories.length ? { createdDirectories: [...new Set(addedDirectories)] } : {}), implementationFiles: [...implementationFiles], templates, workloadRemovals, ...(edits.some(edit => edit.kind === "iamPolicy" || edit.kind === "deploy" || edit.kind === "connection" || edit.kind === "removeWorkload" || ["agentGateways", "gatewayTools", "gatewayDeploy", "removeGateway", "privateZone"].includes(edit.kind)) ? { operationModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) } } : {}), ...(deletions.size ? { networkRemovals: [...deletions.keys()], createdDirectories: [...new Set([...addedDirectories, ...[...deletions.keys()].filter(file => !workloadFiles.has(file)).map(file => path.dirname(file))])] } : {}), ...((native || policyFiles.size) ? { cdkSources: [...new Set([...(native?.changes.keys() ?? []), ...policyFiles])] } : {}), ...(creation ? { creation: creation.expected, creationModels: { dev: creationSignature(checked.models.dev), prod: creationSignature(checked.models.prod) }, createdDirectories: [...new Set(changes.filter((change) => change.before === null).flatMap((change) => {
       const directories: string[] = [];
       for (let directory = path.dirname(change.file); directory !== this.root && !existsSync(directory); directory = path.dirname(directory)) directories.push(directory);
       return directories;
@@ -739,7 +752,10 @@ export class BatchEditor {
       const databasePlacementChanged = [models.dev, models.prod].some(model => model.managedDatabase?.networkId !== state.snapshot.models[model.mode].managedDatabase?.networkId || model.managedDatabase?.subnet !== state.snapshot.models[model.mode].managedDatabase?.subnet);
       const implementationChanged = Object.keys(overrides).some(file => /^compute\//.test(toRelative(this.root, file)));
       const connectionsChanged = [models.dev, models.prod].some(model => connectionSignature(model) !== connectionSignature(state.snapshot.models[model.mode]));
-      const typeErrors = triggerChange || stackChange || databasePlacementChanged || implementationChanged || connectionsChanged || creation || naming ? resourceTypeErrors(this.root, overrides, new Set(deletedFiles)) : [];
+      const typeErrors = triggerChange || stackChange || databasePlacementChanged || implementationChanged || connectionsChanged || creation || naming || removedTargets.length ? resourceTypeErrors(this.root, overrides, new Set(deletedFiles)) : [];
+      const removedEvents = new Set(Object.values(state.snapshot.models).flatMap(model => model.targets)
+        .filter(target => target.role === "event" && removedTargets.includes(target.ref)).map(target => target.id));
+      const retainedLookups = retainedEventLookups(this.root, removedEvents, overrides);
       const native = stackChange ? nativeSignature(scanWith(this.root, state, overrides)) : undefined;
       const unexpected = expectedNative && native ? [...native.filter((item) => !expectedNative.includes(item)).map((item) => `adds ${item}`), ...expectedNative.filter((item) => !native.includes(item)).map((item) => `removes ${item}`)] : [];
       const nativeMismatch = expectedNative && (JSON.stringify(native) !== JSON.stringify(expectedNative));
@@ -751,6 +767,7 @@ export class BatchEditor {
           for (const message of target.implementation?.problems ?? []) if (changed || !prior?.implementation?.problems.includes(message)) diagnostics.push({ severity: "error", stage: "validate", entity: target.ref, message });
         }
         for (const message of typeErrors) diagnostics.push({ severity: "error", stage: "validate", message });
+        for (const message of retainedLookups) diagnostics.push({ severity: "error", stage: "validate", message });
         if (nativeMismatch) diagnostics.push({ severity: "error", stage: "validate", message: `Removing this wiring would also change other native wiring (${unexpected.slice(0, 3).join("; ").replaceAll("|", " ") || "order"}). Edit it in source.` });
         for (const binding of model.triggers ?? []) {
           try { validateTriggerBindings(state.snapshot, binding.event, [binding]); }
@@ -758,6 +775,12 @@ export class BatchEditor {
         }
         const stableIdentity = (value: ModeModel) => identity({ ...value, targets: value.targets.filter(target => !removedTargets.includes(target.ref)), gateways: value.gateways?.filter(gateway => !removedTargets.includes(gateway.id)) });
         if (!creation && stableIdentity(model) !== stableIdentity(state.snapshot.models[model.mode])) diagnostics.push({ severity: "error", stage: "validate", message: "An inspector edit must preserve workload target and construct identities." });
+        for (const id of removedTargets) {
+          if (model.targets.some(target => target.ref === id) || model.gateways?.some(gateway => gateway.id === id)
+            || model.routes.some(route => route.target === id || route.authorizer === id) || model.edges.some(edge => edge.from === id || edge.to === id)) {
+            diagnostics.push({ severity: "error", stage: "validate", entity: id, message: `The proposed removal still contains ${id} or a connection to it.` });
+          }
+        }
         if (creation) {
           const present = new Set([...model.targets.map((target) => target.ref), ...model.resources.map((resource) => resource.id), ...model.routes.map((route) => route.id), ...(model.gateways ?? []).map(gateway => gateway.id)]);
           for (const id of [...creation.targets, ...creation.resources, ...creation.routes, ...(creation.gateways ?? [])]) if (!present.has(id)) diagnostics.push({ severity: "error", stage: "validate", message: `Creation must register ${id} in the ${model.mode} model.` });
@@ -821,7 +844,19 @@ export class BatchEditor {
   private checkRemovalConsumers(entry: BatchChanges, state: StudioState): void {
     withCommentReview(this.root, entry.commentOptions, () => {
       for (const edit of entry.edits) if (edit.kind === "removeNetwork") planNetworkRemoval(this.root, state, edit.network, new SourceFiles());
-      for (const edit of entry.edits) if (edit.kind === "removeWorkload") planWorkloadRemoval(this.root, state, edit.target, new Map());
+      for (const edit of entry.edits) if (edit.kind === "removeWorkload") {
+        const reviewed = entry.workloadRemovals?.get(edit.target);
+        const current = planWorkloadRemoval(this.root, state, edit.target, new Map(), edit.deleteImplementation === true);
+        if (!reviewed || reviewed.directory !== current.directory
+          || JSON.stringify(reviewed.directories) !== JSON.stringify(current.directories)
+          || JSON.stringify(reviewed.changes.map(change => change.file)) !== JSON.stringify(current.changes.map(change => change.file))) {
+          throw new EditError(409, "The implementation folder changed since review. Review removal again.");
+        }
+        if (JSON.stringify(reviewed.nativeTriggers) !== JSON.stringify(current.nativeTriggers)
+          || JSON.stringify(reviewed.connectionSummaries) !== JSON.stringify(current.connectionSummaries)) {
+          throw new EditError(409, "The workload's connections changed since review. Review removal again.");
+        }
+      }
       for (const edit of entry.edits) if (edit.kind === "removeGateway") planGatewayOperation(this.root, state, edit, new Map());
     });
   }
@@ -855,7 +890,7 @@ export class BatchEditor {
     const checkNetworkConsumers = () => this.checkRemovalConsumers(entry, state);
     checkNetworkConsumers();
     const routes = entry.routes;
-    const checked = dependencyReview && entry.checked ? entry.checked : await this.validate(Object.fromEntries(changes.filter((change) => change.after !== null).map((change) => [change.file, change.after!])), state, routes, undefined, entry.creation, entry.edits.flatMap(edit => edit.kind === "removeWorkload" ? [edit.target] : edit.kind === "removeGateway" ? [edit.gateway] : []), changes.filter(change => change.after === null).map(change => change.file), !!entry.entityRemap || entry.edits.some(edit => edit.kind === "resourceConfig" || edit.kind === "iamPolicy"));
+    const checked = dependencyReview && entry.checked ? entry.checked : await this.validate(Object.fromEntries(changes.filter((change) => change.after !== null).map((change) => [change.file, change.after!])), state, routes, entry.workloadRemovals?.size ? entry.checked?.native : undefined, entry.creation, entry.edits.flatMap(edit => edit.kind === "removeWorkload" ? [edit.target] : edit.kind === "removeGateway" ? [edit.gateway] : []), changes.filter(change => change.after === null).map(change => change.file), !!entry.entityRemap || entry.edits.some(edit => edit.kind === "resourceConfig" || edit.kind === "iamPolicy"));
     if (!checked.preflight.dev.ok || !checked.preflight.prod.ok) throw new EditError(422, "The complete draft no longer validates. Review the current configuration before trying again.");
     if (entry.namingModels) for (const mode of ["dev", "prod"] as const) if (creationSignature(checked.models[mode]) !== entry.namingModels[mode]) throw new EditError(409, "The reviewed naming semantics changed. Review current source before applying.");
     if (entry.creationModels) for (const mode of ["dev", "prod"] as const) {
@@ -868,6 +903,7 @@ export class BatchEditor {
     for (const source of entry.replaySources) if (readFileSync(source.file, "utf8") !== source.before) throw new EditError(409, "The event handler changed while validating. No files were written.");
     if (dependencyReview) assertCurrentProjectInstallation(this.root, dependencyReview);
     const written: Change[] = [];
+    const removedWorkloadDirectories: string[] = [];
     const installation = dependencyReview && candidate ? stageInstallation(this.root, candidate, dependencyReview) : undefined;
     let journalId: string;
     try {
@@ -894,6 +930,7 @@ export class BatchEditor {
         activating = true;
         activateInstallation(this.root, installation);
       }
+      for (const removal of entry.workloadRemovals?.values() ?? []) removeEmptyWorkloadDirectories(this.root, removal, removedWorkloadDirectories);
       cleanupCreatedDirectories(entry);
       const actual = await this.builder.refresh();
       if (dependencyReview) await assertActivatedProjectInstallation(this.root, dependencyReview);
@@ -921,6 +958,10 @@ export class BatchEditor {
         const expected = checked.models[mode];
         if ((entry.namingModels || entry.edits.some(edit => edit.kind === "resourceConfig" || edit.kind === "iamPolicy")) && creationSignature(model) !== creationSignature(expected)) throw new Error(`The ${mode} naming and input relationships did not match the review.`);
         if (model.stale || model.status === "error" || identity(model) !== identity(expected)) throw new Error(`The ${mode} configuration did not match the review.`);
+        if (entry.workloadRemovals?.size && (JSON.stringify(model.routes) !== JSON.stringify(expected.routes)
+          || JSON.stringify(model.edges.filter(edge => edge.relation === "usesTool").map(edge => edge.id)) !== JSON.stringify(expected.edges.filter(edge => edge.relation === "usesTool").map(edge => edge.id)))) {
+          throw new Error(`The ${mode} routes and gateway tools did not match the removal review.`);
+        }
         if (JSON.stringify(model.triggers) !== JSON.stringify(expected.triggers)) throw new Error("Trigger connections did not match the review.");
         if (JSON.stringify(model.failureDestinations) !== JSON.stringify(expected.failureDestinations)) throw new Error("Failure destinations did not match the review.");
         if (checked.native && JSON.stringify(nativeSignature(actual.snapshot.source.cdkLinks)) !== JSON.stringify(checked.native)) throw new Error("Native triggers did not match the review.");
@@ -973,6 +1014,7 @@ export class BatchEditor {
           this.ownWrites.set(toRelative(this.root, change.file), change.before === null ? "absent" : sha256(change.before));
         } catch { conflicted = true; }
       }
+      if (!restoreWorkloadDirectories(this.root, removedWorkloadDirectories)) conflicted = true;
       cleanupCreatedDirectories(entry);
       this.journal.finish(journalId, conflicted ? "conflicted" : "restored");
       const actual = await this.builder.refresh().catch(() => undefined); this.expirePlans();

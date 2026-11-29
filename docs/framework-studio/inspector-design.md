@@ -257,9 +257,14 @@ The picker supports search, arrow keys, Home/End and Escape. Escape returns focu
 the opening control. Unavailable resources retain their reason; duplicate grants compare
 the exact method and object scope. Internal AWS graph state does not rename an IAM grant.
 Native method expressions belong under Configuration, while connection titles name the
-operation and resource. **Remove workload** is a separate supporting disclosure. Source removal
-reviews dependencies and an implementation archive, with an explicit explanation that
-deployed resources and their costs require a separate operation.
+operation and resource. **Remove workload** is a separate supporting disclosure.
+**Review removal** opens the source review. A Lambda removal includes affected HTTP or
+WebSocket routes, gateway tool memberships, and editable event attachments. The inspector
+shows affected links and names dependencies that need a source edit, such as workflow steps
+and WebSocket handshake authorization. It also shows the implementation path. The folder
+is archived by default. An explicit switch opts
+into deletion without an archive. Deployed resources and their costs require a separate
+deployment review.
 
 Every inspector opens the same way: the identity header, then its **Description**, then a
 compact **Tags** disclosure wherever the selection has tags. This holds for workloads, routes,

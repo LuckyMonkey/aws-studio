@@ -9,8 +9,27 @@ import { parseOrigin } from "../model/origin";
 import { assertWritable, toRelative } from "../files";
 import { insertExpression } from "../resources-source";
 import { removeProperty } from "./splice";
+import { removeElement } from "./source-cleanup";
 import { planDeploy } from "./deploy";
 import { EditError } from "aws-studio/source/io";
+
+export function detachGatewayTool(root: string, state: StudioState, gatewayId: string, tool: string, overrides: Map<string, string>): void {
+  const gateway = Object.values(state.snapshot.models).flatMap(model => model.gateways ?? []).find(item => item.id === gatewayId);
+  const files = new SourceFiles(overrides);
+  const origin = gateway?.protocol === "agentcore" ? parseOrigin(gateway.origin) : undefined;
+  const located = locateConfigSource(path.join(root, "framework.config.ts"), { repositoryRoot: root, host: files.host() });
+  const entry = origin && findEntry(located, origin), expression = entry && entryValue(files, entry);
+  const declaration = origin && expression && declarationObject(expression, origin.section, origin.chain);
+  const list = declaration && !("unsupported" in declaration) ? propertyAt(declaration.object, ["tools"]).property : undefined;
+  const array = list && unwrap(list.initializer);
+  const matches = array && ts.isArrayLiteralExpression(array) && array.elements.every(ts.isStringLiteralLike)
+    ? array.elements.filter(item => ts.isStringLiteralLike(item) && item.text === tool) : undefined;
+  if (!entry || !array || !ts.isArrayLiteralExpression(array) || matches?.length !== 1) {
+    throw new EditError(422, `Open ${gatewayId} in source and remove ${tool} from its computed tool list before reviewing removal.`);
+  }
+  const file = assertWritable(root, toRelative(root, entry.file));
+  overrides.set(file, removeElement(files.text(file), array, matches[0]!, files.get(file)));
+}
 
 /** Replace only an explicit list owned by the selected declaration; computed source stays source-owned. */
 export function planGatewayOperation(root: string, state: StudioState, raw: GatewayOperation, overrides: Map<string, string>): void {

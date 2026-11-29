@@ -89,7 +89,8 @@ separate operations; source/synth success is not runtime authorization proof.
 **API** creation starts with a Type selector for HTTP, WebSocket or AgentCore. HTTP and
 WebSocket reuse the existing route creator. AgentCore creates a gateway declaration;
 agents choose ordered gateways instead of direct tools. Gateway removal checks agent
-consumers, and tool removal checks gateway consumers.
+consumers. Lambda tool removal also removes the exact entry from each editable gateway's
+tool list in the same review.
 
 The chooser supports arrow keys, Home/End and Escape with focus returned to its trigger.
 Unavailable choices explain their configuration/validation blocker in the menu.
@@ -235,12 +236,20 @@ Secrets retain ARN/startup delivery and remain permission choices; public config
 values stay in Configuration and inputs. Unconstructed/unlinked stacks remain authorable
 with readiness errors and are never constructed automatically by permission editing.
 
-`removal.ts` checks consumers across both modes and refuses shared implementation roots.
-It reviews literal declaration removal, generated reference changes and an exact text
-archive in `archived-workloads/<kind>/<id>/`; exclusive original source files are removed
-only on Apply. Symlinks, env values, binary/large sets, dependencies and conflicting
-archives are refused before writes. Archive source is excluded from active TypeScript
-roots. Use Git to restore saved source. This never deletes already deployed infrastructure or data.
+`removal.ts` checks connections across both modes. **Review removal** includes all
+declarations for a Lambda, including HTTP aliases and its WebSocket route, and prunes
+literal AgentCore Gateway tool entries and supported native event attachments. Triggers
+declared on the event disappear with its declaration. The inspector links to affected
+connections. Computed lists, workflow steps, handshake authorization and remaining native
+event lookups need a source edit before removal can apply. **Review removal** shows those
+connection edits, generated references, and implementation files being removed from the active source
+tree. Studio saves a copy in `archived-workloads/<kind>/<id>/` by default. The **Delete
+folder without an archive** switch opts into deletion. Apply rechecks the folder
+inventory and removes reviewed empty directories within the source transaction.
+A failed apply rolls back its file and directory changes while preserving concurrent edits.
+Shared roots, links, private inputs, binary or large file sets, and dependencies block
+folder removal. Conflicting archives block the archive option. Archive source is outside
+active TypeScript roots. Deployed infrastructure and data follow the separate deployment review.
 
 The VPC creator separates immutable `id` / `cloud.constructId` from its optional
 display `name`. Changing a display name preserves deployed construct identity.

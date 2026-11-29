@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { withSourceWriteSync } from "aws-studio/source/source-gate";
+import { releaseAbandonedSourceRead, withSourceWriteSync } from "aws-studio/source/source-gate";
 import { openPrivateFileSync } from "aws-studio/cli/private-files";
 import { sensitiveName } from "./operations/redaction";
 import path from "node:path";
@@ -43,13 +43,14 @@ export function selectedDeploymentInput(root: string, mode: Mode): string {
   return deploymentInputPath(mode);
 }
 
-/** Explicitly create the selected input file from its project template. */
+/** Create a missing input file from its project template. */
 export function createDeploymentInput(root: string, mode: Mode): { file: string; created: boolean } {
   if (mode !== "dev" && mode !== "prod") throw new Error("Choose development or production inputs.");
   const file = deploymentInputPath(mode);
   // Restarting Studio may hold a read lease while already-authored inputs are
   // inspected. Only creation needs write ownership; recheck after acquiring it.
   if (inputText(root, file) !== undefined) return { file, created: false };
+  releaseAbandonedSourceRead(root);
   return withSourceWriteSync(root, () => createDeploymentInputOwned(root, mode));
 }
 function createDeploymentInputOwned(root: string, mode: Mode): { file: string; created: boolean } {

@@ -50,7 +50,7 @@ export type DraftEdit =
   | import("./identity-policy").IdentityPolicyEdit
   | { readonly kind: "implementation"; readonly target: string }
   | { readonly kind: "connection"; readonly target: string; readonly connection: "database" | "userPool" | "runsTask" | "startsWorkflow" | "invokesAgent" | "resource" | "grant" | "resourceAccess" | "managedPolicy"; readonly destination?: string; readonly enabled: boolean; readonly variable?: string; readonly grant?: string; readonly grantArguments?: readonly import("aws-studio/config/cdk-resources").JsonArgument[]; readonly previousGrant?: { readonly method: string; readonly arguments: readonly import("aws-studio/config/cdk-resources").JsonArgument[] }; readonly scope?: string; readonly actions?: readonly import("aws-studio/config/resource-access").ResourceAccessAction[]; readonly limits?: import("aws-studio/config/resource-access").ResourceAccessLimits; readonly previous?: import("aws-studio/config/resource-access").ResourceAccessOptions }
-  | { readonly kind: "removeWorkload"; readonly target: string }
+  | { readonly kind: "removeWorkload"; readonly target: string; readonly deleteImplementation?: boolean }
   | { readonly kind: "tags"; readonly entity: string; readonly tags: Readonly<Record<string, string>> }
   /** The Framework managed toggle: `"framework"` writes `managedBy`, `null` removes it. */
   /** An ownership transition: reviewed on its own, always writing an explicit owner. */

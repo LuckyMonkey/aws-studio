@@ -149,6 +149,42 @@ const changeMemory = () => ui.fireEvent.change(memory(), { target: { value: "768
 const count = () => ui.screen.getByLabelText("Pending inspector changes").textContent!;
 const waitDialog = (name: string) => ui.waitFor(() => assert.equal(document.querySelector("dialog[open] h2")?.textContent, name));
 
+test("workload removal opens review with the chosen implementation folder setting", async () => {
+  for (const deleteImplementation of [false, true]) {
+    await mount();
+    const section = ui.within(openSection("Remove workload"));
+    const toggle = section.getByRole("switch", { name: "Delete folder without an archive" });
+    assert.equal(toggle.getAttribute("aria-checked"), "false");
+    assert.ok(section.getByText(/archived-workloads\//));
+    if (deleteImplementation) {
+      ui.fireEvent.click(toggle);
+      assert.equal(toggle.getAttribute("aria-checked"), "true");
+      assert.ok(section.getByText(/Apply deletes/));
+    }
+    await ui.act(async () => ui.fireEvent.click(section.getByRole("button", { name: "Review removal" })));
+    await waitDialog("Review 1 change");
+    assert.deepEqual(planCalls.at(-1), [{ kind: "removeWorkload", target, deleteImplementation }]);
+    assert.equal(applyCalls, 0);
+    ui.cleanup();
+  }
+});
+
+test("workload removal links to the affected gateway and reviews the connected tool", async () => {
+  await mount("lambda:add-numbers");
+  const section = ui.within(openSection("Remove workload"));
+  const consumer = baseline.models.dev.edges.find(edge => edge.relation === "usesTool" && edge.to === "lambda:add-numbers")!;
+  const gateway = baseline.models.dev.gateways?.find(item => item.id === consumer.from)!;
+  assert.ok(section.getByText(/Removal also disconnects/));
+  ui.fireEvent.click(section.getByRole("button", { name: gateway.title }));
+  await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Current selection").textContent, gateway.id));
+  ui.cleanup();
+  await mount("lambda:add-numbers");
+  await ui.act(async () => ui.fireEvent.click(ui.within(openSection("Remove workload")).getByRole("button", { name: "Review removal" })));
+  await waitDialog("Review 1 change");
+  assert.deepEqual(planCalls.at(-1), [{ kind: "removeWorkload", target: "lambda:add-numbers", deleteImplementation: false }]);
+  assert.equal(applyCalls, 0);
+});
+
 test("every workload role exposes an editable Deploy control including events and tools", async () => {
   const seen = new Set<string>();
   for (const item of baseline.models.dev.targets) {

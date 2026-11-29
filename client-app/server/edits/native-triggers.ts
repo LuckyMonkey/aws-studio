@@ -6,7 +6,8 @@ import type { StudioState } from "../snapshot";
 import type { SourceFiles } from "../source";
 import { scanCdkLinks } from "../source/cdk-links";
 import { readLinkSites } from "../source/catalog";
-import { literalKey } from "../source/syntax";
+import { lineAndColumn, literalKey, unwrap } from "../source/syntax";
+import { toRelative } from "../files";
 import { assertStackSourceWritable } from "./ownership-guard";
 import { assertResourceFile } from "../resources-source";
 import { removeProperty } from "./splice";
@@ -36,6 +37,42 @@ export function scanWith(root: string, state: StudioState, overrides: Readonly<R
   const read = (file: string) => { const absolute = path.resolve(root, file); return overrides[absolute] ?? readFileSync(absolute, "utf8"); };
   // Link sites are matched by offset, so they are re-read from the same proposed text.
   return scanCdkLinks(root, state.built.catalog, Object.fromEntries(readLinkSites(root, read)), read);
+}
+
+/** `eventFunction` accepts arbitrary strings, so a deleted event's native lookup can still typecheck. */
+export function retainedEventLookups(root: string, events: ReadonlySet<string>, overrides: Readonly<Record<string, string>>): string[] {
+  if (!events.size) return [];
+  const problems: string[] = [];
+  for (const name of ts.sys.readDirectory(path.join(root, "cdk-app"), [".ts"], ["**/node_modules/**"], ["lib/**/*", "bin/**/*"])) {
+    const file = path.resolve(name);
+    const source = ts.createSourceFile(file, overrides[file] ?? readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const aliases = new Set<string>();
+    const namespaces = new Set<string>();
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+        || statement.moduleSpecifier.text !== "aws-studio/cdk/framework-events" || statement.importClause?.isTypeOnly) continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+      if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
+        if (!item.isTypeOnly && (item.propertyName?.text ?? item.name.text) === "eventFunction") aliases.add(item.name.text);
+      }
+    }
+    if (!aliases.size && !namespaces.size) continue;
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const call = unwrap(node.expression), id = node.arguments[1] && unwrap(node.arguments[1]);
+        const lookup = ts.isIdentifier(call) && aliases.has(call.text)
+          || ts.isPropertyAccessExpression(call) && call.name.text === "eventFunction" && ts.isIdentifier(call.expression) && namespaces.has(call.expression.text);
+        if (lookup && id && ts.isStringLiteralLike(id) && events.has(id.text)) {
+          const { line } = lineAndColumn(source, id.getStart(source));
+          problems.push(`Update the remaining native reference to ${id.text} in ${toRelative(root, file)}:${line} before removing the Lambda.`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return problems;
 }
 
 function nodeAt(source: ts.SourceFile, start: number, end: number, accept: (node: ts.Node) => boolean): ts.Node | undefined {

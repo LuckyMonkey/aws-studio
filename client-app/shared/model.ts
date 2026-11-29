@@ -528,7 +528,7 @@ export interface Diagnostic {
 
 /** Valid source can declare infrastructure that has not been connected yet. */
 export interface DeploymentReadinessIssue {
-  readonly code: "stack-not-constructed" | "construction-unknown" | "resource-unavailable" | "resource-not-linked" | "link-unknown";
+  readonly code: "stack-not-constructed" | "construction-unknown" | "resource-unavailable" | "invocation-deploy-mismatch" | "resource-not-linked" | "link-unknown";
   readonly severity: "error" | "warning";
   readonly entity: string;
   readonly related?: readonly string[];

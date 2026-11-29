@@ -43,7 +43,7 @@ export function runCreationCommand(command: string, args: readonly string[], cwd
 /** A private copy contains authored source and manifests, never authored env
  * values, dependencies, database artifacts or deployment outputs. Generation
  * writes there first so its exact results join the same review and journal. */
-export async function generateCreationArtifacts(root: string, overrides: ReadonlyMap<string, string>, removedSourceFiles: readonly string[] = []): Promise<{ overrides: Map<string, string>; before: Map<string, string | null>; inputs: Record<string, string>; deletions: Map<string, string> }> {
+export async function generateCreationArtifacts(root: string, overrides: ReadonlyMap<string, string>, removedSourceFiles: readonly string[] = [], removedSourceDirectories: readonly string[] = []): Promise<{ overrides: Map<string, string>; before: Map<string, string | null>; inputs: Record<string, string>; deletions: Map<string, string> }> {
   const parent = path.join(root, ".cache/framework-studio/previews");
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, "creation-"));
@@ -84,6 +84,10 @@ export async function generateCreationArtifacts(root: string, overrides: Readonl
       const removed = path.join(directory, toRelative(root, file)); rmSync(removed, { force: true });
       for (let folder = path.dirname(removed); folder !== directory; folder = path.dirname(folder)) { try { rmdirSync(folder); } catch { break; } }
     }
+    for (const folder of [...removedSourceDirectories].sort((left, right) => right.length - left.length)) {
+      try { rmdirSync(path.join(directory, toRelative(root, folder))); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
     for (const [file, text] of overrides) {
       const destination = path.join(directory, toRelative(root, file));
       mkdirSync(path.dirname(destination), { recursive: true });
@@ -91,7 +95,7 @@ export async function generateCreationArtifacts(root: string, overrides: Readonl
     }
     const runtime = projectRuntime(root);
     const env = { ...projectRuntimeEnvironment(runtime), FRAMEWORK_REPOSITORY_ROOT: root, FRAMEWORK_MODE: "dev", FRAMEWORK_INPUTS_FILE: writeModeInputs(directory, "dev") };
-    if ([...overrides.keys()].some((file) => path.basename(file) === "package.json")) {
+    if ([...overrides.keys(), ...removedSourceFiles].some((file) => path.basename(file) === "package.json")) {
       // npm 10 loses native libc metadata. Refuse it before touching the copy.
       const pin = readProjectRelease(root);
       if (pin?.spec.startsWith("file:")) {

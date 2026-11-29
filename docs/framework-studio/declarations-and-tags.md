@@ -161,6 +161,7 @@ export const billing = { directory: "compute/http/billing", methods: ["GET"], ma
 Studio derives its editing limits from ownership; there is no separate lock. It does not change a
 platform-maintained or unresolved definition or its stack class, and still edits tags, display
 names, descriptions, input-file values and the connections developer-owned workloads make to it.
+The WebSocket `$connect` handler and its nested authorizer each declare their own `managedBy`.
 Changing the owner is a transition reviewed on its own (**Take ownership** in the Inspector, or an
 explicit `managedBy` in source). The catalog supplies ownership for the primary database and
 its registered RDS implementation across projects. The project configures database settings

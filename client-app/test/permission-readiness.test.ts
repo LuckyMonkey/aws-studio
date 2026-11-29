@@ -1,6 +1,6 @@
 import assert from "./support/assert";
 import test from "node:test";
-import { assertCloudEdgesResolvable, defineFrameworkConfig, defineNetwork, defineInputs, input, runsTask, validateFrameworkConfig, withDeferredInvocationAvailability, type DeploySetting } from "aws-studio/config";
+import { assertCloudEdgesResolvable, defineFrameworkConfig, defineNetwork, defineInputs, input, runsTask, startsWorkflow, validateFrameworkConfig, wait, withDeferredInvocationAvailability, workflow, type DeploySetting } from "aws-studio/config";
 import { projectModel } from "../server/model/project";
 import { withPermissionReadiness } from "../shared/permission-readiness";
 import { withLocalDatabases } from "../server/database";
@@ -8,7 +8,7 @@ import { withConnectionAuthorizations } from "../shared/permissions";
 import type { LocalDatabase } from "../shared/database";
 import type { ModeModel, ModelEdge, ModelResource, SourceIndex, SourceLocation } from "../shared/model";
 import { aggregateConnections, missingConnectionInput } from "../src/connections";
-import { targetIssues, resourceIssues } from "../src/issues";
+import { deploymentReadinessIssues, targetIssues, resourceIssues } from "../src/issues";
 import { invocationAccessReason } from "../shared/workload-operations";
 
 function model(): ModeModel {
@@ -119,6 +119,26 @@ test("event-to-task bindings remain editable source while strict development syn
   assert.equal(invocationAccessReason(dev.targets.find(target => target.ref === "lambda:caller")!, dev.targets.find(target => target.ref === "task:worker")!, [dev, prod]), undefined);
   assert.throws(() => assertCloudEdgesResolvable(config, "dev"), /does not build/);
   assert.doesNotThrow(() => assertCloudEdgesResolvable(config, "prod"));
+});
+
+test("a production Lambda calling a dev-only workflow explains the Deploy mismatch in both graphs", () => {
+  const project = (callerDeploy: DeploySetting) => withDeferredInvocationAvailability(() => defineFrameworkConfig({
+    defaults: { lambda: { runtime: "nodejs24", packaging: "zip", architecture: "arm64", memorySize: 128, timeoutSeconds: 10, bundling: {} } },
+    http: [{ "/start-workflow": { directory: "compute/http/test-start-workflow", methods: ["POST"], deploy: callerDeploy, cloud: { bindings: [startsWorkflow("invocation-test-workflow")] } } }],
+    webSocket: [], events: [], services: [],
+    workflows: [{ "invocation-test-workflow": workflow(() => wait({ seconds: 1 }), { deploy: "local-only", timeoutSeconds: 60 }) }],
+  }));
+  const before = project("both"), aligned = project("local-only");
+  for (const mode of ["dev", "prod"] as const) {
+    const edge = projectModel(before, { mode }).edges.find(item => item.relation === "startsWorkflow")!;
+    const [issue] = deploymentReadinessIssues(edge.readinessIssues);
+    assert.equal(issue?.title, "Deploy settings don’t match");
+    assert.deepEqual(issue?.details, ["The Lambda “test-start-workflow” is set to run in production on AWS. The workflow “invocation-test-workflow” runs only in local development. To keep this connection local, set the caller’s Deploy setting to Dev only."]);
+    assert.equal(edge.readinessIssues?.[0]?.blocksDeployment, mode === "prod");
+    const fixed = projectModel(aligned, { mode }).edges.find(item => item.relation === "startsWorkflow");
+    assert.ok(fixed);
+    assert.deepEqual(fixed.readinessIssues ?? [], []);
+  }
 });
 
 test("Studio retains incompatible invocation lanes and conditions with line errors while execution validation stays strict", () => {

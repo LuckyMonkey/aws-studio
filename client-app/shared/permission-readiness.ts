@@ -34,7 +34,7 @@ export function withPermissionReadiness(model: ModeModel, source?: SourceIndex):
       ? invocationAccessWarning(caller, destination, [model]) : undefined;
     if (invocationWarning) {
       const issue: DeploymentReadinessIssue = {
-        code: "resource-unavailable", severity: "error", entity: edge.id, related: [edge.from, edge.to],
+        code: "invocation-deploy-mismatch", severity: "error", entity: edge.id, related: [edge.from, edge.to],
         message: invocationWarning, blocksDeployment: deployed, source: source?.entities[edge.to]?.value,
       };
       issues.push(issue);

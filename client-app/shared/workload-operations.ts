@@ -1,6 +1,6 @@
 import type { DraftEdit } from "./api";
 import { normalizeResourceAccess } from "aws-studio/config/resource-access";
-import type { ModeModel, ModelTarget } from "./model";
+import type { ModeModel, ModelEdge, ModelTarget } from "./model";
 
 /** Native grants are needed only in the caller's deployed AWS lanes. */
 export function nativeResourceAccessReason(caller: ModelTarget, destination: string, models: readonly ModeModel[]): string | undefined {
@@ -38,17 +38,62 @@ export function invocationAccessReason(caller: ModelTarget, destination: ModelTa
 /** Explain unfinished bindings without preventing their source declaration. */
 export function invocationAccessWarning(caller: ModelTarget, destination: ModelTarget, models: readonly ModeModel[]): string | undefined {
   const problems = new Set<string>();
+  const label = (target: ModelTarget) => `The ${target.kind === "lambda" ? "Lambda" : target.kind} “${target.id}”`;
+  const localDestination = destination.lanes.deploy === "local-only" && !destination.lanes.when;
   const enabled = (target: ModelTarget, lane: "local" | "cloud") => target.lanes.when ? true
     : target.lanes.deploy ? target.lanes.deploy === "both" || target.lanes.deploy === `${lane}-only` : target.lanes[lane];
   for (const model of models) {
     const from = model.targets.find(item => item.ref === caller.ref), to = model.targets.find(item => item.ref === destination.ref);
     if (!from) continue;
-    if (enabled(from, "local") && (!to || !enabled(to, "local"))) problems.add("The destination is unavailable to the local caller.");
-    if (enabled(from, "cloud") && (!to || !enabled(to, "cloud"))) problems.add("The destination is unavailable to the AWS caller.");
+    if (enabled(from, "local") && (!to || !enabled(to, "local"))) {
+      problems.add(`${label(caller)} runs locally. ${label(destination)} is unavailable in local development.`);
+    }
+    const cloudMismatch = enabled(from, "cloud") && (!to || !enabled(to, "cloud"));
+    if (cloudMismatch || (from.lanes[model.mode] && to && !to.lanes[model.mode])) {
+      const dev = from.lanes.dev && !to?.lanes.dev;
+      const prod = from.lanes.prod && !to?.lanes.prod;
+      const environment = dev && prod ? "in development and production on AWS" : prod ? "in production on AWS" : dev ? "in development on AWS" : "on AWS";
+      const availability = localDestination ? "runs only in local development" : `is unavailable ${environment}`;
+      problems.add(`${label(caller)} is set to run ${environment}. ${label(destination)} ${availability}.`);
+    }
     if (to?.lanes.when && (enabled(from, "local") || enabled(from, "cloud")) && (!from.lanes.when || to.lanes.when.resource !== from.lanes.when.resource || to.lanes.when.equals !== from.lanes.when.equals)) problems.add("The caller and destination use different deployment conditions.");
-    if (from.lanes[model.mode] && to && !to.lanes[model.mode]) problems.add(`The destination is not built in ${model.mode === "prod" ? "Production" : "Development AWS"}.`);
   }
-  return problems.size ? `${[...problems].join(" ")} You can save this connection; resolve its errors before running or deploying the caller.` : undefined;
+  if (!problems.size) return undefined;
+  const guidance = localDestination && caller.lanes.local
+    ? "To keep this connection local, set the caller’s Deploy setting to Dev only."
+    : "Adjust the Deploy settings so the destination is available wherever the caller runs.";
+  return `${[...problems].join(" ")} ${guidance}`;
+}
+
+export function workloadRemovalLinks(target: string, models: readonly ModeModel[], nativeEdges: readonly ModelEdge[]) {
+  const allRoutes = models.flatMap(model => model.routes);
+  const routes = new Map(allRoutes.filter(route => route.target === target).map(route => [route.id, route]));
+  const edges = new Map([...models.flatMap(model => model.edges), ...nativeEdges].filter(edge => edge.to === target && edge.from !== target).map(edge => [edge.id, edge]));
+  const gateways = new Set<string>();
+  const nativeTriggers = new Map<string, ModelEdge>();
+  const blockers = new Map<string, string>();
+  for (const route of allRoutes) {
+    if (route.authorizer === target || route.target === target && route.authorizer) {
+      blockers.set(route.id, "Update WebSocket $connect and its authorizer together in source to preserve handshake authentication.");
+    } else if (routes.has(route.id) && route.target !== target) {
+      blockers.set(route.id, `Update route ${route.path} in source. It points to a different workload in the other mode.`);
+    }
+  }
+  for (const model of models) {
+    const wsRoutes = model.routes.filter(route => route.kind === "webSocket");
+    if (!wsRoutes.length || wsRoutes.some(route => route.target !== target)) continue;
+    for (const edge of model.edges) if (edge.relation === "manageConnections" && edge.from !== target) {
+      blockers.set(edge.from, `Update ${edge.from} in source. It still sends messages through this WebSocket API.`);
+    }
+  }
+  for (const edge of edges.values()) {
+    if (routes.has(edge.from) || edge.relation === "deployWhen" || edge.relation === "trigger" && edge.provenance === "declared") continue;
+    if (target.startsWith("lambda:") && edge.relation === "usesTool") gateways.add(edge.from);
+    else if (target.startsWith("lambda:") && edge.relation === "trigger" && edge.provenance === "source" && edge.removal && !("refused" in edge.removal)) nativeTriggers.set(edge.id, edge);
+    else if (edge.relation === "step") blockers.set(edge.from, `Update the workflow ${edge.from.replace("workflow:", "")} in source. It invokes this workload as a step.`);
+    else blockers.set(edge.from, `Disconnect ${edge.from} in source before removing ${target}.${edge.source ? ` See ${edge.source.file}:${edge.source.line}.` : ""}`);
+  }
+  return { routes, gateways, nativeTriggers, blockers };
 }
 
 export type WorkloadOperation = Extract<DraftEdit, { kind: "implementation" | "connection" | "removeWorkload" }>;
@@ -66,8 +111,10 @@ export function readWorkloadOperation(raw: unknown): WorkloadOperation {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail();
   const item = raw as Record<string, unknown>;
   if (!["implementation", "connection", "removeWorkload"].includes(String(item.kind)) || typeof item.target !== "string" || !/^(?:lambda|service|task|workflow|agent):[A-Za-z][A-Za-z0-9_-]*$/.test(item.target)) return fail();
-  const allowed = item.kind === "connection" ? ["kind", "target", "connection", "destination", "enabled", "variable", "grant", "grantArguments", "previousGrant", "scope", "actions", "limits", "previous"] : ["kind", "target"];
+  const allowed = item.kind === "connection" ? ["kind", "target", "connection", "destination", "enabled", "variable", "grant", "grantArguments", "previousGrant", "scope", "actions", "limits", "previous"]
+    : item.kind === "removeWorkload" ? ["kind", "target", "deleteImplementation"] : ["kind", "target"];
   if (Object.keys(item).some(key => !allowed.includes(key))) return fail();
+  if (item.kind === "removeWorkload" && item.deleteImplementation !== undefined && typeof item.deleteImplementation !== "boolean") return fail();
   if (item.kind === "connection") {
     if (item.connection === "resourceAccess") {
       if (item.grant !== undefined || item.variable !== undefined || item.scope !== undefined) return fail();

@@ -2,9 +2,10 @@ import { copyStudioTestProject, sourceFixtureCheckpoint } from "./support/source
 import assert from "./support/assert";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
+import { locateConfigSource } from "aws-studio/source-index";
 import { SnapshotBuilder } from "../server/snapshot";
 import { EditService } from "../server/edits/transaction";
 import { SourceJournal } from "../server/edits/journal";
@@ -174,15 +175,67 @@ test("container and agent removal include source archives, workspace projections
   }
 });
 
-test("tool removal updates its generated target manifest during removal", async () => {
-  const creation = await edits.planBatch([{ kind: "create", request: request("tool", { id: "audit-remove-tool" }) }], revision());
-  assert.ok(creation.ok, JSON.stringify(creation.preflight)); await assertApplied(edits.applyBatch(creation.planId));
-  const removal = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:audit-remove-tool" }], revision());
+test("tool removal detaches the gateway and refreshes its generated target manifest", async () => {
+  const target = "lambda:test", gatewayId = "gateway:agentcore:example-gateway";
+  const gatewayFile = path.join(fixture, "framework-config/workloads/gateways.ts");
+  const original = readFileSync(gatewayFile, "utf8");
+  assert.ok(state().snapshot.models.dev.edges.some(edge => edge.relation === "usesTool" && edge.from === gatewayId && edge.to === target));
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target, deleteImplementation: true }], revision());
   assert.ok(removal.ok, JSON.stringify(removal.preflight));
-  assert.ok(removal.changes.some(change => change.file.endsWith("target-ids.ts") && change.diff.lines.some(line => line.kind === "remove" && line.text.includes("audit-remove-tool"))));
+  assert.ok(removal.summaries.some(summary => summary.includes("Remove tool test from AgentCore Gateway example-gateway")));
+  assert.ok(removal.changes.some(change => change.file.endsWith("target-ids.ts") && change.diff.lines.some(line => line.kind === "remove" && line.text.includes('"test"'))));
+  assert.equal(readFileSync(gatewayFile, "utf8"), original, "review does not write source");
   await assertApplied(edits.applyBatch(removal.planId));
-  assert.equal(state().snapshot.models.dev.targets.some(target => target.ref === "lambda:audit-remove-tool"), false);
-  await restoreSource();
+  for (const model of Object.values(state().snapshot.models)) {
+    assert.ok(!model.targets.some(item => item.ref === target));
+    assert.ok(!model.edges.some(edge => edge.from === target || edge.to === target));
+    const gateway = model.gateways?.find(item => item.id === gatewayId);
+    assert.ok(gateway?.protocol === "agentcore");
+    assert.deepEqual(gateway.tools, ["add-numbers", "multiply-numbers"]);
+  }
+  assert.equal(existsSync(path.join(fixture, "compute/tools/test")), false);
+});
+
+test("WebSocket workload removal prunes its route and preserves handshake authorization", async () => {
+  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:ws-authorizer" }], revision()), /preserve handshake authentication/);
+  const id = "audit-ws-removal", routeKey = "auditRemove";
+  const creation = await edits.planBatch([{ kind: "create", request: request("function", { id, category: "webSocket", path: routeKey }) }], revision());
+  assert.ok(creation.ok, JSON.stringify(creation.preflight));
+  await assertApplied(edits.applyBatch(creation.planId));
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target: `lambda:${id}` }], revision());
+  assert.ok(removal.ok, JSON.stringify(removal.preflight));
+  assert.ok(removal.summaries.includes(`Remove WebSocket route ${routeKey}.`));
+  await assertApplied(edits.applyBatch(removal.planId));
+  for (const model of Object.values(state().snapshot.models)) {
+    assert.ok(!model.routes.some(route => route.path === routeKey));
+    assert.ok(model.routes.some(route => route.path === "customAction"));
+    assert.equal(model.routes.find(route => route.path === "$connect")?.authorizer, "lambda:ws-authorizer");
+  }
+});
+
+test("event workload removal prunes linked native triggers and rejects a remaining CDK lookup", async () => {
+  const id = "audit-native-remove", target = `lambda:${id}`;
+  const creation = await edits.planBatch([{ kind: "create", request: request("function", { id, category: "event" }) }], revision());
+  assert.ok(creation.ok, JSON.stringify(creation.preflight));
+  await assertApplied(edits.applyBatch(creation.planId));
+  const stackFile = path.join(fixture, "cdk-app/lib/app/reference-example-stack.ts");
+  const before = readFileSync(stackFile, "utf8");
+  const native = `import { eventFunction } from "aws-studio/cdk/framework-events";\nimport { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";\n${before}`
+    .replace(/\n(\s+linkResources\(this, stacks\.referenceExamples\);)/, `\n    eventFunction(this, "${id}").addEventSource(new SqsEventSource(this.processingQueue));\n$1`);
+  writeFileSync(stackFile, native.replace(/\n(\s+linkResources\(this, stacks\.referenceExamples\);)/, `\n    if (props) eventFunction(this, "${id}");\n$1`));
+  await builder.refresh();
+  assert.ok(state().snapshot.source.cdkLinks.edges.some(edge => edge.relation === "trigger" && edge.to === target));
+  const blocked = await edits.planBatch([{ kind: "removeWorkload", target }], revision());
+  assert.equal(blocked.ok, false);
+  assert.match(JSON.stringify(blocked.preflight), /remaining native reference to audit-native-remove/);
+  writeFileSync(stackFile, native);
+  await builder.refresh();
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target }], revision());
+  assert.ok(removal.ok, JSON.stringify(removal.preflight));
+  assert.ok(removal.summaries.some(summary => summary.includes("remove native SQS")));
+  await assertApplied(edits.applyBatch(removal.planId));
+  assert.equal(readFileSync(stackFile, "utf8"), before);
+  assert.ok(!state().snapshot.source.cdkLinks.edges.some(edge => edge.to === target));
 });
 
 test("database and invocation connections preserve identities and generated outputs through source edits", async () => {
@@ -200,16 +253,49 @@ test("literal workload removal archives exact code and generated references", as
   const creation = await edits.planBatch([{ kind: "create", request: request("function", { id: "audit-removable", category: "http", path: "/audit-removable", auth: false }) }], revision());
   assert.ok(creation.ok, JSON.stringify(creation.preflight)); await assertApplied(edits.applyBatch(creation.planId));
   const source = "compute/http/audit-removable/index.ts", bytes = readFileSync(path.join(fixture, source), "utf8");
-  const removal = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:audit-removable" }], revision());
+  const folder = path.join(fixture, "compute/http/audit-removable");
+  const config = locateConfigSource(path.join(fixture, "framework.config.ts"), { repositoryRoot: fixture });
+  const http = config.sections.http.find(entry => entry.key === "/audit-removable")!;
+  const declarations = readFileSync(http.file, "utf8");
+  const definition = declarations.slice(http.valueSpan.start, http.valueSpan.end);
+  writeFileSync(http.file, `${declarations.slice(0, http.keySpan.start)}"/audit-removable-alias": ${definition},\n  ${declarations.slice(http.keySpan.start)}`);
+  mkdirSync(path.join(folder, "nested", "empty"), { recursive: true });
+  writeFileSync(path.join(folder, "nested", "notes.txt"), "Keep these source notes.\n");
+  await builder.refresh();
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:audit-removable", deleteImplementation: false }], revision());
   assert.ok(removal.ok, JSON.stringify(removal.preflight));
+  assert.ok(removal.summaries.includes("Remove HTTP route /audit-removable."));
+  assert.ok(removal.summaries.includes("Remove HTTP route /audit-removable-alias."));
   assert.ok(removal.changes.some(change => change.file === source && change.operation === "delete"));
   assert.ok(removal.changes.some(change => change.file === "archived-workloads/lambda/audit-removable/index.ts" && change.operation === "create"));
+  const lateFolder = path.join(folder, "added-after-review");
+  mkdirSync(lateFolder);
+  await assert.rejects(edits.applyBatch(removal.planId), /folder changed since review/);
+  assert.ok(existsSync(lateFolder));
+  rmdirSync(lateFolder);
   await assertApplied(edits.applyBatch(removal.planId));
-  assert.equal(existsSync(path.join(fixture, source)), false);
+  assert.equal(existsSync(folder), false);
   assert.equal(readFileSync(path.join(fixture, "archived-workloads/lambda/audit-removable/index.ts"), "utf8"), bytes);
+  assert.equal(readFileSync(path.join(fixture, "archived-workloads/lambda/audit-removable/nested/notes.txt"), "utf8"), "Keep these source notes.\n");
   assert.equal(state().snapshot.models.dev.targets.some(target => target.ref === "lambda:audit-removable"), false);
+  assert.ok(Object.values(state().snapshot.models).every(model => !model.routes.some(route => route.target === "lambda:audit-removable")));
   await restoreSource();
-  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:invocation-test-step" }], revision()), /consumers/);
+  await assert.rejects(edits.planBatch([{ kind: "removeWorkload", target: "lambda:invocation-test-step" }], revision()), /Update the workflow invocation-test-workflow/);
+});
+
+test("workload removal can delete its implementation folder without an archive", async () => {
+  const creation = await edits.planBatch([{ kind: "create", request: request("function", { id: "audit-delete-source", category: "http", path: "/audit-delete-source", auth: false }) }], revision());
+  assert.ok(creation.ok, JSON.stringify(creation.preflight)); await assertApplied(edits.applyBatch(creation.planId));
+  const folder = "compute/http/audit-delete-source";
+  const removal = await edits.planBatch([{ kind: "removeWorkload", target: "lambda:audit-delete-source", deleteImplementation: true }], revision());
+  assert.ok(removal.ok, JSON.stringify(removal.preflight));
+  assert.ok(removal.summaries.some(summary => summary.includes(`Delete ${folder}`)));
+  assert.ok(removal.changes.some(change => change.file === `${folder}/index.ts` && change.operation === "delete"));
+  assert.ok(!removal.changes.some(change => change.file.startsWith("archived-workloads/")));
+  await assertApplied(edits.applyBatch(removal.planId));
+  assert.equal(existsSync(path.join(fixture, folder)), false);
+  assert.equal(existsSync(path.join(fixture, "archived-workloads/lambda/audit-delete-source")), false);
+  assert.equal(state().snapshot.models.dev.targets.some(target => target.ref === "lambda:audit-delete-source"), false);
 });
 
 test("private bucket template, native scoped grant and secret delivery use catalog authority", async () => {

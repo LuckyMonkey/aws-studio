@@ -223,7 +223,7 @@ test("an occupied Studio port fails before creating services or evaluator state 
   }
 });
 
-test("interactive opening leaves missing inputs untouched and creates only the explicitly selected file", async () => {
+test("interactive opening creates both missing inputs before the first snapshot and refresh leaves later deletions alone", async () => {
   const directory = fixture();
   inputTemplates(directory);
   writeFileSync(path.join(directory, "framework.config.ts"), "export default {};\n");
@@ -235,16 +235,17 @@ test("interactive opening leaves missing inputs untouched and creates only the e
     const text = await response.text();
     const state = JSON.parse(text) as { snapshot: { models: Record<string, { resources: { id: string; deploymentFile?: { exists: boolean; setupProblem?: string } }[] }> } };
     for (const mode of ["dev", "prod"]) {
-      assert.equal(existsSync(path.join(directory, `cdk-app/.env.${mode}`)), false);
-      const file = state.snapshot.models.dev!.resources.find(resource => resource.id === `envfile:${mode}`)!.deploymentFile!;
-      assert.equal(file.exists, false);
-      assert.equal(file.setupProblem, undefined);
+      const file = path.join(directory, `cdk-app/.env.${mode}`);
+      assert.equal(readFileSync(file, "utf8"), readFileSync(`${file}.template`, "utf8"));
+      for (const model of Object.values(state.snapshot.models)) {
+        const input = model.resources.find(resource => resource.id === `envfile:${mode}`)!.deploymentFile!;
+        assert.equal(input.exists, true);
+        assert.equal(input.setupProblem, undefined);
+      }
     }
     assert.ok(state.snapshot.models.dev!.resources.some(resource => resource.id === "envfile:cdk"));
     assert.ok(!text.includes("private-template") && !running.output().includes("private-template"));
-    const setup = await fetch(`${base}/api/deployment-inputs/create`, { method: "POST", headers, body: JSON.stringify({ mode: "dev" }) });
-    assert.equal(setup.status, 200, await setup.text());
-    assert.equal(readFileSync(path.join(directory, "cdk-app/.env.dev"), "utf8"), readFileSync(path.join(directory, "cdk-app/.env.dev.template"), "utf8"));
+    rmSync(path.join(directory, "cdk-app/.env.prod"));
     const refreshed = await fetch(`${base}/api/snapshot/refresh`, { method: "POST", headers, body: "{}" });
     assert.equal(refreshed.status, 200);
     assert.equal(existsSync(path.join(directory, "cdk-app/.env.prod")), false, "refresh preserves a missing Production file");
@@ -280,6 +281,9 @@ test("a failed first snapshot reports a terminal error instead of claiming evalu
 test("startup releases a stopped reader and publishes its first snapshot without discarding coordination records", async () => {
   const directory = fixture();
   inputTemplates(directory);
+  const dev = path.join(directory, "cdk-app/.env.dev");
+  const prod = path.join(directory, "cdk-app/.env.prod");
+  writeFileSync(dev, "# authored empty file\n");
   writeFileSync(path.join(directory, "framework.config.ts"), "export default {};\n");
   const module = pathToFileURL(path.join(root, "packages/aws-studio/scripts/source/source-gate.ts")).href;
   const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
@@ -298,7 +302,10 @@ test("startup releases a stopped reader and publishes its first snapshot without
     assert.equal(response.status, 200, running.output());
     const body = await response.json() as { sourcePublication: { status: string; epoch: string }; snapshot: unknown };
     assert.ok(body.snapshot);
-    assert.deepEqual(body.sourcePublication, { status: "ready", epoch: before.epoch });
+    assert.equal(body.sourcePublication.status, "ready");
+    assert.notEqual(body.sourcePublication.epoch, before.epoch, "creating Production inputs publishes a new epoch");
+    assert.equal(readFileSync(dev, "utf8"), "# authored empty file\n");
+    assert.equal(readFileSync(prod, "utf8"), readFileSync(`${prod}.template`, "utf8"));
     assert.ok(existsSync(path.join(directory, ".cache/framework-studio/source-gate/coordination.sqlite")));
     assert.doesNotMatch(running.output(), /Refresh failed/);
   } finally {
@@ -375,7 +382,7 @@ test("a failed warm refresh invalidates clients, reports an explicit error and p
   }
 });
 
-test("an explicit setup failure stays recoverable in Studio and retry preserves the other file", async () => {
+test("automatic setup failure stays recoverable in Studio and retry preserves the other file", async () => {
   const directory = fixture();
   inputTemplates(directory);
   rmSync(path.join(directory, "cdk-app/.env.prod.template"));
@@ -389,8 +396,8 @@ test("an explicit setup failure stays recoverable in Studio and retry preserves 
       return state.snapshot.models.dev.resources;
     };
     const initial = await files();
-    assert.equal(initial.find(resource => resource.id === "envfile:dev")!.deploymentFile!.exists, false);
-    assert.equal(initial.find(resource => resource.id === "envfile:prod")!.deploymentFile!.setupProblem, undefined);
+    assert.equal(initial.find(resource => resource.id === "envfile:dev")!.deploymentFile!.exists, true);
+    assert.match(initial.find(resource => resource.id === "envfile:prod")!.deploymentFile!.setupProblem!, /could not initialize.*\.env\.prod/);
     const failed = await fetch(`${base}/api/deployment-inputs/create`, { method: "POST", headers, body: JSON.stringify({ mode: "prod" }) });
     assert.equal(failed.status, 422);
     assert.match(await failed.text(), /retry setup/);

@@ -8,8 +8,8 @@ import { parseOrigin } from "../model/origin";
 import { readConfiguredCatalog, type CatalogEntrySource } from "../source/catalog";
 import { matchesExportStack } from "../source/export-stacks";
 import { locateManagedDatabase } from "../source/database";
-import { literalKey } from "../source/syntax";
-import { SourceFiles } from "../source";
+import { findProperty, literalKey, unwrap } from "../source/syntax";
+import { entryValue, SourceFiles } from "../source";
 import type { StudioState } from "../snapshot";
 import { EditError } from "aws-studio/source/io";
 
@@ -44,7 +44,13 @@ export interface OwnershipTransition {
 }
 
 interface Span { readonly start: number; readonly end: number }
-interface Declaration { readonly file: string; readonly spans: readonly Span[]; readonly configuration?: readonly Span[] }
+interface Declaration {
+  readonly file: string;
+  readonly spans: readonly Span[];
+  readonly configuration?: readonly Span[];
+  /** Null means the declaration's own options have no explicit owner. */
+  readonly explicitOwner?: Owner | null;
+}
 
 const IGNORED_PROPERTIES = new Set(["tags", "managedBy"]);
 const MODELS = (state: StudioState) => [state.snapshot.models.dev, state.snapshot.models.prod];
@@ -106,8 +112,22 @@ function locateDeclaration(root: string, model: ModeModel, located: LocatedConfi
     for (const origin of origins) {
       const parsed = parseOrigin(origin);
       const entry = parsed && parsed.section !== "defaults" ? located.sections[parsed.section].find(entry => entry.key === parsed.key) : undefined;
-      if (!entry) return undefined;
-      found.push({ file: entry.file, spans: [entry.keySpan, entry.valueSpan] });
+      if (!entry || !parsed) return undefined;
+      const declaration = { file: entry.file, spans: [entry.keySpan, entry.valueSpan] };
+      if (parsed.section !== "webSocket") {
+        found.push(declaration);
+        continue;
+      }
+      // $connect owns the attachment, and its nested authorizer owns its own metadata.
+      const expression = entryValue(files, entry);
+      const value = expression && unwrap(expression);
+      const attachment = parsed.chain[0] && value && ts.isObjectLiteralExpression(value) ? findProperty(value, parsed.chain[0]) : undefined;
+      const nested = attachment && !attachment.spread ? attachment.property : undefined;
+      const options = parsed.chain.length ? nested && ts.isPropertyAssignment(nested) ? unwrap(nested.initializer) : undefined : value;
+      const property = options && ts.isObjectLiteralExpression(options) ? findProperty(options, "managedBy").property : undefined;
+      // Keep the whole route as a conservative signature when the attachment cannot be located.
+      const spans = nested ? [{ start: nested.getStart(), end: nested.end }] : declaration.spans;
+      found.push({ ...declaration, spans, explicitOwner: property ? ownerProperty(property) : null });
     }
     return found;
   }
@@ -174,6 +194,12 @@ export function declarationSignature(source: ts.SourceFile, start: number, end: 
   return tokens.join("\u0000");
 }
 
+function ownerProperty(property: ts.PropertyAssignment | ts.ShorthandPropertyAssignment): Owner {
+  if (!ts.isPropertyAssignment(property)) return "unresolved";
+  const value = property.initializer;
+  return ts.isStringLiteral(value) && (value.text === "framework" || value.text === "developer") ? value.text : "unresolved";
+}
+
 /** The explicit owner in this span. Omission uses the Studio catalog or project default. */
 export function declaredOwner(source: ts.SourceFile, start: number, end: number): Owner | undefined {
   let found: Owner | undefined;
@@ -181,7 +207,7 @@ export function declaredOwner(source: ts.SourceFile, start: number, end: number)
     if (found || node.pos >= end || node.end <= start) return;
     if (ts.isPropertyAssignment(node) && node.getStart(source) >= start && node.end <= end && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === "managedBy") {
       // A computed owner is not evidence Studio can read.
-      found = ts.isStringLiteral(node.initializer) && (node.initializer.text === "framework" || node.initializer.text === "developer") ? node.initializer.text : "unresolved";
+      found = ownerProperty(node);
       return;
     }
     ts.forEachChild(node, visit);
@@ -196,7 +222,7 @@ function read(declarations: readonly Declaration[], files: SourceFiles, defaultO
   const owners = new Set<Owner>();
   const signature = JSON.stringify(declarations.map(declaration => declaration.spans.map(span => {
     const source = files.get(declaration.file);
-    const explicit = declaredOwner(source, span.start, span.end);
+    const explicit = declaration.explicitOwner === undefined ? declaredOwner(source, span.start, span.end) : declaration.explicitOwner;
     if (explicit) owners.add(explicit);
     return declarationSignature(source, span.start, span.end, omitConfiguration ? declaration.configuration : undefined);
   })));

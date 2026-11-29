@@ -146,8 +146,12 @@ export function targetIssues(target: ModelTarget, diagnostics: readonly Diagnost
 
 export function deploymentReadinessIssues(issues: readonly DeploymentReadinessIssue[] = []): readonly EntityIssue[] {
   return (["error", "warning"] as const).flatMap(severity => {
-    const details = [...new Set(issues.filter(issue => issue.severity === severity).map(issue => issue.message))];
-    return details.length ? [{ severity, title: severity === "error" ? "Declared access is not ready to deploy" : "Construction not verified", badge: severity === "error" ? "error" as const : "warning" as const, details }] : [];
+    const matching = issues.filter(issue => issue.severity === severity);
+    if (!matching.length) return [];
+    const title = severity === "warning" ? "Construction not verified"
+      : matching.every(issue => issue.code === "invocation-deploy-mismatch") ? "Deploy settings don’t match"
+      : "Declared access is not ready to deploy";
+    return [{ severity, title, badge: severity, details: [...new Set(matching.map(issue => issue.message))] }];
   });
 }
 

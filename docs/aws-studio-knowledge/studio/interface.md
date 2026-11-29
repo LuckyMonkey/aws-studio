@@ -667,9 +667,10 @@ environment's field focused. Revealed values clear when newer source arrives. In
 file IDs and original connection evidence remain available behind the combined node and its
 Dev/Prod supply rows.
 
-Opening a project preserves existing files and reports missing conventional CDK
-inputs. **Create .env.<mode> from template** creates the selected missing file
-from its own template. Snapshot reads, refreshes and `--print` preserve the files.
+Interactive startup creates missing conventional CDK input files from their matching
+templates and preserves existing files. Use **Create .env.<mode> from template**
+to retry setup or restore a file deleted during the session. Snapshot reads,
+refreshes and `--print` leave the files as they are.
 
 ## Health and verification boundaries
 

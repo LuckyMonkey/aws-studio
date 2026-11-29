@@ -67,10 +67,10 @@ the deploy guard ([deployment-guard.ts](../../../packages/aws-studio/cli/deploym
 refuses to create a production deployment while the same app's stage is deployed under another
 name, and Deploy's "Deployed as …" finding keeps that name in one reviewed change
 (`KeepDeployedName.tsx`, `/app-name/deploy-as/review`).
-Opening a project preserves conventional input files. Create each missing file
-from its own mode's template through the explicit setup action. The combined CDK
-environment view edits both files side by side, with separate storage and deployment
-input selection for each mode.
+Interactive Studio creates missing conventional input files from their matching
+templates and preserves existing files. The combined CDK environment view offers
+an explicit retry for a missing file and edits both modes side by side, with separate
+storage and deployment input selection for each mode.
 The output exporter resolves a declared named target's custom `inputs` path from that
 same target, checks account/region pins against deployed identity, and offers
 `--client-only` for public client env refresh without Docker or Compose-control outputs.

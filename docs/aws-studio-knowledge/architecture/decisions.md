@@ -201,11 +201,12 @@ guard for legacy artifacts. Use verified compatibility to expand support.
 
 ### Invariants for contributors
 
-1. **Opening is inspection.** Preserve installed dependencies, manifests,
-   lockfiles, vendored artifacts, private inputs and receipts. Keep necessary
-   Studio coordination in its documented paths. Put setup actions that create app
-   files behind an explicit decision. Updating Studio follows the same app
-   preservation rule.
+1. **Opening preserves existing project state.** Preserve installed dependencies,
+   manifests, lockfiles, vendored artifacts, existing private inputs and receipts.
+   Interactive startup can create missing conventional CDK input files from their
+   matching project templates. Keep Studio coordination in its documented paths.
+   Other setup actions that create app files require an explicit decision.
+   Updating Studio follows the same app preservation rule.
 2. **Upgrade through a reviewed change.** Prefer the existing exact app pin for
    a change it already supports. When a feature requires a newer framework, or
    the developer asks to upgrade, show the eligible target and apply it with the

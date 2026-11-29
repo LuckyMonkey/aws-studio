@@ -31,7 +31,9 @@ use the npm separator, for example `npm run studio -- --project "../projects/my-
 Studio installs its locked dependencies on the first launch. It locates the
 Studio and project toolchains independently and downloads a missing supported
 Node/npm pair into a user cache. The first launch may need internet access.
-Use the loopback URL printed by Studio. To update, extract the next distribution
+Interactive launch creates missing `cdk-app/.env.dev` and `cdk-app/.env.prod`
+from their matching project templates and preserves existing files. Use the
+loopback URL printed by Studio. To update, extract the next distribution
 in its own directory and launch it against the same project. Keep the previous
 installation for reopening projects in its compatibility window.
 

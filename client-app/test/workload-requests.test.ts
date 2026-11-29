@@ -3,10 +3,11 @@ import test from "node:test";
 import { readDraftEdits } from "../server/server";
 import { creationDefaults } from "../shared/creation";
 import { grantOptions } from "../shared/grants";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { projectModel } from "../server/model/project";
 import { planConnection } from "../server/edits/connections";
+import { removeEmptyWorkloadDirectories, restoreWorkloadDirectories } from "../server/edits/removal";
 import type { StudioState } from "../server/snapshot";
 import type { FrameworkConfig } from "aws-studio/config";
 
@@ -14,6 +15,8 @@ test("the batch HTTP parser accepts implementation, connection, removal and new 
   const operations = [
     { kind: "implementation", target: "lambda:orders" },
     { kind: "removeWorkload", target: "service:reports" },
+    { kind: "removeWorkload", target: "lambda:orders", deleteImplementation: false },
+    { kind: "removeWorkload", target: "lambda:temporary", deleteImplementation: true },
     ...["database", "userPool"].map(connection => ({ kind: "connection", target: "lambda:orders", connection, enabled: true })),
     { kind: "connection", target: "lambda:orders", connection: "resource", destination: "resource:providerKey", variable: "PROVIDER_SECRET_ARN", enabled: true },
     { kind: "connection", target: "lambda:orders", connection: "grant", destination: "resource:uploads.bucket", grant: "grantRead", scope: "tenant/*", enabled: true },
@@ -35,11 +38,33 @@ test("HTTP workload operations reject arbitrary writes, malformed grant names an
     { kind: "connection", target: "agent:support", connection: "tool", destination: "lambda:lookup", enabled: true },
     { kind: "implementation", target: "../../elsewhere" },
     { kind: "removeWorkload", target: "lambda:orders", file: "package.json" },
+    { kind: "removeWorkload", target: "lambda:orders", deleteImplementation: "false" },
     { kind: "connection", target: "lambda:orders", connection: "grant", destination: "resource:uploads.bucket", grant: "grantAdministrator()", enabled: true },
     { kind: "connection", target: "lambda:orders", connection: "grant", destination: "resource:uploads.bucket", grant: "constructor", enabled: true },
     { kind: "connection", target: "lambda:orders", connection: "grant", destination: "resource:uploads.bucket", grant: ["grantRead"], enabled: true },
     { kind: "connection", target: "lambda:orders", connection: "resource", variable: "bad name", enabled: true },
   ]) assert.throws(() => readDraftEdits([operation]), error => error instanceof Error && !error.message.includes("private-do-not-reflect"));
+});
+
+test("workload folder cleanup preserves new files and can restore a pruned subdirectory", () => {
+  const parent = path.resolve(__dirname, "../../.cache/framework-studio");
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(path.join(parent, "removal-request-"));
+  try {
+    const folder = path.join(root, "compute/http/orders");
+    const empty = path.join(folder, "empty");
+    const newFile = path.join(folder, "new.txt");
+    mkdirSync(empty, { recursive: true });
+    writeFileSync(newFile, "New developer changes.\n");
+    const removed: string[] = [];
+    assert.throws(() => removeEmptyWorkloadDirectories(root, { directories: [folder, empty] }, removed), /Could not remove the folder/);
+    assert.deepEqual(removed, [empty]);
+    assert.equal(readFileSync(newFile, "utf8"), "New developer changes.\n");
+    assert.ok(restoreWorkloadDirectories(root, removed));
+    assert.ok(existsSync(empty));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("every configured service permission survives HTTP review parsing for add and remove", () => {

@@ -364,7 +364,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
       {target.kind !== "workflow" || target.requirementRules?.length ? (
         <TargetEnvironment target={target} />
       ) : null}
-      <WorkloadRemoval target={target} />
+      <WorkloadRemoval key={target.ref} target={target} />
     </>
   );
 }

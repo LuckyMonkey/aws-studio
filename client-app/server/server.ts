@@ -255,7 +255,6 @@ async function configureServer(
   const restartKey = randomBytes(24).toString("hex"), runtimeId = randomUUID();
   const log = (line: string) => process.stderr.write(`${line}\n`);
 
-  // Input setup occurs only when the developer chooses Create on that mode's file.
   const inputSetupProblems: Partial<Record<"dev" | "prod", string>> = {};
   const initializeInputs = (modes?: readonly ("dev" | "prod")[]) => {
     const results = initializeDeploymentInputs(repositoryRoot, modes);
@@ -662,6 +661,8 @@ async function configureServer(
     }
   });
 
+  // Prepare private inputs before the watcher or first evaluation reads them.
+  initializeInputs();
   const stopWatching = watchRepository(repositoryRoot, (files) => {
     // A file this studio just wrote, still holding exactly what it wrote, is
     // its own change; anything else was changed by someone else.

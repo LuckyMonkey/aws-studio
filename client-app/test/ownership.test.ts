@@ -26,6 +26,13 @@ export const accountRoutes = {
   "/mine": { directory: "compute/http/mine", methods: ["GET"], memorySize: 256 },
   "/split": { directory: "compute/http/split", methods: ["GET"], managedBy: PROD_DEPLOYMENT ? "framework" : "developer", memorySize: 256 },
 } as const;
+export const socketRoutes = {
+  $connect: {
+    directory: "compute/websocket/ws-connect-route",
+    memorySize: 256,
+    authorizer: { directory: "compute/websocket/ws-authorizer", memorySize: 128 },
+  },
+} as const;
 `;
 const originalParameters = `import { input } from "aws-studio/config";
 export const fixed = input.fromEnv("FIXED", { managedBy: "framework" }).default("one");
@@ -46,11 +53,16 @@ before(async () => {
   cpSync(path.join(testProjectRoot, "framework-config/defaults.ts"), path.join(fixture, "framework-config/defaults.ts"));
   cpSync(path.join(testProjectRoot, "framework-config/templates"), path.join(fixture, "framework-config/templates"), { recursive: true });
   for (const name of ["platform", "mine", "split"]) writeFileSync(path.join(fixture, `compute/http/${name}/index.ts`), "export const lambdaHandler = async () => ({ statusCode: 200 });\n");
+  for (const name of ["ws-connect-route", "ws-authorizer"]) {
+    const directory = path.join(fixture, `compute/websocket/${name}`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, "index.ts"), "export const lambdaHandler = async () => ({ statusCode: 200 });\n");
+  }
   writeFileSync(workloads, originalWorkloads);
   writeFileSync(parameters, originalParameters);
   writeFileSync(path.join(fixture, "framework-config/inputs/index.ts"), 'import { defineInputs } from "aws-studio/config";\nimport { fixed, mine, mixed, providers } from "./parameters";\nexport const inputs = defineInputs({ fixed, mine, providers, mixed });\n');
   writeFileSync(path.join(fixture, "framework-config/stacks/index.ts"), 'import { defineStacks } from "aws-studio/config"; export const stacks = defineStacks({});\n');
-  writeFileSync(path.join(fixture, "framework.config.ts"), 'import { defineFrameworkConfig } from "aws-studio/config";\nimport { defaults } from "./framework-config/defaults";\nimport { inputs } from "./framework-config/inputs";\nimport { stacks } from "./framework-config/stacks";\nimport { accountRoutes } from "./framework-config/features/accounts";\nexport default defineFrameworkConfig({ inputs, stacks, defaults, http: [accountRoutes], webSocket: [], events: [], services: [] });\n');
+  writeFileSync(path.join(fixture, "framework.config.ts"), 'import { defineFrameworkConfig } from "aws-studio/config";\nimport { defaults } from "./framework-config/defaults";\nimport { inputs } from "./framework-config/inputs";\nimport { stacks } from "./framework-config/stacks";\nimport { accountRoutes, socketRoutes } from "./framework-config/features/accounts";\nexport default defineFrameworkConfig({ inputs, stacks, defaults, http: [accountRoutes], webSocket: [socketRoutes], events: [], services: [] });\n');
   installFixtureRelease(fixture);
   builder = new SnapshotBuilder(fixture);
   edits = new EditService(fixture, builder);
@@ -132,6 +144,27 @@ test("an ownership change is its own transition: explicit, reviewed alone, and n
   assert.equal((await edits.applyBatch(hand.planId)).status, "applied");
   assert.equal(ownershipOf(model(), "route:http:/mine").managedBy, "framework");
   await assert.rejects(edits.planBatch([{ kind: "field", intent: { target: "lambda:mine", field: "lambda.memorySize", value: 512 } }], revision()), /lambda:mine: the AWS Studio platform maintains it/);
+});
+
+test("a WebSocket authorizer ownership review changes only the authorizer", async () => {
+  const authorizer = "lambda:ws-authorizer", connect = "lambda:ws-connect-route";
+  const setRouteOwner = originalWorkloads.replace('directory: "compute/websocket/ws-connect-route",', 'directory: "compute/websocket/ws-connect-route", managedBy: "framework",');
+  assert.deepEqual(assessOwnership(fixture, state(), [{ file: workloads, before: originalWorkloads, after: setRouteOwner }])
+    .map(({ entity, from, to }) => [entity, from, to]), [[connect, "developer", "framework"]]);
+
+  const plan = await edits.planBatch([{ kind: "ownership", entity: authorizer, managedBy: "framework" }], revision());
+  assert.ok(plan.ok, JSON.stringify(plan.preflight));
+  assert.equal(readFileSync(workloads, "utf8"), originalWorkloads);
+  assert.equal((await edits.applyBatch(plan.planId)).status, "applied");
+  for (const graph of Object.values(state().snapshot.models)) {
+    assert.deepEqual(ownershipOf(graph, authorizer), { managedBy: "framework", basis: "declared" });
+    assert.deepEqual(ownershipOf(graph, connect), { managedBy: "developer", basis: "default" });
+    assert.equal(graph.routes.find(route => route.id === "route:ws:$connect")?.authorizer, authorizer);
+  }
+  const saved = readFileSync(workloads, "utf8");
+  const edit = (before: string, after: string) => [{ file: workloads, before: saved, after: saved.replace(before, after) }];
+  assert.doesNotThrow(() => assertOwnershipAllows(fixture, state(), edit("memorySize: 256,\n    authorizer:", "memorySize: 512,\n    authorizer:")));
+  assert.throws(() => assertOwnershipAllows(fixture, state(), edit("memorySize: 128", "memorySize: 512")), /lambda:ws-authorizer: the AWS Studio platform maintains it/);
 });
 
 test("a group transition writes each entry, and entities without their own declaration cannot transition", async () => {

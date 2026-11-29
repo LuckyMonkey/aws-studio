@@ -258,6 +258,9 @@ The [write guard](../../../client-app/server/edits/ownership-guard.ts) checks fr
 stack source and declaration tokens. The project can edit tags, display names, descriptions,
 supplied values, and the configuration exposed by the resource. A reviewed change of owner
 stands alone. Removing a project override restores the catalog default.
+For WebSocket `$connect`, the guard reads the route handler's `managedBy` and the nested
+authorizer's `managedBy` from their own declarations. An authorizer ownership review records
+only that Lambda's transition. The route keeps its owner and its authorizer attachment.
 
 Enforcement covers every writer:
 
