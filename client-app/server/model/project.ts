@@ -569,7 +569,8 @@ function routesOf(config: FrameworkConfig): ModelRoute[] {
     });
   }
   for (const route of normalized.webSocket) {
-    const authorizer = apiGatewayDeclaration(config, route.gateway ?? "websocket")?.authorization === false ? undefined : route.authorizer;
+    const gateway = config.apiGateways && apiGatewayDeclaration(config, route.gateway ?? "websocket");
+    const authorizer = gateway?.authorization === false ? undefined : route.authorizer;
     routes.push({
       id: `route:ws:${route.gateway ? `${route.gateway}:` : ""}${route.routeKey}`,
       ...(route.gateway ? { gateway: apiGatewayId("websocket", route.gateway) } : {}),
@@ -707,7 +708,12 @@ export function projectModel(
   options: ProjectionOptions,
   evaluatedInMs = 0,
 ): ModeModel {
-  return withDeferredInvocationAvailability(() => withLambdaSpecs(config, () => withPermissionReadiness(withConnectionAuthorizations(projectModelSnapshot(config, options, evaluatedInMs)))));
+  // Older releases can keep an unknown section from the root input without interpreting it.
+  // Project the implicit gateways those releases actually run.
+  const effective = config.apiGateways && (typeof apiGatewayDeclaration !== "function" || typeof apiGatewayEnabled !== "function")
+    ? { ...config, apiGateways: undefined }
+    : config;
+  return withDeferredInvocationAvailability(() => withLambdaSpecs(effective, () => withPermissionReadiness(withConnectionAuthorizations(projectModelSnapshot(effective, options, evaluatedInMs)))));
 }
 
 function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOptions, evaluatedInMs: number): ModeModel {

@@ -1,5 +1,5 @@
 import { sourceEditBlocked } from "../editing-state";
-import { InspectorSection, InspectorSwitch } from "./InspectorUI";
+import { InspectorDisclosure, InspectorSwitch } from "./InspectorUI";
 import { ResourceRemoval } from "./ResourceRemoval";
 import { Select, TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
@@ -163,6 +163,9 @@ export function NetworkControls({ id }: { readonly id: string }) {
   const error = draft
     .getSnapshot()
     .entries.find((entry) => entry.kind === "network" && entry.network === network.id)?.error;
+  const modified = draftState.entries.some(
+    (entry) => entry.kind === "network" && entry.network === network.id,
+  );
   const database = Object.values(snapshot.models).flatMap((graph) =>
     graph.managedDatabase?.networkId === network.id ? [graph.managedDatabase] : [],
   )[0];
@@ -171,12 +174,13 @@ export function NetworkControls({ id }: { readonly id: string }) {
   );
   return (
     <>
-      <InspectorSection
-        title="VPC settings"
-        description="Applies to this VPC and its assigned resources."
+      <InspectorDisclosure
+        title="Settings"
+        status={error ? "invalid" : modified ? "modified" : undefined}
       >
         <p className={inspectorIntroClasses}>
-          Identity: {network.id} · {network.constructId}
+          Applies to this VPC and its assigned resources. Identity: {network.id} ·{" "}
+          {network.constructId}
         </p>
         {database ? (
           <div
@@ -253,7 +257,7 @@ export function NetworkControls({ id }: { readonly id: string }) {
           ))}
           <div className={inspectorWideFieldClasses} data-slot="endpoint-field">
             <label
-              className={inspectorLabelClasses}
+              className={cx(inspectorLabelClasses, "mb-2")}
               htmlFor={`${prefix}-endpoints`}
               data-slot="field-label"
             >
@@ -298,7 +302,7 @@ export function NetworkControls({ id }: { readonly id: string }) {
             </a>
           ) : null}
         </div>
-      </InspectorSection>
+      </InspectorDisclosure>
       <ResourceRemoval
         disabled={disabled || draft.dirty}
         status={pendingRemoval ? "modified" : undefined}

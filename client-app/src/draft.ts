@@ -18,7 +18,8 @@ export type {
 
 import { networkCreationProblem, unusedNetworkCidr, networkSettings, type NetworkSettings, type PlacementEdit } from "../shared/networks";
 import { gatewaysOf } from "../shared/gateways";
-import type { DeployValue, ApplyResponse, BatchPlanResponse, CommentReviewOptions, DraftEdit, LiteralValue } from "../shared/api";
+import type { DeployValue, ApplyResponse, BatchPlanResponse, CommentReviewOptions, DraftEdit, InspectorDraftErrorReport, LiteralValue } from "../shared/api";
+import type { ApiError } from "./http";
 import type { FieldFact, Mode, ModelResource, Snapshot } from "../shared/model";
 import type { DeploymentInputFileEdits, DeploymentInputPlan } from "../shared/deployment-inputs";
 import { descriptionError } from "../shared/descriptions";
@@ -44,6 +45,7 @@ export interface DraftState {
   readonly pendingNavigation: boolean;
   readonly busy?: "review" | "apply";
   readonly error?: string;
+  readonly inspectorDraftError?: InspectorDraftErrorReport;
   readonly commentResolutions?: CommentReviewOptions["comments"];
 }
 export interface DraftTransport {
@@ -496,7 +498,7 @@ export class InspectorDraft {
       return;
     }
     const serial = ++this.serial;
-    this.publish({ ...this.state, reviewOpen: true, busy: "review", error: undefined });
+    this.publish({ ...this.state, reviewOpen: true, busy: "review", error: undefined, inspectorDraftError: undefined });
     try {
       const latest = await (this.transport.refreshSource?.() ?? this.transport.snapshot());
       if (serial !== this.serial) return;
@@ -511,10 +513,10 @@ export class InspectorDraft {
   async review(preservePreview = false): Promise<void> {
     this.keepEditing();
     if (!this.dirty || this.state.busy) return;
-    if (this.conflict || this.invalid) { this.publish({ ...this.state, error: this.conflict ? "Source files changed while you were editing. Your draft is preserved. Discard it to load the latest configuration." : "Fix the highlighted values before reviewing." }); return; }
+    if (this.conflict || this.invalid) { this.publish({ ...this.state, inspectorDraftError: undefined, error: this.conflict ? "Source files changed while you were editing. Your draft is preserved. Discard it to load the latest configuration." : "Fix the highlighted values before reviewing." }); return; }
     const serial = ++this.serial;
     const state = this.state;
-    this.publish({ ...state, reviewOpen: true, review: preservePreview ? state.review : undefined, busy: "review", error: undefined });
+    this.publish({ ...state, reviewOpen: true, review: preservePreview ? state.review : undefined, busy: "review", error: undefined, inspectorDraftError: undefined });
     try {
       // Both CDK files review together, privately, and never beside source edits.
       const environments = state.entries.filter((entry): entry is EnvironmentEntry => entry.kind === "environment").sort((a, b) => a.mode.localeCompare(b.mode));
@@ -524,7 +526,12 @@ export class InspectorDraft {
             edits: environment.edits.map(({ name, value, create, remove }) => ({ name, value, ...(create ? { create } : {}), ...(remove ? { remove } : {}) })) })), state.baseline.revision) }
         : { kind: "batch", plan: await this.transport.planBatch(state.entries.map(toDraftEdit), state.baseline.revision, state.commentResolutions ? { comments: state.commentResolutions } : undefined) };
       if (serial === this.serial) this.publish({ ...this.state, busy: undefined, review });
-    } catch (error) { if (serial === this.serial) this.publish({ ...this.state, busy: undefined, error: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) {
+      if (serial !== this.serial) return;
+      const inspectorDraftError = error instanceof Error && "inspectorDraftError" in error
+        ? (error as ApiError).inspectorDraftError : undefined;
+      this.publish({ ...this.state, busy: undefined, error: error instanceof Error ? error.message : String(error), inspectorDraftError });
+    }
   }
   async apply(): Promise<ApplyResponse | undefined> {
     const review = this.state.review;

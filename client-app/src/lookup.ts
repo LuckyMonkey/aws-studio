@@ -145,8 +145,12 @@ export function endpointLabel(index: ModelIndex, id: string): string {
 
 /** An editor link that opens the declaration where it was written. */
 export function editorLink(repositoryRoot: string, location: SourceLocation | DiagnosticLocation): string {
-  const absolute = `${repositoryRoot.replaceAll("\\", "/")}/${location.file}`;
-  return `vscode://file/${encodeURI(absolute)}:${location.line}:${location.column}`;
+  return editorFileLink(`${repositoryRoot}/${location.file}`, location.line, location.column);
+}
+
+export function editorFileLink(file: string, line = 1, column = 1): string {
+  const absolute = file.replaceAll("\\", "/");
+  return `vscode://file/${encodeURI(absolute).replaceAll("#", "%23").replaceAll("?", "%3F")}:${line}:${column}`;
 }
 
 export function describeValue(value: string | number | boolean | null | undefined): string {

@@ -162,7 +162,7 @@ incremental stability, shared routing and measured before/after results.
 | Upper left | APIs | One HTTP API and one WebSocket API Gateway; agent paths fold into their agent | 2 |
 | Lower left | Input parameters and secrets | Only catalog-declared inputs, secrets and groups on one shared lattice; each input group is one building holding its entries; other dotenv keys stay in the file inspectors | 1 |
 | Upper right | Serverless compute | HTTP, WebSocket, event and AgentCore tool Lambdas outside the VPC on one shared lattice | 3 |
-| Right-hand network cluster | VPC | Subnets `public`, `private` and `isolated`, side by side at one height. Every target with `placement.kind === "vpc"` stands on its subnet. Gateways and endpoints from `network` stand on the subnets as selectable furniture. The Compose PostgreSQL service stands in the isolated subnet right beside the managed RDS database, as its development counterpart: solid in Development and ghosted in Production, and not an AWS resource | 4 |
+| Right-hand network cluster | VPC | Subnets `public`, `private` and `isolated`, side by side at one height. Every target with `placement.kind === "vpc"` stands on its subnet. Gateways and endpoints from `network` stand on the subnets as selectable furniture: the internet gateway on public, and the NAT and egress-only gateways and every endpoint on private, where the CDK creates interface endpoints (gateway endpoints, on every route table, stand with them). The Compose PostgreSQL service stands in the isolated subnet right beside the managed RDS database, as its development counterpart: solid in Development and ghosted in Production, and not an AWS resource | 4 |
 | Shared lower row, first | Agents | AgentCore agents not placed in the VPC | 3 |
 | Shared lower row, second | Workflows | Step Functions workflows | 4 |
 | Shared lower row, third | Stacks | All `stack<T>()` entries together, one node per class; public fields expand in the inspector | 2 |
@@ -189,9 +189,16 @@ subnet terraces inside the VPC foundation.
 - **Near-square islands.** Each band packs about √n items per lattice column (2–6).
   Service groups keep their order but continue into the same columns, without reserving
   empty cells between groups. Bands with fewer nodes are centred in the available depth.
-  Network fixtures reserve a separate front row on the same three-cell lattice. The VPC
-  gives every terrace the same depth. Footprints are measured again on every model change;
+  Footprints are measured again on every model change;
   the existing row packer shifts neighbours and wraps growing islands automatically.
+- **Smallest VPCs.** A VPC's subnets share one depth, and each subnet packs by the same
+  rule (`packSubnets` and `measureSubnets` in `build.ts`): its workloads fill whole rows
+  from the back edge, its gateways and endpoints fill whole rows from the front edge,
+  gateways first, and a short row is centred in its subnet. At a given depth each subnet
+  takes the fewest columns that hold both. The depth chosen gives the smallest columns
+  plus rows, which sets the island's size on screen, then the fewest empty slots, then
+  the squarest island. Fixtures use the workloads' lattice, so every subnet's back row
+  of workloads and front row of fixtures line up across the VPC.
 - **Columns are screen-aligned.** Islands are placed in a frame where `sx = gx - gy` runs
   across and `sy = gx + gy` runs down, then converted back to grid cells. Islands therefore
   stay grid rectangles. The left input/entry cluster, right compute/network cluster and shared lower row give the current
@@ -398,10 +405,10 @@ the inspector can show its description. Each names the subnets whose traffic it
 carries (`Prop.serves`): the internet gateway serves public, the egress-only and NAT
 gateways serve private, and endpoints serve all three. With a selection, a fixture dims
 with everything outside the spotlight unless it serves the selected building's subnet
-(`SceneNode.band`). Fixtures wrap into compact grids after a separate compute area on
-each subnet. Width and depth come from the same measured cells used for placement, so
-adding endpoints grows both dimensions without pushing compute into the fixture rows.
-Gateways anchor to the left-facing subnet edges rather than the terrace centre.
+(`SceneNode.band`). Fixtures fill their subnet's front rows, in rows of their own apart
+from its workloads (see **Smallest VPCs** above). Adding endpoints widens the private
+subnet or deepens the whole VPC, whichever keeps the island smaller. Gateways lead
+the front row, along the left-facing edge.
 Every fixture retains its own cell and selectable silhouette. Production fixtures stay
 solid even when the VPC is unused; Development uses translucent icons and dashed plinths.
 

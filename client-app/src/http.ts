@@ -1,4 +1,5 @@
 import { STUDIO_PROTOCOL_VERSION, studioProtocolProblem } from "../shared/protocol";
+import type { InspectorDraftErrorReport } from "../shared/api";
 
 /**
  * The studio's server, from the page's side.
@@ -13,6 +14,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly inspectorDraftError?: InspectorDraftErrorReport,
   ) {
     super(message);
   }
@@ -30,8 +32,11 @@ export async function call<T>(path: string, body?: unknown, signal?: AbortSignal
   });
   const payload = (await response.json().catch(() => {
     throw new ApiError(response.ok ? 502 : response.status, "Studio returned an invalid API response. Restart npm run studio in this checkout, reload the page, and retry the operation.");
-  })) as { error?: string };
-  if (!response.ok) throw new ApiError(response.status, payload.error ?? response.statusText);
+  })) as { error?: string; inspectorDraftError?: InspectorDraftErrorReport };
+  if (!response.ok) {
+    const file = payload.inspectorDraftError?.file;
+    throw new ApiError(response.status, payload.error ?? response.statusText, typeof file === "string" && file ? { file } : undefined);
+  }
   return payload as T;
 }
 

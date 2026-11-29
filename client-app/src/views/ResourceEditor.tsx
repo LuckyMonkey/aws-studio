@@ -96,21 +96,22 @@ export function ResourceEditor({ resource }: { readonly resource: ModelResource 
         data-slot="input-source"
       >
         <fieldset disabled={disabled} className="m-0 min-w-0 border-0 p-0">
-          <div className="flex min-w-0 items-center justify-between gap-3 text-label font-medium">
-            <label htmlFor={`${help}-linked-switch`}>Link to .env file</label>
-            <InspectorSwitch
-              className="-my-1.5"
-              id={`${help}-linked-switch`}
-              label="Link to .env file"
-              describedBy={`${help}-source`}
-              checked={linked}
-              disabled={secret}
-              onChange={setLinked}
-            />
-          </div>
-          <p id={`${help}-source`} className="mb-0 mt-2 text-caption text-graphite">
+          {!secret ? (
+            <div className="flex min-w-0 items-center justify-between gap-3 text-label font-medium">
+              <label htmlFor={`${help}-linked-switch`}>Link to .env file</label>
+              <InspectorSwitch
+                className="-my-1.5"
+                id={`${help}-linked-switch`}
+                label="Link to .env file"
+                describedBy={`${help}-source`}
+                checked={linked}
+                onChange={setLinked}
+              />
+            </div>
+          ) : null}
+          <p id={`${help}-source`} className={`mb-0 text-caption text-graphite ${secret ? "mt-0" : "mt-2"}`}>
             {secret
-              ? "Secrets use a protected environment file. Their values never belong in source."
+              ? "Secret values come from a protected CDK environment file."
               : linked
                 ? "Each environment reads its linked variable. An optional default supplies a value when the file leaves it unset."
                 : "The value is saved in the source declaration. Environment files do not supply or override it."}
@@ -122,6 +123,7 @@ export function ResourceEditor({ resource }: { readonly resource: ModelResource 
                 className="font-mono text-caption"
                 controlSize="panel"
                 aria-label="Environment variable"
+                aria-describedby={secret ? `${help}-source` : undefined}
                 value={fromEnv}
                 onChange={(event) => update({ fromEnv: event.target.value })}
               />

@@ -9,7 +9,8 @@ import { STUDIO_PROTOCOL_VERSION, studioProtocolProblem } from "../shared/protoc
 test("synchronous form validation and asynchronous planning errors share actionable JSON responses", async () => {
   const app = express();
   app.post("/sync", (_request, response) => sendJson(response, () => { throw new EditError(422, "id: This VPC identifier already exists. Choose another identifier."); }));
-  app.post("/async", (_request, response) => sendJson(response, async () => { throw new EditError(409, "Source changed. Review again before applying."); }));
+  const report = { file: "/studio/.cache/framework-studio/inspector-draft-errors/report.json" };
+  app.post("/async", (_request, response) => sendJson(response, async () => { throw new EditError(409, "Source changed. Review again before applying."); }, () => report));
   const server = createServer(app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
@@ -18,7 +19,9 @@ test("synchronous form validation and asynchronous planning errors share actiona
       const response = await fetch(`http://127.0.0.1:${address.port}/${route}`, { method: "POST" });
       assert.equal(response.status, status);
       assert.match(response.headers.get("content-type")!, /application\/json/);
-      assert.match((await response.json() as { error: string }).error, message);
+      const body = await response.json() as { error: string; inspectorDraftError?: typeof report };
+      assert.match(body.error, message);
+      assert.deepEqual(body.inspectorDraftError, route === "async" ? report : undefined);
     }
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });

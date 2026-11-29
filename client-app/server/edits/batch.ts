@@ -5,9 +5,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { locateConfigSource } from "aws-studio/source-index";
-import type { ApplyResponse, BatchPlanResponse, CommentReviewOptions, DraftEdit } from "../../shared/api";
+import type { ApplyResponse, BatchPlanResponse, CommentReviewOptions, DraftEdit, InspectorDraftErrorReport } from "../../shared/api";
 import { currentCommentOptions, reviewedComments, withCommentReview } from "./comments";
-import type { ModeModel } from "../../shared/model";
+import type { ModeModel, Snapshot } from "../../shared/model";
+import type { InspectorDraftErrorInput } from "./inspector-draft-errors";
 import { gatewaysOf } from "../../shared/gateways";
 import { isGatewayOperation } from "../../shared/gateway-operations";
 import { inputModeIntents, sameInputModes } from "../../shared/resources";
@@ -66,6 +67,15 @@ import { resolveProjectInstallation, studioReleaseArchive } from "../project-rel
 import { activateInstallation, finishInstallation, restoreInstallation, stageInstallation } from "./installation-journal";
 
 interface Change { readonly file: string; readonly before: string | null; readonly after: string | null }
+interface DraftReviewEvidence { changes?: readonly Change[]; models?: Snapshot["models"] }
+export type RecordDraftError = (input: InspectorDraftErrorInput) => InspectorDraftErrorReport | undefined;
+
+function reviewDiffs(root: string, changes: readonly Change[]): BatchPlanResponse["changes"] {
+  return changes.map(({ file, before, after }) => {
+    const relative = toRelative(root, file);
+    return { file: relative, operation: before === null ? "create" : after === null ? "delete" : "modify", diff: diffOf(relative, before ?? "", after ?? "") };
+  });
+}
 interface BatchChanges {
   readonly upgrade?: ProjectUpgrade;
   readonly dependencyReview?: ProjectInstallationReview;
@@ -191,27 +201,42 @@ export class BatchEditor {
       if (actual !== hash) throw new EditError(409, `${file} changed after review. Review against the latest source; existing implementation and generated inputs must match the accepted proposal.`);
     }
   }
-  async plan(edits: readonly DraftEdit[], revision: string, options?: CommentReviewOptions): Promise<BatchPlanResponse> {
+  async plan(edits: readonly DraftEdit[], revision: string, options?: CommentReviewOptions, recordError?: RecordDraftError): Promise<BatchPlanResponse> {
+    const snapshot = recordError ? this.builder.current?.snapshot : undefined;
+    const evidence: DraftReviewEvidence | undefined = recordError ? {} : undefined;
+    const capture = (failure: Pick<InspectorDraftErrorInput, "plan" | "error">) => {
+      if (!recordError) return;
+      try {
+        const changes = !failure.plan?.changes.length && evidence?.changes ? reviewDiffs(this.root, evidence.changes) : undefined;
+        return recordError({ ...failure, edits, snapshot, revision, changes, proposedModels: evidence?.models });
+      } catch { /* A report is best-effort and cannot replace the original review outcome. */ }
+    };
+    let response: BatchPlanResponse;
     try {
-      return await withCommentReview(this.root, options, () => this.planSource(edits, revision));
+      response = await withCommentReview(this.root, options, () => this.planSource(edits, revision, false, evidence));
     } catch (error) {
       const edit = edits.length === 1 ? edits[0] : undefined;
       const entity = edit?.kind === "removeWorkload" ? edit.target
         : edit?.kind === "removeNetwork" ? `island:vpc:${edit.network}`
           : edit?.kind === "removeGateway" ? edit.gateway : undefined;
-      if (!entity || !(error instanceof EditError) || error.status !== 422) throw error;
+      if (!entity || !(error instanceof EditError) || error.status !== 422) {
+        capture({ error });
+        throw error;
+      }
 
       // Planner refusals carry no candidate source. Keep them reviewable and
       // use the same apply/export guards as every other refused batch.
       const removalIssues = error instanceof WorkloadRemovalBlocked ? error.issues : [error.message];
       const diagnostics = removalIssues.map(message => ({ severity: "error" as const, stage: "validate" as const, entity, message }));
-      const response: BatchPlanResponse = {
+      response = {
         planId: randomUUID(), ok: false, removalIssues, summaries: [`Remove ${entity}`], changes: [], impact: [],
         preflight: { dev: { mode: "dev", ok: false, diagnostics }, prod: { mode: "prod", ok: false, diagnostics } },
       };
       this.plans.set(response.planId, { response, revision, hashes: {}, label: `Remove ${entity}`, edits, changes: [], routes: [], replayTargets: [], replaySources: [] });
-      return response;
     }
+    if (response.ok || !recordError) return response;
+    const inspectorDraftError = capture({ plan: response });
+    return inspectorDraftError ? { ...response, inspectorDraftError } : response;
   }
   private async planFrameworkUpgrade(edit: Extract<DraftEdit, { kind: "frameworkUpgrade" }>, revision: string, hashes: Record<string, string>, state: StudioState): Promise<BatchPlanResponse> {
     const prepared = await prepareProjectUpgrade(this.root, async (candidate) => {
@@ -278,7 +303,7 @@ export class BatchEditor {
     this.plans.set(response.planId, { ...result, response, upgrade, changes: [...changes, ...upgrade.changes] });
     return response;
   }
-  private async planSource(edits: readonly DraftEdit[], revision: string, frameworkCandidate = false): Promise<BatchPlanResponse> {
+  private async planSource(edits: readonly DraftEdit[], revision: string, frameworkCandidate = false, evidence?: DraftReviewEvidence): Promise<BatchPlanResponse> {
     const state = this.state();
     let triggerSources = edits.some((edit) => edit.kind === "iamPolicy" || edit.kind === "connection" || edit.kind === "triggers" || edit.kind === "nativeTrigger" || edit.kind === "onFailure") ? state.snapshot.source.capabilityFiles : undefined;
     const hashes = hashEditableFiles(this.root);
@@ -360,6 +385,7 @@ export class BatchEditor {
     const templates = [...(creation?.templates ?? [])];
     const policyFiles = new Set<string>();
     if (creation) {
+      if (evidence) evidence.changes = [...overrides].map(([file, after]) => ({ file, before: creationBefore.has(file) ? creationBefore.get(file)! : sourceContents(file), after }));
       const generated = await generateCreationArtifacts(this.root, overrides);
       for (const [file, text] of generated.overrides) overrides.set(file, text);
       for (const [file, text] of generated.before) creationBefore.set(file, text);
@@ -653,7 +679,9 @@ export class BatchEditor {
     }
     if (!renameIssues.length && !deletions.size && [...overrides].every(([file, after]) => sourceContents(file) === after)) throw new EditError(422, "This draft has no source changes.");
     // Refuse a change to a framework-managed definition before generating or evaluating anything.
-    assertOwnershipAllows(this.root, state, [...[...overrides].map(([file, after]) => ({ file, before: sourceContents(file), after })), ...deletions.values()]);
+    const authoredChanges = [...[...overrides].map(([file, after]) => ({ file, before: sourceContents(file), after })), ...deletions.values()];
+    if (evidence) evidence.changes = authoredChanges;
+    assertOwnershipAllows(this.root, state, authoredChanges);
     let generationFailure: { error: unknown } | undefined;
     if (!creation && !renameIssues.length && (edits.some(edit => !["identityPolicy", "description", "displayName", "rename", "resourceConfig", "tags", "ownership", "clientEnvironment", "network", "database", "databasePlacement", "placement", "removeNetwork", "privateZone"].includes(edit.kind)) || entityRemap && Object.keys(entityRemap).length && existsSync(path.join(this.root, "package.json")))) {
       // Generate in the private copy first, then validate the exact final overlay
@@ -672,6 +700,7 @@ export class BatchEditor {
       }
     }
     const changes: Change[] = [...[...overrides].map(([file, after]) => ({ file, before: creationBefore.has(file) ? creationBefore.get(file)! : handlerBefore.get(file) ?? sourceContents(file), after })), ...deletions.values()].filter((change) => change.before !== change.after);
+    if (evidence) evidence.changes = changes;
     if (creation) for (const change of changes) {
       assertCreationFile(this.root, toRelative(this.root, change.file));
       if (sourceContents(change.file) !== change.before) throw new EditError(409, `${toRelative(this.root, change.file)} changed during creation review. No files were written.`);
@@ -689,6 +718,7 @@ export class BatchEditor {
       return remaining;
     })();
     const checked = await this.validate(Object.fromEntries(overrides), state, routes, expectedNative, creation?.expected, removedEntities(edits, state), [...deletions.keys()], !!entityRemap || edits.some(edit => edit.kind === "resourceConfig" || edit.kind === "iamPolicy"));
+    if (evidence) evidence.models = checked.models;
     if (entityRemap && Object.keys(entityRemap).length && !renameIssues.length && checked.preflight.dev.ok && checked.preflight.prod.ok) {
       const pool = new EvaluatorPool(this.root, undefined, this.builder.evaluators, undefined, this.builder.conditionInputRoot);
       try {
@@ -720,7 +750,7 @@ export class BatchEditor {
       ...(rename ? { rename } : {}), ...(renameIssues.length ? { renameIssues } : {}), ...(entityRemap ? { entityRemap } : {}),
       ...(comments.length ? { comments } : {}),
       planId: randomUUID(), summaries,
-      changes: changes.map(({ file, before, after }) => ({ file: toRelative(this.root, file), operation: before === null ? "create" : after === null ? "delete" : "modify", diff: diffOf(toRelative(this.root, file), before ?? "", after ?? "") })),
+      changes: reviewDiffs(this.root, changes),
       preflight: checked.preflight, ok: checked.preflight.dev.ok && checked.preflight.prod.ok && !renameIssues.length && !comments.some(comment => comment.manualReason),
       ...(creation ? { select: creation.expected.select } : {}),
       impact: creation ? creation.impact : edits.every((edit) => edit.kind === "clientEnvironment") ? ["Saves mapping definitions for the next environment export. Environment-file generation is separate."] : ["Applies this complete draft as one source change. Individual workload overrides remain in place when shared defaults change.",
@@ -828,6 +858,7 @@ export class BatchEditor {
       const nativeMismatch = expectedNative && (JSON.stringify(native) !== JSON.stringify(expectedNative));
       const verdict = (model: ModeModel) => {
         const diagnostics = [...model.diagnostics];
+        if (diagnostics.some(item => item.stage === "load" && item.severity === "error")) return { mode: model.mode, ok: false, diagnostics };
         for (const target of model.targets) {
           const prior = state.snapshot.models[model.mode].targets.find(item => item.ref === target.ref);
           const changed = JSON.stringify(target.compute) !== JSON.stringify(prior?.compute) || !prior;

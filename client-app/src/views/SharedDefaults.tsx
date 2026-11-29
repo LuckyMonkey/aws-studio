@@ -1,5 +1,5 @@
-import { inspectorSectionClasses } from "../inspector-ui";
 import { Select } from "../ui/FormControls";
+import { InspectorDisclosure } from "./InspectorUI";
 
 import { useState } from "react";
 import { editorLink } from "../lookup";
@@ -9,7 +9,7 @@ import { FieldRow } from "./FieldRow";
 /** Global defaults appear beside the resource family they configure. */
 export function SharedDefaults({
   families,
-  title = "Shared defaults",
+  title = "Settings",
   description = "Applies across all islands and to future entries. Individual overrides take precedence. Select an entry to configure its deployment.",
   note,
   embedded = false,
@@ -20,7 +20,7 @@ export function SharedDefaults({
   readonly note?: string;
   readonly embedded?: boolean;
 }) {
-  const { model, snapshot } = useStudio();
+  const { model, snapshot, draftState } = useStudio();
   const groups = families.flatMap((name) =>
     (model.defaults ?? []).filter((group) => group.group === name),
   );
@@ -28,9 +28,13 @@ export function SharedDefaults({
   const group = groups.find((group) => group.ref === chosen) ?? groups[0];
   if (!group) return null;
   const source = snapshot.source.entities[group.ref]?.value;
-  return (
-    <section className={embedded ? "" : inspectorSectionClasses}>
-      <h3 className="mt-0 mb-3 text-label font-semibold text-balance">{title}</h3>
+  const refs = new Set(groups.map((item) => item.ref));
+  const changes = draftState.entries.filter(
+    (entry) => entry.kind === "field" && refs.has(entry.intent.target),
+  );
+  const body = (
+    <>
+      {embedded ? <h3 className="mt-0 mb-3 text-label font-semibold text-balance">{title}</h3> : null}
       <p className="mt-0 mb-2 text-caption text-graphite">{description}</p>
       {groups.length > 1 ? (
         <label
@@ -76,6 +80,15 @@ export function SharedDefaults({
           Open shared defaults in VS Code
         </a>
       ) : null}
-    </section>
+    </>
+  );
+  if (embedded) return <section>{body}</section>;
+  return (
+    <InspectorDisclosure
+      title={title}
+      status={changes.some((entry) => entry.error) ? "invalid" : changes.length ? "modified" : undefined}
+    >
+      {body}
+    </InspectorDisclosure>
   );
 }

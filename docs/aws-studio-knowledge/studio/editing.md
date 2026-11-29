@@ -414,6 +414,18 @@ flowchart LR
 
 `EditService` in [transaction.ts](../../../client-app/server/edits/transaction.ts) serializes its operations and keeps expiring plans. `BatchEditor` in [batch.ts](../../../client-app/server/edits/batch.ts) composes field, route, trigger, failure destination, replay wrapper, naming, public input configuration, tags, description, mapping and creation changes into source overrides. The legacy resource source API delegates to that planner and journal. Private environment values retain a separate service and never enter source diffs; see [secrets](../deployment/secrets.md).
 
+When an inspector batch fails during source planning or its proposed graph is refused,
+Studio saves a separate JSON report and links to it in the review dialog. Find reports under
+`.cache/framework-studio/inspector-draft-errors/` in the Studio checkout when running
+from source, or in the opened app when running a packaged Studio. Reports accumulate
+across retries and restarts. They include typed edit intent, available diff lines,
+validation results and the selected resources with their direct connections in both
+environments. Candidate resource states are included when evaluation produces them.
+The [diagnostic writer](../../../client-app/server/edits/inspector-draft-errors.ts)
+keeps supported settings such as VPC endpoint service IDs and withholds raw source,
+free-form values and unrecognized diagnostic text. Reports stay local. If the report
+cannot be saved, Studio still shows the original review result.
+
 Local replay's paired handler write uses the shared repository-relative `compute/...`
 source resolver. Only the declared event's direct TypeScript entry point is eligible;
 escaping directory links and linked entry files are refused. This separate authority

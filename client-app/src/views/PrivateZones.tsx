@@ -7,7 +7,7 @@ import { useStudio } from "../studio";
 import { sourceEditBlocked } from "../editing-state";
 import { buttonClasses } from "../ui/Button";
 import { Select, TextInput } from "../ui/FormControls";
-import { InspectorSection, InspectorSwitch } from "./InspectorUI";
+import { InspectorDisclosure, InspectorSwitch } from "./InspectorUI";
 import { DocumentCard, documentCardTitleClasses, documentSupportClasses, documentLabelClasses, documentFieldsetClasses, documentProseClasses } from "./DocumentUI";
 
 /** VPC association edits use exactly the same zone transaction as Domains. */
@@ -18,7 +18,8 @@ export function VpcPrivateZones({ networkId }: { readonly networkId: string }) {
   const available = zones.filter(zone => !zone.vpcIds.includes(networkId));
   const [selected, setSelected] = useState("");
   const disabled = sourceEditBlocked({ draftState, draft, model, live }) || Object.values(snapshot.models).some(model => model.status === "error");
-  return <InspectorSection title="Private hosted zones" description="Private DNS visibility is configured independently from network access.">
+  return <InspectorDisclosure title="Private hosted zones" count={associated.length}>
+    <p className="mt-0 mb-2 text-caption text-graphite">Private DNS visibility is configured independently from network access.</p>
     {associated.length ? <ul className="m-0 pl-4 text-label">{associated.map(zone => <li key={zone.id} className="mb-2">
       <Link className={buttonClasses({ variant: "link" })} to="/domains" search={{ zone: zone.id }}>{zone.name}</Link>
       <span className="ml-2 text-caption text-graphite">{zone.enabled ? "Configured" : "Disabled"} · local DNS unavailable</span>
@@ -41,7 +42,7 @@ export function VpcPrivateZones({ networkId }: { readonly networkId: string }) {
     </div> : null}
     {draftState.entries.some(entry => entry.kind === "privateZone") ? <p className="mb-0 text-caption" role="status">Private DNS changes are pending source review.</p> : null}
     <Link className={buttonClasses({ variant: "link", className: "mt-3" })} to="/domains" search={{ vpc: networkId }}>Manage private zones in Domains</Link>
-  </InspectorSection>;
+  </InspectorDisclosure>;
 }
 
 /** Form values live in InspectorDraft, with normal review, navigation protection,

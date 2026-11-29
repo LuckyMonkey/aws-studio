@@ -9,7 +9,7 @@ import type { SnapshotBuilder, StudioState } from "../snapshot";
 import { fieldById } from "./fields";
 import { planEdit, type EditIntent } from "./plan";
 import { planHttpRoute, validateHttpRoute, type RouteChange } from "./route";
-import { BatchEditor } from "./batch";
+import { BatchEditor, type RecordDraftError } from "./batch";
 import { SourceJournal } from "./journal";
 import { withSourceWrite } from "aws-studio/source/source-gate";
 
@@ -106,7 +106,7 @@ export class EditService {
     return state;
   }
 
-  planBatch(edits: readonly DraftEdit[], revision: string, options?: CommentReviewOptions) { return this.exclusive(() => this.batches.plan(edits, revision, options)); }
+  planBatch(edits: readonly DraftEdit[], revision: string, options?: CommentReviewOptions, recordError?: RecordDraftError) { return this.exclusive(() => this.batches.plan(edits, revision, options, recordError)); }
   exportReviewedBatch(planId: string) { return this.exclusive(async () => this.batches.exportReviewedSource(planId)); }
   applyBatch(planId: string): Promise<ApplyResponse> {
     return this.exclusive(() => this.batches.apply(planId).finally(() => this.plans.clear()));

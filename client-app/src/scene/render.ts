@@ -1334,7 +1334,9 @@ export class SceneRenderer {
     const labels: TitleLabel[] = [];
     const { scene } = prepared;
     const { camera, viewport } = state;
-    if (scene.mode === "prod") {
+    // Placed in every mode, drawn only in production: development reserves the same
+    // space, so captions and deployment tags stand identically in both graphs.
+    {
       const { scale } = subnetLabelPresentation(camera.zoom);
       const baseFont = `600 ${SUBNET_LABEL.fontSize}px Barlow, system-ui, sans-serif`;
       const font = `600 ${SUBNET_LABEL.fontSize * scale}px Barlow, system-ui, sans-serif`;
@@ -1404,7 +1406,7 @@ export class SceneRenderer {
       const color = island.ghost ? title.ghost : island.region === "network" ? rgba(title.network(hexRgb(trimColor(island)))) : title.text;
       labels.push({ island: island.id, text: island.title, font: titleFont, color, align: "right", x: placed.x + placed.width - ink.actualBoundingBoxRight, y: placed.y + ink.actualBoundingBoxAscent });
     }
-    labels.push(...this.placeSubnetTitles(prepared, state));
+    if (scene.mode === "prod") labels.push(...this.placeSubnetTitles(prepared, state));
     this.titleLayout = { state: copyView(state), cards, labels };
     return labels;
   }

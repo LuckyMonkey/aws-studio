@@ -82,7 +82,12 @@ dims the whole icon, including its ownership context, without changing ownership
 
 Every island inspector ends with one **Island entries** disclosure, after its controls
 and supporting sections. Environment-file islands use the same entry navigation;
-do not add a separate Files list.
+do not add a separate Files list. Below the header, every island section is an
+`InspectorDisclosure` that starts collapsed. An island's configuration is one
+**Settings** disclosure, as on workloads and gateways: shared defaults on Lambda and
+agent islands, network settings on a VPC, and a note on islands without defaults. It
+shows **Modified** or **Needs attention** while it holds a pending change. Islands carry
+no creation shortcuts; **Add to application** creates every resource type.
 
 Workload headers list **Declared in** and **Implementation** as facts in the header's shared
 label column, with compact editor links. Healthy implementations add no separate section or
@@ -383,6 +388,7 @@ file values. Source parameters have no local-file destination, file-source rows 
 environment-file requirement. `enableWebSocketApi` is an environment parameter reading
 `ENABLE_WEB_SOCKET_API`, with a default of `true`.
 Secrets always stay environment-linked, masked and without a source value or default.
+The secret inspector shows the linked environment variable directly.
 
 Boolean setting help describes what the option does and stays the same when toggled. Keep related
 controls in place and disable them when inapplicable (including input defaults and client

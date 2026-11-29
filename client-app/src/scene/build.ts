@@ -135,8 +135,7 @@ interface BandSpec {
   readonly h: number;
   /** Each group starts a new column. */
   readonly groups: readonly (readonly Item[])[];
-  /** Items per lattice column. Defaults to about the square root of the band's items, so islands come out near square. */
-  readonly perColumn?: number;
+  /** Network gateways and endpoints: a subnet's front rows (`measureSubnets`). */
   readonly props?: readonly Omit<Prop, "gx" | "gy" | "h" | "geometry" | "presence">[];
 }
 
@@ -236,10 +235,11 @@ function networkCaptions(network: NetworkModel | undefined) {
       `${out(egress("private"))} leaves this subnet.`,
       network?.natGateway ? "NAT gateway: on." : "No NAT gateway, so no IPv4 way out.",
       network?.egressOnlyInternetGateway ? "Egress-only internet gateway: on (IPv6 out)." : "No egress-only gateway.",
+      ...(endpoints.length ? [`Endpoints: ${endpoints.join(", ")}. Interface endpoints place their network interfaces in these subnets; every subnet reaches them.`] : []),
     ],
     isolated: [
       "Nothing leaves this subnet except through endpoints.",
-      endpoints.length ? `Endpoints: ${endpoints.join(", ")}.` : "No endpoints are declared.",
+      endpoints.length ? "Its endpoints stand in the private subnet." : "No endpoints are declared.",
     ],
     endpoints,
   };
@@ -320,7 +320,6 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
           caption: captions.public,
           h: VPC_HEIGHT,
           groups: [vpc.public],
-          perColumn: Math.min(6, Math.max(2, vpc.public.length, vpc.private.length, vpc.isolated.length)),
           props: [{ id: `prop:vpc:${network.id}:internet-gateway`, icon: "internetGateway", label: "Internet gateway", kindLabel: inVpc, caption: ["IPv4 and IPv6 between the public subnets and the internet."], serves: [`band:vpc:${network.id}:public`] }],
         },
         {
@@ -329,7 +328,8 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
           caption: captions.private,
           h: VPC_HEIGHT,
           groups: [vpc.private],
-          perColumn: Math.min(6, Math.max(2, vpc.public.length, vpc.private.length, vpc.isolated.length)),
+          // Gateways lead the front row. The CDK creates interface endpoints in the
+          // private subnets; gateway endpoints, on every route table, stand with them.
           props: [
             ...(network?.egressOnlyInternetGateway
               ? [{ id: `prop:vpc:${network.id}:egress-only-gateway`, icon: "internetGateway" as const, label: "Egress-only gateway", kindLabel: inVpc, caption: ["IPv6 out of the private subnets, never in. Free."], serves: [`band:vpc:${network.id}:private`] }]
@@ -337,6 +337,20 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
             ...(network?.natGateway
               ? [{ id: `prop:vpc:${network.id}:nat-gateway`, icon: "natGateway" as const, label: "NAT gateway", kindLabel: inVpc, caption: [`IPv4 out of the private subnets, about $${network.monthlyCost.natGateway.toFixed(2)} a month.`], serves: [`band:vpc:${network.id}:private`] }]
               : []),
+            ...captions.endpoints.map((endpoint) => ({
+              id: `prop:vpc:${network.id}:endpoint:${endpoint}`,
+              icon: "endpoint" as const,
+              roleIcon: endpointServiceIcon(endpoint),
+              serviceIcon: endpointServiceDetails(endpoint).icon,
+              label: `${endpoint} endpoint`,
+              kindLabel: `${network?.gatewayEndpoints.includes(endpoint) ? "Gateway" : "Interface"} endpoint, ${inVpc}`,
+              caption: [
+                network?.gatewayEndpoints.includes(endpoint)
+                  ? `Gateway endpoint for ${endpoint}, on every route table. Free.`
+                  : `Interface endpoint for ${endpoint}, reachable from every subnet over IPv4.`,
+              ],
+              serves: [`band:vpc:${network.id}:public`, `band:vpc:${network.id}:private`, `band:vpc:${network.id}:isolated`],
+            })),
           ],
         },
         {
@@ -345,21 +359,6 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
           caption: [...captions.isolated, ...(network.id === model.databaseNetworkId && localServices.length ? ["Local PostgreSQL stands beside RDS as its development counterpart. It runs in Compose on your machine, not in AWS."] : [])],
           h: VPC_HEIGHT,
           groups: [vpc.isolated],
-          perColumn: Math.min(6, Math.max(2, vpc.public.length, vpc.private.length, vpc.isolated.length)),
-          props: captions.endpoints.map((endpoint) => ({
-            id: `prop:vpc:${network.id}:endpoint:${endpoint}`,
-            icon: "endpoint" as const,
-            roleIcon: endpointServiceIcon(endpoint),
-            serviceIcon: endpointServiceDetails(endpoint).icon,
-            label: `${endpoint} endpoint`,
-            kindLabel: `${network?.gatewayEndpoints.includes(endpoint) ? "Gateway" : "Interface"} endpoint, ${inVpc}`,
-            caption: [
-              network?.gatewayEndpoints.includes(endpoint)
-                ? `Gateway endpoint for ${endpoint}, on every route table. Free.`
-                : `Interface endpoint for ${endpoint}, reachable from every subnet over IPv4.`,
-            ],
-            serves: [`band:vpc:${network.id}:public`, `band:vpc:${network.id}:private`, `band:vpc:${network.id}:isolated`],
-          })),
         },
       ],
     };
@@ -461,44 +460,88 @@ interface Footprint {
 }
 
 function measure(spec: IslandSpec): Footprint {
+  return spec.region === "network" ? measureSubnets(spec) : measureLattice(spec);
+}
+
+/** A near-square lattice per band, filled column by column. */
+function measureLattice(spec: IslandSpec): Footprint {
   const placed: PlacedItem[] = [];
-  const furniture: Footprint["furniture"][number][] = [];
   const bandWidths: number[] = [];
   const bands = spec.bands.map((band) => {
     // Roles retain their order, but share the lattice: a small service group
     // must not strand the rest of its column when declarations change.
     const items = band.groups.flat();
-    const perColumn = band.perColumn ?? Math.min(6, Math.max(2, Math.ceil(Math.sqrt(items.length))));
-    // Both compute and network fixtures wrap. Reserve distinct rows for each,
-    // rather than letting endpoint count turn a subnet into a single long strip.
-    const columns = Math.max(1, Math.ceil(items.length / perColumn), Math.ceil(Math.sqrt(band.props?.length ?? 0)));
-    const rows = Math.ceil(items.length / columns);
-    return { items, columns, rows, props: band.props ?? [], furnitureRows: Math.ceil((band.props?.length ?? 0) / columns) };
+    const perColumn = Math.min(6, Math.max(2, Math.ceil(Math.sqrt(items.length))));
+    const columns = Math.max(1, Math.ceil(items.length / perColumn));
+    return { items, columns, rows: Math.ceil(items.length / columns) };
   });
+  const rows = Math.max(1, ...bands.map((band) => band.rows));
   let x = 0;
-  const computeRows = Math.max(0, ...bands.map(band => band.rows));
-  const furnitureRows = Math.max(0, ...bands.map(band => band.furnitureRows));
-  const rows = Math.max(1, computeRows + furnitureRows);
   bands.forEach((band, bandIndex) => {
     const itemColumns = Math.ceil(band.items.length / Math.max(1, band.rows));
     const insetX = Math.floor((band.columns - itemColumns) * STEP / 2);
-    const insetY = Math.floor((computeRows - band.rows) * STEP / 2);
+    const insetY = Math.floor((rows - band.rows) * STEP / 2);
     band.items.forEach((item, index) => {
       placed.push({ item, lx: x + 1 + insetX + Math.floor(index / band.rows) * STEP, ly: 1 + insetY + index % band.rows * STEP, band: bandIndex });
     });
-    band.props.forEach((prop, index) => {
-      const row = Math.floor(index / band.columns), column = index % band.columns;
-      const rowItems = Math.min(band.columns, band.props.length - row * band.columns);
-      const gateway = prop.icon === "internetGateway" || prop.icon === "natGateway";
-      furniture.push({ prop, band: bandIndex,
-        lx: x + 1 + (gateway ? 0 : Math.floor((band.columns - rowItems) * STEP / 2)) + column * STEP,
-        ly: gateway ? rows * STEP - 2 : computeRows * STEP + 2 + Math.floor((furnitureRows - band.furnitureRows) * STEP / 2) + row * STEP });
-    });
-    const width = band.columns * STEP;
-    bandWidths.push(width);
-    x += width;
+    bandWidths.push(band.columns * STEP);
+    x += band.columns * STEP;
   });
-  return { spec, width: x, length: rows * STEP, bandWidths, placed, furniture };
+  return { spec, width: x, length: rows * STEP, bandWidths, placed, furniture: [] };
+}
+
+/**
+ * The depth every subnet shares, in lattice rows, and each subnet's columns. A
+ * subnet's workloads take whole rows from the back and its gateways and endpoints
+ * whole rows from the front, so at a given depth it needs the fewest columns that
+ * fit both. The depth chosen makes columns plus rows smallest (the island's size on
+ * screen), then leaves the fewest empty slots, then the squarest island.
+ */
+export function packSubnets(counts: readonly { readonly items: number; readonly props: number }[]): { readonly depth: number; readonly columns: readonly number[] } {
+  const rowsAt = ({ items, props }: (typeof counts)[number], columns: number) => Math.ceil(items / columns) + Math.ceil(props / columns);
+  const shallowest = Math.max(1, ...counts.map(({ items, props }) => Number(items > 0) + Number(props > 0)));
+  const deepest = Math.max(shallowest, ...counts.map(({ items, props }) => items + props));
+  let best: { depth: number; columns: number[]; score: number[] } | undefined;
+  for (let depth = shallowest; depth <= deepest; depth += 1) {
+    const columns = counts.map((count) => {
+      let fewest = 1;
+      while (rowsAt(count, fewest) > depth) fewest += 1;
+      return fewest;
+    });
+    const width = columns.reduce((sum, value) => sum + value, 0);
+    const score = [width + depth, width * depth, Math.abs(width - depth)];
+    const differs = best ? score.findIndex((value, at) => value !== best!.score[at]) : -1;
+    if (!best || (differs >= 0 && score[differs]! < best.score[differs]!)) best = { depth, columns, score };
+  }
+  return { depth: best!.depth, columns: best!.columns };
+}
+
+/**
+ * A VPC's subnets stand side by side at one shared depth (`packSubnets`). In each,
+ * workloads fill rows from the back and fixtures fill rows from the front, gateways
+ * first; a short row is centred in its subnet.
+ */
+function measureSubnets(spec: IslandSpec): Footprint {
+  const bands = spec.bands.map((band) => ({ items: band.groups.flat(), props: band.props ?? [] }));
+  const { depth, columns } = packSubnets(bands.map((band) => ({ items: band.items.length, props: band.props.length })));
+  const placed: PlacedItem[] = [];
+  const furniture: Footprint["furniture"][number][] = [];
+  const bandWidths: number[] = [];
+  let x = 0;
+  bands.forEach((band, bandIndex) => {
+    const width = columns[bandIndex]!;
+    const across = (index: number, count: number) => {
+      const short = Math.min(width, count - Math.floor(index / width) * width);
+      return x + 1 + Math.floor((width - short) * STEP / 2) + (index % width) * STEP;
+    };
+    band.items.forEach((item, index) => placed.push({ item, band: bandIndex,
+      lx: across(index, band.items.length), ly: 1 + Math.floor(index / width) * STEP }));
+    band.props.forEach((prop, index) => furniture.push({ prop, band: bandIndex,
+      lx: across(index, band.props.length), ly: 1 + (depth - 1 - Math.floor(index / width)) * STEP }));
+    bandWidths.push(width * STEP);
+    x += width * STEP;
+  });
+  return { spec, width: x, length: depth * STEP, bandWidths, placed, furniture };
 }
 
 export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene {

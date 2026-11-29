@@ -305,12 +305,12 @@ test("framework settings groups expose input requirements and show errored conne
   assert.ok(broken.edges.some(edge => edge.from === CDK_ENVIRONMENT_ID && edge.to === "framework:local" && missingConnectionInput(edge)), "the file's supply connection to the group is errored");
 });
 
-test("the inputs island opens the shared creator even after using the global chooser", async () => {
+test("the inputs island leaves input creation to the shared Add to application chooser", async () => {
   await mount(true, "island:inputs");
+  assert.equal(ui.screen.queryByRole("button", { name: "Create input parameter or secret" }), null, "islands carry no creation shortcut");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
   const chooser = ui.within(ui.screen.getByRole("dialog", { name: "Add to application" }));
-  ui.fireEvent.click(chooser.getByRole("button", { name: "Close add menu" }));
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Create input parameter or secret" }));
+  ui.fireEvent.click(chooser.getByRole("button", { name: "Input parameter or secret" }));
   const wizard = await ui.screen.findByRole("dialog", { name: "Create input parameter or secret" });
   const controls = ui.within(wizard);
   assert.equal(controls.getByRole("switch", { name: "Secret" }).getAttribute("aria-checked"), "false");
@@ -411,7 +411,10 @@ test("input and environment grouping inspectors omit deployment controls", async
 
 test("parameter choices survive switching to a secret and reopening the resource chooser", async () => {
   await mount(true, "island:inputs");
-  const start = () => ui.fireEvent.click(ui.screen.getByRole("button", { name: "Create input parameter or secret" }));
+  const start = () => {
+    ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
+    ui.fireEvent.click(ui.within(ui.screen.getByRole("dialog", { name: "Add to application" })).getByRole("button", { name: "Input parameter or secret" }));
+  };
   const wizard = () => ui.within(ui.screen.getByRole("dialog", { name: "Create input parameter or secret" }));
   start();
   ui.fireEvent.change(wizard().getByRole("textbox", { name: "Stable identifier" }), { target: { value: "preservedInput" } });

@@ -73,7 +73,13 @@ export type DraftEdit =
   | { readonly kind: "field"; readonly intent: EditIntent }
   | { readonly kind: "route"; readonly route: string; readonly value: string };
 
+export interface InspectorDraftErrorReport {
+  /** Absolute local path to the saved diagnostic report. */
+  readonly file: string;
+}
+
 export interface BatchPlanResponse {
+  readonly inspectorDraftError?: InspectorDraftErrorReport;
   readonly activatesDependencies?: true;
   /** Source-level blockers found before a standalone removal could produce a diff. */
   readonly removalIssues?: readonly string[];

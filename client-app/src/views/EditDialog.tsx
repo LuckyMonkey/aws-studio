@@ -1,4 +1,4 @@
-import { editorLink } from "../lookup";
+import { editorFileLink, editorLink } from "../lookup";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
 import {
@@ -18,6 +18,7 @@ import {
 import { AlertTriangle, Check, ExternalLink, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SourceDiff } from "./SourceDiff";
+import { EditorFactLink } from "./Written";
 import type { Review } from "../draft";
 import { useStudio } from "../studio";
 import { api } from "../api";
@@ -54,6 +55,7 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
   };
   const comments = review?.kind === "batch" ? (review.plan.comments ?? []) : [];
   const removalIssues = review?.kind === "batch" ? review.plan.removalIssues : undefined;
+  const errorReport = draftState.error ? draftState.inspectorDraftError : review?.kind === "batch" ? review.plan.inspectorDraftError : undefined;
   const manualComments = comments.some((comment) => comment.manualReason);
   const closeReview = () => removalIssues ? draft.discard() : draft.backToEditing();
   return (
@@ -87,6 +89,14 @@ export function EditDialog({ review }: { readonly review: Review | undefined }) 
           <p className="text-refuse wrap-anywhere" role="alert">
             {draftState.error}
           </p>
+        ) : null}
+        {!checking && errorReport ? (
+          <div className="grid justify-items-start">
+            <span className="text-caption text-graphite">Draft error report saved</span>
+            <EditorFactLink href={editorFileLink(errorReport.file)} title={errorReport.file} aria-label="Open draft error report in VS Code">
+              {errorReport.file}
+            </EditorFactLink>
+          </div>
         ) : null}
         {draftState.error && review ? (
           <p className="text-caption">

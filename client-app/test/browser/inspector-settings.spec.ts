@@ -1,5 +1,6 @@
 import type { FieldFact } from "../../shared/model";
-import { test, expect } from "./support/test";
+import { batchPlan } from "./support/scenarios";
+import { test, expect, assertAccessible } from "./support/test";
 
 const authorizer: FieldFact = {
   field: "http.auth", label: "API user-pool authorizer", path: ["auth"],
@@ -7,6 +8,46 @@ const authorizer: FieldFact = {
   inherited: { value: true, from: "Shared HTTP defaults" },
   provenance: "Shared HTTP defaults from a deliberately long source description that must wrap below the setting instead of sizing its switch column.",
 };
+
+test("failed inspector reviews link each saved draft error report without enabling Apply", async ({ page, studio }) => {
+  const firstFile = "C:\\Studio #1\\inspector-draft-errors\\planner-failure.json";
+  const secondFile = "C:\\Studio #1\\inspector-draft-errors\\graph-refusal.json";
+  let first = true;
+  studio.reply("POST", "/api/edits/batch/plan", async route => {
+    if (first) {
+      first = false;
+      await route.fulfill({ status: 422, json: { error: "Could not prepare the fixture changes.", inspectorDraftError: { file: firstFile } } });
+      return;
+    }
+    const plan = batchPlan();
+    await route.fulfill({ json: {
+      ...plan,
+      ok: false,
+      preflight: { ...plan.preflight, dev: { mode: "dev", ok: false, diagnostics: [{ stage: "validate", severity: "error", message: "Fixture graph refused the change." }] } },
+      inspectorDraftError: { file: secondFile },
+    } });
+  });
+  await page.setViewportSize({ width: 390, height: 850 });
+  await studio.goto("/?select=lambda%3Afixture-0");
+  const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
+  await inspector.locator("summary").filter({ hasText: /^Settings$/ }).click();
+  await inspector.getByRole("spinbutton", { name: "Memory in MB", exact: true }).fill("512");
+  await page.getByRole("button", { name: "Review Changes", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review 1 change", exact: true });
+  const report = review.getByRole("link", { name: "Open draft error report in VS Code" });
+  const apply = review.getByRole("button", { name: "Apply All", exact: true });
+  await expect(review.getByRole("alert")).toHaveText("Could not prepare the fixture changes.");
+  await expect(report).toHaveText(firstFile);
+  await expect(report).toHaveAttribute("href", "vscode://file/C:/Studio%20%231/inspector-draft-errors/planner-failure.json:1:1");
+  await expect(apply).toBeDisabled();
+
+  await review.getByRole("button", { name: "Retry Review", exact: true }).click();
+  await expect(review.getByText("Fixture graph refused the change.", { exact: true })).toBeVisible();
+  await expect(report).toHaveText(secondFile);
+  await expect(apply).toBeDisabled();
+  await assertAccessible(page);
+  expect(studio.requests.filter(request => /apply$/.test(request.path))).toHaveLength(0);
+});
 
 test("Settings groups routing, access and runtime while collapsed status preserves errors and drafts", async ({ page, studio }) => {
   for (const model of Object.values(studio.response.snapshot.models)) {

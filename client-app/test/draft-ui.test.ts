@@ -1330,7 +1330,8 @@ test("unlinking a parameter carries its declared default rather than copying pri
 
 test("input creation toggles between a value and optional default through the same reviewed draft", async () => {
   await mount("island:inputs");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Create input parameter or secret" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
+  ui.fireEvent.click(ui.within(ui.screen.getByRole("dialog", { name: "Add to application" })).getByRole("button", { name: "Input parameter or secret" }));
   await waitDialog("Create input parameter or secret");
   const wizard = ui.within(ui.screen.getByRole("dialog", { name: "Create input parameter or secret" }));
   ui.fireEvent.change(wizard.getByRole("textbox", { name: "Stable identifier" }), { target: { value: "sourceFlag" } });
@@ -1646,7 +1647,8 @@ test("the creation chooser enters the guarded wizard; review/back retains form a
 
 test("input and secret creation share a switch and preserve compatible settings through review", async () => {
   await mount("island:inputs");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Create input parameter or secret" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
+  ui.fireEvent.click(ui.within(ui.screen.getByRole("dialog", { name: "Add to application" })).getByRole("button", { name: "Input parameter or secret" }));
   await waitDialog("Create input parameter or secret");
   const wizard = ui.within(ui.screen.getByRole("dialog", { name: "Create input parameter or secret" }));
   ui.fireEvent.change(wizard.getByRole("textbox", { name: "Stable identifier" }), { target: { value: "sharedInput" } });
@@ -1842,9 +1844,30 @@ test("VPC endpoint service icons search, toggle and retain a typed selection thr
   assert.equal(applyCalls, 0);
 });
 
+test("every island inspector section collapses, starts closed and names its settings Settings", async () => {
+  const scene = buildScene(baseline.models.dev);
+  assert.ok(scene.islands.length >= 5);
+  for (const island of scene.islands) {
+    await mount(island.id);
+    const header = [...document.querySelectorAll("header")].find((element) => element.textContent?.includes("Island settings"));
+    assert.ok(header, `${island.id} opens the island inspector`);
+    const sections = [...header.parentElement!.children].filter((element) => element !== header);
+    assert.ok(sections.length > 0, island.id);
+    for (const section of sections) {
+      const details = section.querySelector("details");
+      assert.ok(details, `${island.id}: ${section.textContent?.slice(0, 40)} collapses`);
+      assert.equal(details.open, false, `${island.id}: ${details.querySelector("summary")?.textContent} starts closed`);
+    }
+    const titles = sections.map((section) => section.querySelector("summary")?.textContent ?? "");
+    assert.ok(!titles.some((title) => /^(Shared defaults|VPC settings|Add an input)/.test(title)), `${island.id}: ${titles.join(", ")}`);
+    assert.equal(ui.screen.queryByRole("button", { name: "Create input parameter or secret" }), null, `${island.id} leaves creation to the standalone creator`);
+    ui.cleanup();
+  }
+});
+
 test("VPC settings use named switches and review only the selected network without global defaults", async () => {
   await mount("island:vpc:application");
-  assert.equal(ui.screen.queryByRole("heading", { name: "Shared defaults" }), null);
+  assert.equal([...document.querySelectorAll("summary")].filter((summary) => summary.textContent?.startsWith("Settings")).length, 1, "one Settings section and no shared defaults");
   assert.equal(ui.screen.queryByRole("combobox", { name: "Default service type" }), null);
   assert.equal(ui.screen.queryByRole("switch", { name: "Minify" }), null);
   assert.equal(ui.screen.queryByRole("checkbox"), null);

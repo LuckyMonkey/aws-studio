@@ -1,4 +1,4 @@
-import { inspectorSectionClasses, inspectorHeaderClasses } from "../inspector-ui";
+import { inspectorHeaderClasses } from "../inspector-ui";
 
 import { EntityIcon } from "./EntityIcon";
 import { EntityName } from "./EntityName";
@@ -10,7 +10,7 @@ import { catalogAvailability, environments } from "../deployment";
 import type { Mode } from "../../shared/model";
 import { buildScene } from "../scene/build";
 import { useStudio } from "../studio";
-import { InspectorDisclosure, InspectorKind, InspectorResourceRow, InspectorSection } from "./InspectorUI";
+import { InspectorDisclosure, InspectorKind, InspectorResourceRow } from "./InspectorUI";
 import { SharedDefaults } from "./SharedDefaults";
 import { IssueChips, OwnershipStatus, ResourceStatus } from "./ResourceStatus";
 import { Ownership } from "./Ownership";
@@ -31,7 +31,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
 
 /** Island membership comes from the same layout as the canvas, never a second graph. */
 export function IslandInspector({ id }: { readonly id: string }) {
-  const { model, snapshot, select, index, mode, draft, draftState, live } = useStudio();
+  const { model, snapshot, select, index, mode } = useStudio();
   const scene = useMemo(
     () =>
       buildScene(model, {
@@ -131,26 +131,6 @@ export function IslandInspector({ id }: { readonly id: string }) {
       {network ? <Ownership entity={id} /> : null}
       <NetworkControls id={id} />
       {network ? <VpcPrivateZones networkId={id.slice("island:vpc:".length)} /> : null}
-      {id === "island:inputs" ? (
-        <InspectorSection
-          title="Add an input"
-          description="Declare an input parameter or secret, then review the source changes. Environment values are configured separately."
-        >
-          <button
-            className={buttonClasses({ variant: "quiet" })}
-            disabled={
-              !!draftState.busy ||
-              live.evaluating ||
-              Object.values(snapshot.models).some(
-                (model) => model.stale || model.status === "error",
-              )
-            }
-            onClick={() => draft.requestNavigation(() => draft.beginCreation("input"))}
-          >
-            Create input parameter or secret
-          </button>
-        </InspectorSection>
-      ) : null}
       {groups.length ? (
         <SharedDefaults
           families={groups}
@@ -166,13 +146,12 @@ export function IslandInspector({ id }: { readonly id: string }) {
         id === "island:inputs" ||
         id === "island:stacks" ||
         id === CLIENT_ENVIRONMENT_ISLAND ? null : (
-        <section className={inspectorSectionClasses}>
-          <h3 className="mt-0 mb-3 text-label font-semibold text-balance">Settings</h3>
+        <InspectorDisclosure title="Settings">
           <p className="mt-0 mb-2 text-caption">
             The framework has no shared defaults for this island. Select an entry below to configure
             it.
           </p>
-        </section>
+        </InspectorDisclosure>
       )}
       {entries}
     </>

@@ -143,6 +143,9 @@ test("linked input sections retain gutters, private-value states and keyboard co
   });
   await studio.goto(`/?select=${encodeURIComponent(id)}`);
   const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
+  const source = inspector.getByRole("region", { name: "Value source", exact: true });
+  await expect(source.getByRole("switch", { name: "Link to .env file", exact: true })).toHaveCount(0);
+  await expect(source.getByRole("textbox", { name: "Environment variable", exact: true })).toHaveValue(name);
   const local = inspector.getByRole("region", { name: "Local value", exact: true });
   await expect(local.getByRole("status")).toHaveText("Reading local value…");
   state = "error"; release();

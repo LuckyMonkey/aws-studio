@@ -8,10 +8,11 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { readCreationRequest, CreationValidationError } from "../shared/creation";
-import type { CommentReviewOptions, DraftEdit, SnapshotResponse } from "../shared/api";
+import type { CommentReviewOptions, DraftEdit, InspectorDraftErrorReport, SnapshotResponse } from "../shared/api";
 import { COMMANDS, CommandRunner } from "./commands";
 import { EditError, EditService } from "./edits/transaction";
 import { SourceJournal } from "./edits/journal";
+import { recordInspectorDraftError } from "./edits/inspector-draft-errors";
 import { SourceGateError } from "aws-studio/source/source-gate";
 import { isGatewayOperation, readGatewayOperation } from "../shared/gateway-operations";
 import { readWorkloadOperation } from "../shared/workload-operations";
@@ -63,7 +64,7 @@ import { GraphQLChainService } from "./graphql-chain/service";
 import { graphqlChainRouter } from "./graphql-chain/routes";
 import { graphqlWorkspaceRouter } from "./graphql-workspace/routes";
 import { GraphQLRuntimeService } from "./graphql-workspace/runtime";
-import { readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioReleaseArchive } from "./project-release";
+import { readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioInstallation, studioReleaseArchive } from "./project-release";
 
 /**
  * The studio's HTTP surface: one origin, on the loopback interface only.
@@ -555,7 +556,14 @@ async function configureServer(
   api.post("/edits/plan", (request, response) =>
     send(response, () => edits.plan(readIntent(request.body), String((request.body as { revision?: unknown })?.revision ?? ""))),
   );
-  api.post("/edits/batch/plan", (request, response) => send(response, () => edits.planBatch(readDraftEdits(request.body?.edits), String(request.body?.revision ?? ""), readCommentOptions(request.body?.options))));
+  const draftErrorRoot = studioDistributionMetadata.frameworkIntegrity ? repositoryRoot : studioInstallation;
+  api.post("/edits/batch/plan", (request, response) => {
+    let report: InspectorDraftErrorReport | undefined;
+    send(response, () => edits.planBatch(readDraftEdits(request.body?.edits), String(request.body?.revision ?? ""), readCommentOptions(request.body?.options), input => {
+      report = recordInspectorDraftError(draftErrorRoot, input);
+      return report;
+    }), () => report);
+  });
   api.post("/edits/batch/coding-review", (request, response) => send(response, async () => {
     if (typeof request.body?.requestKey !== "string") throw new EditError(400, "A source review handoff needs an idempotency key.");
     const review = await edits.exportReviewedBatch(String(request.body?.planId ?? ""));

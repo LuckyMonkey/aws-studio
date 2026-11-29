@@ -93,6 +93,39 @@ test("the evaluator selects the project's framework before anything imports one"
   assert.equal(first && ts.isStringLiteral(first.moduleSpecifier) ? first.moduleSpecifier.text : undefined, "./use-project-framework");
 });
 
+test("projection retains legacy API gateways when the installed framework lacks explicit gateway support", () => {
+  const frameworkPath = require.resolve("aws-studio/config");
+  const framework = require(frameworkPath) as typeof import("aws-studio/config");
+  const config = framework.defineFrameworkConfig({
+    defaults: { lambda: { runtime: "nodejs24", packaging: "zip", architecture: "arm64", memorySize: 128, timeoutSeconds: 10, bundling: {} } },
+    http: [{ "/example": { directory: "compute/http/example", methods: ["GET"] } }],
+    webSocket: [{ $connect: { directory: "compute/websocket/connect", authorizer: { directory: "compute/websocket/authorizer" } } }],
+    events: [], services: [],
+    apiGateways: [{ websocket: { protocol: "websocket", authorization: false } }],
+  });
+  // The legacy config constructor retains the section as input data but has no runtime support for it.
+  const { apiGatewayDeclaration: _declaration, apiGatewayEnabled: _enabled, ...legacy } = framework;
+  const modelPath = require.resolve("../server/model/project");
+  const cachedModel = require.cache[modelPath];
+  require.cache[frameworkPath]!.exports = legacy;
+  delete require.cache[modelPath];
+  try {
+    const { projectModel } = require(modelPath) as typeof import("../server/model/project");
+    for (const mode of ["dev", "prod"] as const) {
+      const model = projectModel(config, { mode });
+      assert.equal(model.status, "ok", JSON.stringify(model.diagnostics));
+      const handshake = model.routes.find(route => route.kind === "webSocket" && route.path === "$connect");
+      assert.equal(handshake?.authorizer, "lambda:authorizer");
+      assert.deepEqual(model.gateways?.map(gateway => [gateway.id, gateway.origin]), [["gateway:http", undefined], ["gateway:websocket", undefined]]);
+    }
+    assert.equal(config.apiGateways.websocket.authorization, false, "projection preserves the authored configuration");
+  } finally {
+    require.cache[frameworkPath]!.exports = framework;
+    if (cachedModel) require.cache[modelPath] = cachedModel;
+    else delete require.cache[modelPath];
+  }
+});
+
 test("the sandboxed evaluator bundle keeps its own single framework instance and omits the redirect", async () => {
   const { restrictedEvaluatorBundle } = await import("../server/evaluator/restricted");
   const bundle = Buffer.from(await restrictedEvaluatorBundle()).toString("utf8");

@@ -240,10 +240,15 @@ test("endpoint-heavy VPCs wrap fixtures in compact grids separated from compute"
     assert.ok(width / depth < 3 && depth / width < 3, `${endpointCount} endpoints and ${computeCount} extra compute nodes remain compact: ${width} × ${depth}`);
     const nodes = scene.nodes.filter(node => node.island === island.id);
     const props = scene.props.filter(prop => prop.id.startsWith(`prop:vpc:${network.id}:`));
+    const front = Math.max(...[...nodes, ...props].map(item => item.gy));
     for (const prop of props.filter(prop => prop.icon !== "endpoint")) {
-      assert.equal(prop.gy, island.gy1 - 2, "gateways sit along the left-facing edge rather than the terrace centre");
+      assert.equal(prop.gy, front, "gateways stand in the front row rather than the terrace centre");
     }
-    if (nodes.length) assert.ok(Math.max(...nodes.map(node => node.gy)) < Math.min(...props.map(prop => prop.gy)), "compute and fixtures occupy separate rows");
+    const bandOf = (item: { gx: number; gy: number }) => scene.tiles.find(tile => tile.gx === item.gx && tile.gy === item.gy)?.band;
+    for (const band of island.bands) {
+      const compute = nodes.filter(node => node.band === band.id), fixtures = props.filter(prop => bandOf(prop) === band.id);
+      if (compute.length && fixtures.length) assert.ok(Math.max(...compute.map(node => node.gy)) < Math.min(...fixtures.map(prop => prop.gy)), `${band.title}: compute and fixtures occupy separate rows`);
+    }
     const occupied = new Set<string>();
     for (const item of [...nodes, ...props]) {
       const key = `${item.gx},${item.gy}`;
@@ -255,6 +260,39 @@ test("endpoint-heavy VPCs wrap fixtures in compact grids separated from compute"
       else assert.ok(tile.band && item.serves.includes(tile.band), "fixtures stand on a subnet they serve");
     }
   }
+});
+
+test("a VPC packs workloads from the back and fixtures to the front of each subnet, at its smallest footprint", () => {
+  const source = snapshot.models.prod, network = source.networks![0]!;
+  const template = source.targets.find(target => target.placement.kind === "vpc")!;
+  assert.ok(template);
+  const place = (subnet: "public" | "private" | "isolated", count: number) => Array.from({ length: count }, (_, index) => ({ ...template, ref: `lambda:${subnet}-${index}`, id: `${subnet}-${index}`, title: `${subnet}-${index}`,
+    placement: { kind: "vpc" as const, networkId: network.id, subnet, reason: "Packing fixture", egress: { ipv4: false, ipv6: false } } }));
+  const scene = buildScene({ ...source, routes: [], edges: [], localServices: [],
+    resources: source.resources.filter(resource => !resource.networkId),
+    targets: [...source.targets.filter(target => target.placement.kind !== "vpc"), ...place("public", 3), ...place("private", 5), ...place("isolated", 2)],
+    networks: [{ ...network, natGateway: true, egressOnlyInternetGateway: false, gatewayEndpoints: [], interfaceEndpoints: Array.from({ length: 18 }, (_, index) => `fixture-${index}`) }] });
+  const island = scene.islands.find(island => island.id === `island:vpc:${network.id}`)!;
+  const nodes = scene.nodes.filter(node => node.island === island.id);
+  const props = scene.props.filter(prop => prop.id.startsWith(`prop:vpc:${network.id}:`));
+  assert.equal(nodes.length, 10);
+  assert.equal(props.length, 20, "internet gateway, NAT gateway and 18 endpoints");
+  const bandOf = (item: { gx: number; gy: number }) => scene.tiles.find(tile => tile.gx === item.gx && tile.gy === item.gy)?.band;
+  const subnet = (name: string) => `band:vpc:${network.id}:${name}`;
+  // The CDK creates interface endpoints in the private subnets.
+  for (const prop of props.filter(prop => prop.icon === "endpoint")) assert.equal(bandOf(prop), subnet("private"), `${prop.id} stands where it is deployed`);
+  assert.equal(bandOf(props.find(prop => prop.id.endsWith(":internet-gateway"))!), subnet("public"));
+  assert.equal(bandOf(props.find(prop => prop.id.endsWith(":nat-gateway"))!), subnet("private"));
+  // Public 3 + 1, private 5 + 19, isolated 2: no shared depth gives a smaller width + depth than 7 columns by 5 rows.
+  assert.equal((island.gx1 - island.gx0 - 1) / NODE_SPACING, 7, "lattice columns");
+  assert.equal((island.gy1 - island.gy0 - 1) / NODE_SPACING, 5, "lattice rows");
+  const back = island.gy0 + 2, front = island.gy1 - 3;
+  for (const band of island.bands) {
+    const compute = nodes.filter(node => node.band === band.id), fixtures = props.filter(prop => bandOf(prop) === band.id);
+    if (compute.length) assert.equal(Math.min(...compute.map(node => node.gy)), back, `${band.title}: workloads start at the back row`);
+    if (fixtures.length) assert.equal(Math.max(...fixtures.map(prop => prop.gy)), front, `${band.title}: fixtures reach the front row`);
+  }
+  for (const prop of props.filter(prop => prop.icon !== "endpoint")) assert.equal(prop.gy, front, `${prop.id} leads the front row`);
 });
 
 test("every VPC endpoint has a service badge included in its hover silhouette", () => {

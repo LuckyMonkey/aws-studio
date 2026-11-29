@@ -117,9 +117,10 @@ export function InterfaceEndpointPicker({
               <li className="min-w-0" key={id}>
                 <button
                   type="button"
-                  className="flex min-h-[52px] min-w-0 w-full cursor-pointer items-center gap-2 rounded-md border border-rule-strong bg-paper p-2 text-left [font:inherit] text-ink hover:enabled:border-graphite hover:enabled:bg-wash"
+                  className="flex h-13 min-w-0 w-full cursor-pointer items-center gap-2 rounded-md border border-rule-strong bg-paper px-2 text-left [font:inherit] text-ink hover:enabled:border-graphite hover:enabled:bg-wash"
                   disabled={disabled}
                   aria-label={`Remove ${id} endpoint`}
+                  title={`${service.label} · ${id}`}
                   onClick={(event) => {
                     select(id);
                     if (document.activeElement === event.currentTarget) toggle.current?.focus();
@@ -127,13 +128,11 @@ export function InterfaceEndpointPicker({
                   data-slot="endpoint-chip"
                 >
                   <img className="size-6 flex-none" src={service.icon} alt="" aria-hidden />
-                  <span className="grid min-w-0 flex-1 gap-0.5">
-                    <strong className="text-caption leading-[1.35] font-medium wrap-anywhere">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <strong className="truncate text-caption leading-[1.35] font-medium">
                       {service.label}
                     </strong>
-                    <code className="text-micro leading-[1.35] text-graphite wrap-anywhere">
-                      {id}
-                    </code>
+                    <code className="truncate text-micro leading-[1.35] text-graphite">{id}</code>
                   </span>
                   <X size={13} aria-hidden className="flex-none text-graphite" />
                 </button>
