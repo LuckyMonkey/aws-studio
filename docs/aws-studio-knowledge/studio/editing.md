@@ -243,7 +243,7 @@ version. New CDK or runtime functionality still follows the project's reviewed r
 
 | Resource | Ownership rule |
 | --- | --- |
-| Generated HTTP and WebSocket APIs | Framework. Routes and handlers keep their own owners. |
+| HTTP and WebSocket APIs | Implicit gateways are framework-owned. Gateways declared in `apiGateways` are developer-owned by default and honor an explicit `managedBy`. Routes and handlers keep their own owners. |
 | Primary PostgreSQL database | Framework by default. The project supplies database settings and placement. |
 | CDK stacks and their public members | Stacks defined by the installed framework package belong to the framework. Studio also registers the starter's website and RDS stack classes at their canonical source paths. Members inherit their stack's owner. |
 | Framework inputs and services | Studio registers known deployment, local and sign-in settings, the logical CDK environment editor, and services defined by the packaged Compose file. Each project's own files and client environment mappings belong to the project. Database overrides follow the database. |
@@ -255,6 +255,10 @@ basis and source of each decision in `ModeModel.ownership`. If dev and prod assi
 owners to one definition, Studio shows both declarations and protects the shared source until
 they agree. Missing graph evidence also prevents writes. An integration such as Cognito's
 workload user-pool binding has its own evidence and can use a developer-owned stack.
+
+Studio evaluates `apiGateways` with the opened app's installed framework. Older framework
+releases still produce implicit gateways and show **Framework managed** even when the app
+source contains `apiGateways`. A reviewed framework upgrade activates those declarations.
 
 The [write guard](../../../client-app/server/edits/ownership-guard.ts) checks framework-owned
 stack source and declaration tokens. The project can edit tags, display names, descriptions,
