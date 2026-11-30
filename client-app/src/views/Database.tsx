@@ -29,13 +29,13 @@ import {
   Shield,
   Table2,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
 import type { SourceLocation } from "../../shared/model";
 import { editorLink } from "../lookup";
 import { graphqlWorkspaceApi } from "../graphql-workspace-api";
-import { ApiError, call } from "../http";
+import { call } from "../http";
 import type {
   DatabaseContractImpact,
   DatabaseObservation,
@@ -45,42 +45,30 @@ import type {
   DatabaseSaveResult,
 } from "../../shared/database-workbench";
 import { DatabaseSession } from "../database-session";
-import { DatabaseDiagram, type SchemaSelection } from "./DatabaseDiagram";
+import { useDatabaseWorkbench } from "../database-workbench-query";
+import type { SchemaSelection } from "./DatabaseDiagram";
 import { PrismaEditor, type PrismaEditorHandle } from "./PrismaEditor";
-import { PrismaAccessInspector, accessSelectionAt, type AccessSelection } from "./PrismaAccessInspector";
+import { PrismaAccessInspector, accessSelectionAt, type AccessSelection, type PrismaAccessInspectorProps } from "./PrismaAccessInspector";
 import { PrismaAccessPopup } from "./PrismaAccessPopup";
 
 /** Where the framework's GraphQL API lives: the one workload that enforces contract.prisma's rules. */
 import { Select } from "../ui/FormControls";
 import { FIELD_ACCESS_SHORTCUT, type FieldAccessAnchor } from "./access-presentation";
-import { readClientAccess, registerAccessModules } from "aws-studio/database/client-access";
+import { readEditorAccess, registerAccessModules } from "aws-studio/database/client-access";
 import { accessDiagnostics } from "./prisma-access-language";
-import { DatabaseHistory } from "./DatabaseHistory";
-import { DatabaseEvidence } from "./DatabaseEvidence";
 
 import { useStudio } from "../studio";
-import { DatabaseSql } from "./DatabaseSql";
 import { DataRetention } from "./DataRetention";
 import { NavigationStrip, navigationItemClasses } from "./NavigationStrip";
 import { contractPrimaryClasses, contractStageNames } from "./graphql/GraphQLContractWorkflow";
 
+const DatabaseDiagram = lazy(() => import("./DatabaseDiagram").then(module => ({ default: module.DatabaseDiagram })));
+const DatabaseHistory = lazy(() => import("./DatabaseHistory").then(module => ({ default: module.DatabaseHistory })));
+const DatabaseEvidence = lazy(() => import("./DatabaseEvidence").then(module => ({ default: module.DatabaseEvidence })));
+const DatabaseSql = lazy(() => import("./DatabaseSql").then(module => ({ default: module.DatabaseSql })));
+
 const basePath = "/database/workbench";
 export const databaseApi = {
-  load: async (signal?: AbortSignal) => {
-    const result = await call<DatabaseWorkbench>(basePath, undefined, signal);
-    if (
-      typeof result.source !== "string" ||
-      typeof result.revision !== "string" ||
-      !result.validation ||
-      !result.capabilities ||
-      !Array.isArray(result.targets)
-    )
-      throw new ApiError(
-        409,
-        "The running server does not support this database workbench. Restart npm run studio in this checkout, then retry. Your draft is preserved.",
-      );
-    return result;
-  },
   validate: (source: string, signal?: AbortSignal) =>
     call<DatabaseValidation>(`${basePath}/validate`, { source }, signal),
   review: (source: string, expectedRevision: string) =>
@@ -113,46 +101,60 @@ function AccessPolicyChanges({ changes }: { readonly changes: DatabaseContractIm
   );
 }
 
+function WorkbenchAccessInspector({ repositoryRoot, ...props }: PrismaAccessInspectorProps & { readonly repositoryRoot: string }) {
+  // The popup uses the same cached mapping as the GraphQL workspace.
+  const workspace = useQuery({ queryKey: ["graphql-workspace", repositoryRoot], queryFn: ({ signal }) => graphqlWorkspaceApi.load(signal), retry: false });
+  return <PrismaAccessInspector {...props} exposure={workspace.isPending
+    ? { status: "loading" }
+    : workspace.data?.schema.tableTypes
+      ? { status: "available", typesByModel: workspace.data.schema.tableTypes }
+      : { status: "unavailable" }} />;
+}
+
 export function Database() {
-  const { snapshot, selected, toast, toasts, dismissToast, mode: sourceMode } = useStudio();
+  const { snapshot, selected, toast, toasts, dismissToast, live, mode: sourceMode } = useStudio();
   const applicationDatabase = snapshot.models[sourceMode].managedDatabase;
   const queryClient = useQueryClient();
   const impactKey = ["database-contract-impact", snapshot.repositoryRoot] as const;
   const impact = useQuery<NonNullable<DatabaseSaveResult["contractImpact"]>>({ queryKey: impactKey, queryFn: skipToken });
-  // Cache saved source above the route; drafts and editor history stay in their
-  // guarded session. Returning renders cached source while checking for changes.
-  const saved = useQuery({
-    queryKey: ["database-workbench", snapshot.repositoryRoot],
-    queryFn: ({ signal }) => databaseApi.load(signal),
-    retry: false,
-    staleTime: 0,
-    // Every accepted read also rechecks history/targets, even with identical text.
-    structuralSharing: false,
-    refetchOnWindowFocus: "always",
-  });
-  // Drafts read contract.prisma with the repository's access policy module (Access Graph guards and permissions).
-  const accessModules = saved.data?.accessModules;
-  registerAccessModules(accessModules);
-  const [session] = useState(() => {
-    const session = new DatabaseSession(databaseApi);
-    if (saved.data) session.sync(saved.data);
-    return session;
-  });
-  const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
-  const loadingError = saved.error?.message;
-  const load = saved.refetch;
-  useLayoutEffect(() => {
-    if (saved.data) session.sync(saved.data);
-  }, [saved.data, session]);
   const pathname = useLocation({ select: location => location.pathname });
   const hash = useLocation({ select: location => location.hash });
   const tab = pathname === "/database/history" ? "history"
     : pathname === "/database/status" || hash === "status" ? "database"
     : pathname === "/database/sql" ? "sql"
     : pathname === "/database/retention" ? "retention" : "schema";
+  const saved = useDatabaseWorkbench(snapshot.repositoryRoot, {
+    statusActive: tab === "database", snapshotRevision: snapshot.revision,
+    snapshotSourceHash: snapshot.schema.hash, reconnectRevision: live.reconnectRevision,
+  });
+  const [lastEvidence, setLastEvidence] = useState<DatabaseWorkbench | undefined>(saved.evidence);
+  const statusEvidence = saved.evidence ?? lastEvidence;
+  const statusReady = tab === "database" && !!saved.evidence;
+  useLayoutEffect(() => { if (saved.evidence) setLastEvidence(saved.evidence); }, [saved.evidence]);
+  // Drafts read contract.prisma with the repository's access policy module (Access Graph guards and permissions).
+  const accessModules = saved.data?.accessModules;
+  registerAccessModules(accessModules);
+  const [session] = useState(() => {
+    const session = new DatabaseSession(databaseApi);
+    if (saved.data) session.sync(saved.data, saved.evidence);
+    return session;
+  });
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+  const loadingError = saved.error?.message;
+  const load = saved.refetch;
+  const refreshAfterChange = saved.refreshAfterChange;
+  useLayoutEffect(() => {
+    if (saved.data) session.sync(saved.data, saved.evidence);
+  }, [saved.data, saved.evidence, session]);
+  const [visitedTabs, setVisitedTabs] = useState(() => new Set([tab]));
+  useEffect(() => setVisitedTabs(visited => visited.has(tab) ? visited : new Set([...visited, tab])), [tab]);
+  const schemaVisited = tab === "schema" || visitedTabs.has("schema");
   const navigate = useNavigate();
   useEffect(() => { if (hash === "status") void navigate({ to: "/database/status", search: true, hash: "", replace: true }); }, [hash, navigate]);
   const [mode, setMode] = useState<"split" | "source" | "diagram">("source");
+  const diagramVisible = tab === "schema" && mode !== "source";
+  const [diagramVisited, setDiagramVisited] = useState(false);
+  useEffect(() => { if (diagramVisible) setDiagramVisited(true); }, [diagramVisible]);
   const [interactiveAccess, setInteractiveAccess] = useState(() => {
     try { return localStorage.getItem("studio.prisma.access-display") !== "comments"; }
     catch { return true; }
@@ -180,18 +182,6 @@ export function Database() {
   const split = useRef<HTMLDivElement>(null);
   const sourceNow = useRef(state.source);
   sourceNow.current = state.source;
-  const loadedRevision = useRef(snapshot.revision);
-  useEffect(() => {
-    if (loadedRevision.current === snapshot.revision) return;
-    loadedRevision.current = snapshot.revision;
-    void load();
-  }, [snapshot.revision, load]);
-  useEffect(() => {
-    // Private connections and migration files can change without changing the graph.
-    const onFocus = () => void load();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [load]);
   useEffect(() => {
     if (!state.baseline || state.validationVersion === state.version || state.busy) return;
     const timer = window.setTimeout(() => void session.validate(), 650);
@@ -285,17 +275,18 @@ export function Database() {
       setFormatting(false);
     }
   };
-  const revealSource = (from: number, to: number) => {
+  const revealSource = useCallback((from: number, to: number) => {
     if (mode === "diagram") {
       setMode("split");
       window.requestAnimationFrame(() => editor.current?.reveal(from, to));
     } else editor.current?.reveal(from, to);
-  };
-  const locate = (source: SourceLocation) => {
+  }, [mode]);
+  const locate = useCallback((source: SourceLocation) => {
     if (session.currentValid) revealSource(source.start, source.end);
-  };
+  }, [session, revealSource]);
   const cursorChanged = (position: { from: number; to: number; line: number; column: number }) => {
-    setCursor({ line: position.line, column: position.column });
+    setCursor(previous => previous.line === position.line && previous.column === position.column
+      ? previous : { line: position.line, column: position.column });
     if (!session.currentValid) return;
     const schema = session.getSnapshot().diagram;
     const table = schema?.tables.find(
@@ -308,27 +299,32 @@ export function Database() {
     const relation = schema?.relations.find(
       (item) => position.from >= item.source.start && position.from <= item.source.end,
     );
-    setSelection({ table: table.id, field: field?.name, relation: relation?.id });
+    setSelection(previous => previous?.table === table.id && previous.field === field?.name && previous.relation === relation?.id
+      ? previous : { table: table.id, field: field?.name, relation: relation?.id });
   };
-  const parsedAccess = useMemo(() => readClientAccess(state.source, accessModules), [state.source, accessModules]);
+  const readAccess = useMemo(() => {
+    const documents = new Map<string, ReturnType<typeof readEditorAccess>>();
+    return (source: string) => {
+      const document = documents.get(source);
+      if (document) return document;
+      const next = readEditorAccess(source, accessModules);
+      // The editor may normalize line endings and the diagram may retain a last-valid draft.
+      if (documents.size === 3) documents.delete(documents.keys().next().value!);
+      documents.set(source, next);
+      return next;
+    };
+  }, [accessModules]);
+  const accessDocument = useMemo(() => schemaVisited && state.baseline ? readAccess(state.source) : undefined,
+    [schemaVisited, state.baseline, state.source, readAccess]);
+  const parsedAccess = accessDocument?.parsed;
   // Access problems underline their exact column as you type; a validation reports them too.
-  const liveAccessDiagnostics = useMemo(() => accessDiagnostics(state.source, parsedAccess.problems), [state.source, parsedAccess]);
-  const symbols = useMemo(() => [
+  const liveAccessDiagnostics = useMemo(() => parsedAccess && accessDiagnostics(state.source, parsedAccess.problems), [state.source, parsedAccess]);
+  const symbols = useMemo(() => !parsedAccess ? [] : [
     ...Object.entries(parsedAccess.index.models),
     ...Object.entries(parsedAccess.index.enums),
   ].sort(([a], [b]) => a.localeCompare(b)), [parsedAccess]);
-  const activeSymbol = symbols.find(([name, entry]) => cursor.line === parsedAccess.graph.provenance.models[name]?.line || cursor.line >= entry.line && cursor.line <= entry.end)?.[0] ?? "";
-  // What the rules govern, and what they do not: operations whose executed
-  // authorization consulted a model, and workloads that reach the database
-  // directly (only the GraphQL API enforces contract.prisma's rules).
-  // Permission names are API surface: client operations read them as _access.can.<name>.
-  // Same key as the GraphQL view, so both share one inventory and its invalidation.
-  const graphqlWorkspace = useQuery({ queryKey: ["graphql-workspace", snapshot.repositoryRoot], queryFn: ({ signal }) => graphqlWorkspaceApi.load(signal), retry: false });
-  const clientQueries = useMemo(() => ({
-    status: graphqlWorkspace.isPending ? "loading" as const : graphqlWorkspace.isError || !graphqlWorkspace.data || graphqlWorkspace.data.client.status === "invalid" ? "unavailable" as const : graphqlWorkspace.data.client.status === "missing" ? "missing" as const : "available" as const,
-    documents: (graphqlWorkspace.data?.client.documents ?? []).map(({ name, kind, file, line, selections }) => ({ name, kind, file, line, selections })),
-    link: (file: string, line: number) => editorLink(snapshot.repositoryRoot, { file, line, column: 1, start: 0, end: 0 }),
-  }), [snapshot.repositoryRoot, graphqlWorkspace.isPending, graphqlWorkspace.isError, graphqlWorkspace.data]);
+  const activeSymbol = useMemo(() => symbols.find(([name, entry]) => cursor.line === parsedAccess?.graph.provenance.models[name]?.line ||
+    cursor.line >= entry.line && cursor.line <= entry.end)?.[0] ?? "", [symbols, parsedAccess, cursor.line]);
   const closeAccess = () => {
     setAccess(undefined);
     window.requestAnimationFrame(() => access?.restore());
@@ -351,14 +347,21 @@ export function Database() {
     while (top > 1 && /^\s*\/\//.test(editor.current?.line(top - 1)?.text ?? "")) top--;
     return top;
   };
-  const elementAnchor = (element: Element): FieldAccessAnchor => {
+  const elementAnchor = useCallback((element: Element): FieldAccessAnchor => {
     const { left, top, bottom } = element.getBoundingClientRect();
     return { left, top, bottom, element };
-  };
-  const inspectAt = (line: number, anchor: FieldAccessAnchor, restore: () => void) => {
+  }, []);
+  const inspectAt = useCallback((line: number, anchor: FieldAccessAnchor, restore: () => void) => {
+    if (!parsedAccess) return false;
     setAccess({ anchor, selection: accessSelectionAt(state.source.split("\n"), parsedAccess, line), line, restore });
     return true;
-  };
+  }, [state.source, parsedAccess]);
+  const inspectDiagramField = useCallback((line: number, element: HTMLElement) => {
+    inspectAt(line, elementAnchor(element), () => {
+      if (element.isConnected && element.getClientRects().length) element.focus();
+      else editor.current?.focus();
+    });
+  }, [elementAnchor, inspectAt]);
   const editAccessSource = (line: number, offset?: number) => {
     setAccess(undefined);
     if (mode === "diagram") setMode("split");
@@ -378,7 +381,7 @@ export function Database() {
       void queryClient.invalidateQueries({ queryKey: ["graphql-chain", snapshot.repositoryRoot] });
       void queryClient.invalidateQueries({ queryKey: ["graphql-workspace", snapshot.repositoryRoot] });
       toast(result.message, result.refresh === "complete" ? "plain" : "refuse");
-      void load();
+      void refreshAfterChange();
     }
   };
   const validationCurrent = state.validationVersion === state.version;
@@ -553,27 +556,24 @@ export function Database() {
     </div>
   );
   const selectedAccess = access?.selection;
-  const declaration = selectedAccess?.kind === "enum" ? parsedAccess.index.enums[selectedAccess.name] : selectedAccess && parsedAccess.index.models[selectedAccess.name];
+  const declaration = selectedAccess?.kind === "enum" ? parsedAccess?.index.enums[selectedAccess.name] : selectedAccess && parsedAccess?.index.models[selectedAccess.name];
   const currentLine = declaration && selectedAccess?.member
     ? ("values" in declaration ? declaration.values : declaration.fields)[selectedAccess.member]
     : declaration?.line;
-  const popup = access && tab === "schema" ? (
+  const popup = access && tab === "schema" && accessDocument ? (
     <PrismaAccessPopup anchor={access.anchor} matrix={selectedAccess?.kind === "enum"} onClose={closeAccess}
       label={selectedAccess ? `Access for ${[selectedAccess.name, selectedAccess.member].filter(Boolean).join(".")}` : "Prisma access"}>
-      <PrismaAccessInspector
+      <WorkbenchAccessInspector
+        repositoryRoot={snapshot.repositoryRoot}
         source={state.source}
-        parsed={parsedAccess}
+        parsed={accessDocument.parsed}
+        directives={accessDocument.directives}
         line={currentLine ?? access.line}
         activeLine={currentLine && selectedAccess ? currentLine + access.line - selectedAccess.line : undefined}
         modules={accessModules}
         onApplySource={state.busy ? undefined : (next) => {
           if (sourceNow.current === state.source) editor.current?.replaceDocument(next);
         }}
-        exposure={graphqlWorkspace.isPending
-          ? { status: "loading" }
-          : graphqlWorkspace.data?.schema.tableTypes
-            ? { status: "available", typesByModel: graphqlWorkspace.data.schema.tableTypes }
-            : { status: "unavailable" }}
         policyModuleHref={accessModules ? editorLink(snapshot.repositoryRoot, {
           file: "packages/database/prisma/access/index.ts", line: 1, column: 1, start: 0, end: 0,
         }) : undefined}
@@ -811,7 +811,7 @@ export function Database() {
           ) : null
         ) : (
           <>
-            <section
+            {schemaVisited ? <section
               hidden={tab !== "schema"}
               data-ui="workbench-schema"
               className="min-w-0 [&:not([hidden])]:flex [&:not([hidden])]:flex-[1_0_auto] [&:not([hidden])]:flex-col group-[:fullscreen]/workbench:min-h-0 group-[:fullscreen]/workbench:[&:not([hidden])]:flex-1"
@@ -879,6 +879,7 @@ export function Database() {
                     readOnly={!!state.busy}
                     interactiveAccess={interactiveAccess}
                     accessModules={accessModules}
+                    readAccess={readAccess}
                     validatedSource={validationCurrent && valid ? state.source : undefined}
                     onSave={() => void session.review()}
                     onFormat={() => void format()}
@@ -961,24 +962,23 @@ export function Database() {
                     </div>
                     {mode === "diagram" ? sourceActions : null}
                   </header>
-                  {state.diagram ? (
-                    <DatabaseDiagram
-                      schema={state.diagram}
-                      source={state.diagramSource}
-                      selection={selection}
-                      onSelect={setSelection}
-                      onLocate={locate}
-                      retained={!valid}
-                      onFieldAccess={(line, element) =>
-                        inspectAt(line, elementAnchor(element), () => {
-                          if (element.isConnected && element.getClientRects().length) element.focus();
-                          else editor.current?.focus();
-                        })
-                      }
-                    />
-                  ) : (
-                    <p data-ui="empty">Validate a model to see its diagram.</p>
-                  )}
+                  {diagramVisible || diagramVisited ? (
+                    state.diagram ? (
+                      <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening schema diagram…</p>}>
+                        <DatabaseDiagram
+                          schema={state.diagram}
+                          source={state.diagramSource}
+                          readAccess={readAccess}
+                          active={diagramVisible}
+                          selection={selection}
+                          onSelect={setSelection}
+                          onLocate={locate}
+                          retained={!valid}
+                          onFieldAccess={inspectDiagramField}
+                        />
+                      </Suspense>
+                    ) : <p data-ui="empty">Validate a model to see its diagram.</p>
+                  ) : null}
                 </section>
               </div>
               {popup}
@@ -1011,39 +1011,51 @@ export function Database() {
                 </section>
               ) : null}
 
-            </section>
-            <section hidden={tab !== "history"}>
-              <DatabaseHistory
-                mode={sourceMode}
-                observation={state.observation}
-                snapshotRevision={snapshot.revision}
-                active={tab === "history"}
-                saved={state.baseline}
-                draft={state.source}
-                draftValidation={valid ? state.validation : undefined}
-                dirty={session.dirty}
-                onInstalled={() => {
-                  session.invalidateObservation();
-                  void load();
-                }}
-              />
-            </section>
-            <section hidden={tab !== "database"}>
-              <DatabaseEvidence
-                active={tab === "database"}
-                workbench={state.latest ?? state.baseline}
-                session={session}
-                observation={state.observation}
-                dirty={session.dirty}
-                onRefresh={() => void load()}
-              />
-            </section>
+            </section> : null}
+            {tab === "history" || visitedTabs.has("history") ? <section hidden={tab !== "history"}>
+              <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening migration history…</p>}>
+                <DatabaseHistory
+                  mode={sourceMode}
+                  observation={state.observation}
+                  snapshotRevision={snapshot.revision}
+                  active={tab === "history"}
+                  saved={state.baseline}
+                  draft={state.source}
+                  draftValidation={valid ? state.validation : undefined}
+                  dirty={session.dirty}
+                  onInstalled={() => {
+                    session.invalidateObservation();
+                    void refreshAfterChange();
+                  }}
+                />
+              </Suspense>
+            </section> : null}
+            {statusEvidence ? <section hidden={!statusReady}>
+              <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening database status…</p>}>
+                <DatabaseEvidence
+                  active={statusReady}
+                  workbench={statusEvidence}
+                  session={session}
+                  observation={state.observation}
+                  dirty={session.dirty}
+                  onRefresh={() => void load()}
+                />
+              </Suspense>
+            </section> : null}
+            {tab === "database" && (saved.evidenceError || !statusReady) ? (
+              saved.evidenceError ? <div role="alert" className={workbenchNoticeClasses("warning")}>
+                {saved.evidenceError.message}{" "}
+                <button className={buttonClasses({ variant: "link" })} onClick={() => void load()}>Retry loading database status</button>
+              </div> : <p role="status" className={workbenchEmptyClasses}>Loading database status…</p>
+            ) : null}
           </>
         )}
-        <section hidden={tab !== "sql"}>
-          <DatabaseSql active={tab === "sql"} mode={sourceMode} />
-        </section>
-        {tab === "retention" ? <DataRetention kind="database" /> : null}
+        {tab === "sql" || visitedTabs.has("sql") ? <section hidden={tab !== "sql"}>
+          <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening saved SQL…</p>}>
+            <DatabaseSql active={tab === "sql"} mode={sourceMode} />
+          </Suspense>
+        </section> : null}
+        {tab === "retention" ? <DataRetention kind="database" requestedMode={hash === "production" ? "prod" : undefined} /> : null}
       </div>
       {state.review ? (
         <WorkbenchDialog

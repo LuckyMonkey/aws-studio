@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import type { ModelResource, SourceLocation } from "../../shared/model";
+import type { ModelResource, SourceIndex, SourceLocation } from "../../shared/model";
 import type { CatalogEntrySource } from "./catalog";
+import { applicationDatabaseFactoryCall } from "./factories";
 import { lineAndColumn, parse } from "./syntax";
 
 /** Every constructor reference reachable through the CDK entry point's local runtime imports,
@@ -11,6 +12,7 @@ import { lineAndColumn, parse } from "./syntax";
 export interface ConstructorSites {
   readonly complete: boolean;
   readonly constructors: ReadonlyMap<string, readonly SourceLocation[]>;
+  readonly applicationDatabaseFactory?: NonNullable<SourceIndex["applicationDatabaseFactory"]>;
 }
 
 /** Conditions and function calls are not executed: a reference is source evidence only. */
@@ -87,7 +89,20 @@ export function readConstructorSites(repositoryRoot: string): ConstructorSites {
     return undefined;
   };
   const constructors = new Map<string, SourceLocation[]>();
+  const compositionPath = path.resolve(repositoryRoot, "cdk-app/lib/application.ts");
+  const composition = files.get(compositionPath);
+  let factorySource: SourceLocation | undefined;
   for (const [file, source] of files) {
+    // Installed factories have their own constructors. Only a call reachable
+    // from the application's CDK entry point counts as application wiring.
+    const relative = path.relative(repositoryRoot, file).replaceAll("\\", "/");
+    if (!factorySource && relative.startsWith("cdk-app/")) {
+      const factory = applicationDatabaseFactoryCall(source);
+      if (factory) {
+        const start = factory.getStart(source);
+        factorySource = { file: relative, ...lineAndColumn(source, start), start, end: factory.end };
+      }
+    }
     const walk = (node: ts.Node): void => {
       if (ts.isNewExpression(node)) {
         let identity: string | undefined;
@@ -107,7 +122,13 @@ export function readConstructorSites(repositoryRoot: string): ConstructorSites {
     };
     walk(source);
   }
-  return { complete, constructors };
+  return {
+    complete, constructors,
+    applicationDatabaseFactory: factorySource ? { status: "referenced", source: factorySource } : {
+      status: complete && composition ? "missing" : "unknown",
+      ...(composition ? { source: { file: "cdk-app/lib/application.ts", line: 1, column: 1, start: 0, end: 0 } } : {}),
+    },
+  };
 }
 
 /** Whether the CDK app constructs each catalog stack, from one read of its constructor sites. */

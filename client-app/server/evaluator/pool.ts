@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Mode, ModeModel } from "../../shared/model";
+import { databaseSettingsPreview, type DatabaseSettingsRequest, type PreviewDatabaseInputs } from "../database-settings-preview";
 import { resolveDeployOutcomes } from "../inputs";
 import type { PreflightRequest, PreflightResult } from "../model/preflight";
 import { failedModel } from "../model/project";
@@ -59,6 +60,7 @@ class Evaluator {
   private nextId = 1;
   readonly model: Promise<ModeModel>;
   inputs = EMPTY_INPUT_METADATA;
+  previewDatabaseInputs?: PreviewDatabaseInputs;
 
   constructor(
     readonly mode: Mode,
@@ -98,7 +100,7 @@ class Evaluator {
         child.kill();
       }, LOAD_TIMEOUT_MS);
       let negotiated = false;
-      child.on("message", (message: { type?: string; id?: number; model?: ModeModel; result?: PreflightResult; inputs?: InputMetadata; conditions?: import("aws-studio/config").DeployCondition[] }) => {
+      child.on("message", (message: { type?: string; id?: number; model?: ModeModel; result?: PreflightResult; inputs?: InputMetadata; conditions?: import("aws-studio/config").DeployCondition[]; database?: DatabaseSettingsRequest }) => {
         if (!negotiated) {
           try {
             assertProjectHello(message, runtime.version);
@@ -111,7 +113,12 @@ class Evaluator {
             void this.dispose();
           }
         } else if (message.type === "conditions" && message.conditions) {
-          try { child.send({ type: "conditions", outcomes: resolveDeployOutcomes(conditionInputRoot, message.conditions) }); }
+          try {
+            const databaseRequest = mode === "prod" ? message.database : undefined;
+            if (databaseRequest) this.previewDatabaseInputs = text => databaseSettingsPreview(conditionInputRoot, repositoryRoot, databaseRequest, text);
+            const databasePreview = databaseRequest ? databaseSettingsPreview(conditionInputRoot, repositoryRoot, databaseRequest) : undefined;
+            child.send({ type: "conditions", outcomes: resolveDeployOutcomes(conditionInputRoot, message.conditions), databasePreview });
+          }
           catch (error) { child.send({ type: "conditions", error: error instanceof Error ? error.message : "Unable to resolve deployment conditions." }); }
         } else if (message.type === "model" && message.model) {
           this.inputs = message.inputs ?? EMPTY_INPUT_METADATA;
@@ -184,6 +191,7 @@ export interface Evaluation {
   readonly prod: ModeModel;
   readonly preflight: (request: PreflightRequest) => Promise<{ readonly dev: PreflightResult; readonly prod: PreflightResult }>;
   readonly inputMetadata?: Readonly<Record<Mode, InputMetadata>>;
+  readonly previewDatabaseInputs?: PreviewDatabaseInputs;
 }
 
 /** Starts a dev and a prod evaluator and waits for both models. */
@@ -217,6 +225,7 @@ export class EvaluatorPool {
       dev: withCatalogContext(dev, prod),
       prod: withCatalogContext(prod, dev),
       inputMetadata: { dev: pair.dev.inputs, prod: pair.prod.inputs },
+      previewDatabaseInputs: pair.prod instanceof Evaluator ? pair.prod.previewDatabaseInputs : undefined,
       preflight: async (request) => {
         const [devResult, prodResult] = await Promise.all([pair.dev.preflight(request), pair.prod.preflight(request)]);
         return { dev: devResult, prod: prodResult };

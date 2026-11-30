@@ -1,4 +1,5 @@
-import { resolveDatabaseSettings } from "aws-studio/config/database";
+import { DATABASE_SETTING_INPUTS, resolveDatabaseSettings } from "aws-studio/config/database";
+import { FRAMEWORK_INPUT_GROUPS, type DeploymentInputDetails, type DeploymentInputEntry } from "../../shared/deployment-inputs";
 import type { ModelEdge, ModelResource, NetworkModel } from "../../shared/model";
 import type { ManagedDatabaseModel } from "../../shared/managed-database";
 import { location } from "./support/scenarios";
@@ -81,8 +82,16 @@ test("one application database keeps its connections and linked infrastructure i
   await page.keyboard.press("Enter");
   await expect(panel.getByRole("heading", { name: "Application database", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/select=database%3Aapplication$/);
-  await expect(panel.getByRole("region", { name: "Environments" })).toContainText("Local PostgreSQL");
-  await expect(panel.getByRole("region", { name: "Environments" })).toContainText("Amazon RDS");
+  const implementations = panel.getByRole("region", { name: "Environments" });
+  await expect(implementations).toContainText("Local PostgreSQL");
+  await expect(implementations).toContainText("Amazon RDS");
+  await expect(implementations.locator('[data-slot="database-environment"] [data-entity-icon]')).toHaveCount(0);
+  await expect(implementations.getByRole("link", { name: "View schema" })).toBeVisible();
+  await implementations.getByText("Local storage", { exact: true }).click();
+  await expect(implementations.getByText("postgres_data", { exact: true })).toBeVisible();
+  const production = panel.getByRole("region", { name: "Production RDS" });
+  await production.getByText("Proxy and connections", { exact: true }).click();
+  await expect(production.locator('[data-slot="database-paths"]')).toContainText("Migrations connect directly to the writer");
   const infrastructure = panel.locator("summary").filter({ hasText: /^Infrastructure$/ });
   await infrastructure.focus();
   await page.keyboard.press("Enter");
@@ -116,6 +125,33 @@ test("legacy managed database links reuse the canonical inspector on a narrow ma
   }
 });
 
+test("database retention reviews the production policy from the development inspector", async ({ page, studio }) => {
+  withDatabase(studio);
+  studio.reply("POST", "/api/stateful-resources/retention/plan", route => route.fulfill({ json: {
+    planId: "database-inspector-retention", expiresAt: "2099-01-01T00:00:00Z",
+    effects: ["Deploy the reviewed source before production teardown."],
+    changes: [{ file: "framework-config/deployment/stateful-resources.ts", diff: { unified: "+ prod.database.retention = retain" } }],
+  } }));
+  await studio.goto(`/?select=${encodeURIComponent(databaseNode)}`);
+  await page.getByRole("group", { name: "Source environment" }).getByRole("button", { name: "Development", exact: true }).click();
+  const production = page.getByRole("complementary", { name: "Inspector" }).getByRole("region", { name: "Production RDS" });
+  const retention = production.getByRole("combobox", { name: "Production database retention" });
+  await expect(retention).toBeEnabled();
+  await expect(production.getByRole("link", { name: "Database recovery" })).toHaveAttribute("href", "/database/retention#production");
+  await retention.selectOption("retain");
+  await expect(page.getByRole("dialog", { name: "Review lifecycle source" })).toBeVisible();
+  expect(studio.requests.find(request => request.path === "/api/stateful-resources/retention/plan")?.body).toMatchObject({
+    kind: "database", mode: "prod", retention: "retain",
+  });
+  expect(studio.requests.filter(request => request.path.startsWith("/api/stateful-resources/")).every(request =>
+    request.path === "/api/stateful-resources/source?mode=prod" || request.path === "/api/stateful-resources/retention/plan",
+  )).toBe(true);
+  await page.getByRole("dialog", { name: "Review lifecycle source" }).getByRole("button", { name: "Cancel", exact: true }).click();
+  await production.getByRole("link", { name: "Database recovery" }).click();
+  await expect(page).toHaveURL(/\/database\/retention#production$/);
+  await expect(page.getByRole("heading", { name: "When the deployment is deleted", exact: true })).toBeVisible();
+});
+
 test("a mode without a database declaration can still inspect its local service", async ({ page, studio }) => {
   withDatabase(studio);
   Object.assign(studio.response.snapshot.models.dev, { managedDatabase: undefined });
@@ -123,4 +159,155 @@ test("a mode without a database declaration can still inspect its local service"
   const panel = page.getByRole("complementary", { name: "Inspector" });
   await expect(panel.getByRole("heading", { name: "Local PostgreSQL", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/select=local%3Apostgres$/);
+});
+
+test("database recovery offers only retained writers as reference candidates", async ({ page, studio }) => {
+  withDatabase(studio);
+  studio.reply("GET", "/api/deploy/teardown", route => route.fulfill({ json: { ok: true, value: { remains: [] } } }));
+  studio.reply("POST", "/api/stateful-resources/inventory", route => route.fulfill({ json: {
+    account: "123456789012",
+    region: "us-east-1",
+    ledgers: [{
+      deployment: "browser-prod",
+      mode: "prod",
+      observations: [{
+        createdAt: "2026-11-28T12:00:00Z",
+        phase: "teardown-completed",
+        resources: [
+          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "snapshot-source", databaseResourceId: "db-OLDWRITER" },
+        ],
+      }, {
+        createdAt: "2026-11-29T12:00:00Z",
+        phase: "teardown-completed",
+        resources: [
+          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "retained-writer", databaseResourceId: "db-WRITER" },
+          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Snapshot", physicalId: "snapshot-source" },
+          { stack: "browser-prod-RdsStack", logicalId: "ReadReplica156A09E4", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "retained-replica" },
+        ],
+      }],
+    }],
+  } }));
+  await studio.goto("/database/retention#production");
+  const recovery = page.getByRole("region", { name: "Retained resource references" });
+  await recovery.getByText("Inspect deployed protection", { exact: true }).click();
+  await recovery.getByRole("combobox", { name: "Lifecycle destination" }).selectOption("browser-prod");
+  await recovery.getByRole("button", { name: "Inspect deployed protection and inventory" }).click();
+  await recovery.getByText("Advanced retained-resource recovery", { exact: true }).click();
+  await expect(recovery.getByRole("button", { name: "retained-writer", exact: true })).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "snapshot-source", exact: true })).toHaveCount(0);
+  await expect(recovery.getByRole("button", { name: "retained-replica", exact: true })).toHaveCount(0);
+  await recovery.getByText("Snapshots and advanced database resources", { exact: true }).click();
+  await expect(recovery.getByText(/Final snapshot policy · snapshot-source/)).toBeVisible();
+  await expect(recovery.getByText(/Read replica · retained-replica/)).toBeVisible();
+});
+
+test("database input mappings stage symbolic production sources with literal fallbacks", async ({ page, studio }) => {
+  withDatabase(studio);
+  const sizing = "resource:sizing.productionClass";
+  for (const model of Object.values(studio.response.snapshot.models)) {
+    Object.assign(model, { managedDatabase: { ...declaration, provisioning: "framework", authored: { instanceClass: "db.t3.micro" }, settingsInputs: {} }, resources: [
+      ...model.resources,
+      { id: FRAMEWORK_INPUT_GROUPS.database.id, kind: "group", path: [FRAMEWORK_INPUT_GROUPS.database.title], absent: false, frameworkInput: "database" },
+      { id: sizing, kind: "input", path: ["sizing", "productionClass"], absent: model.mode === "dev", fromEnv: "PRODUCTION_DB_CLASS" },
+      { id: "resource:sizing.dev", kind: "input", path: ["sizing", "dev"], absent: model.mode === "prod", fromEnv: "DEV_CLASS" },
+      { id: "resource:sizing.secret", kind: "secret", path: ["sizing", "secret"], absent: false, fromEnv: "DB_TOKEN" },
+    ] });
+  }
+  await studio.goto(`/?select=${encodeURIComponent(databaseNode)}`);
+  const panel = page.getByRole("complementary", { name: "Inspector" });
+  await panel.getByRole("button", { name: "Database parameters", exact: true }).click();
+  const section = panel.locator('[data-slot="database-setting-inputs"]');
+  await section.locator("summary").click();
+  await section.getByRole("combobox", { name: "Add input mapping" }).selectOption("instanceClass");
+  const inputs = section.getByRole("combobox", { name: "Public input" });
+  await expect(inputs.getByRole("option", { name: "sizing.dev", exact: true })).toHaveCount(0);
+  await expect(inputs.getByRole("option", { name: "sizing.secret", exact: true })).toHaveCount(0);
+  await inputs.selectOption(sizing);
+  await expect(section.getByRole("combobox", { name: "Instance class input" })).toHaveValue(sizing);
+  await expect(panel.getByRole("textbox", { name: "Instance class", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Review Changes", exact: true }).click();
+  await expect.poll(() => studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({
+    edits: [{ kind: "database", database: "application", settings: { instanceClass: "db.t3.micro" }, settingsInputs: { instanceClass: sizing } }],
+  });
+});
+
+test("RDS keeps inline fallback editable and links its parameter group and exact CDK override", async ({ page, studio }) => {
+  withDatabase(studio);
+  const input = "resource:sizing.productionClass";
+  const name = DATABASE_SETTING_INPUTS.instanceClass;
+  const file = (mode: "dev" | "prod") => `cdk-app/.env.${mode}`;
+  const entry = (mode: "dev" | "prod"): DeploymentInputEntry => ({
+    name,
+    status: mode === "prod" ? "configured" : "missing",
+    counterpart: mode === "prod" ? "missing" : "configured",
+    sensitive: false, defaulted: false, targets: [],
+    owner: "database",
+  });
+  for (const model of Object.values(studio.response.snapshot.models)) {
+    const environmentFiles: ModelResource[] = (["dev", "prod"] as const).map(mode => ({
+      id: `envfile:${mode}`, kind: "envFile", path: [file(mode)], absent: mode !== model.mode,
+      deploymentFile: { mode, path: file(mode), template: `${file(mode)}.template`, exists: true, entries: [entry(mode)] },
+    }));
+    Object.assign(model, {
+      managedDatabase: { ...declaration, provisioning: "framework", authored: { instanceClass: "db.t3.micro" }, settingsInputs: { instanceClass: input } },
+      resources: [
+        ...model.resources,
+        { id: FRAMEWORK_INPUT_GROUPS.database.id, kind: "group", path: [FRAMEWORK_INPUT_GROUPS.database.title], absent: model.mode === "dev", frameworkInput: "database" },
+        { id: input, kind: "input", path: ["sizing", "productionClass"], absent: model.mode === "dev" },
+        { id: "envfile:cdk", kind: "envFile", path: ["CDK environment"], absent: false, deploymentFiles: { dev: "envfile:dev", prod: "envfile:prod" } },
+        ...environmentFiles,
+      ],
+    });
+  }
+  studio.reply("GET", "/api/deployment-inputs/details", async (route, url) => {
+    const mode = url.searchParams.get("mode") === "prod" ? "prod" : "dev";
+    const details: DeploymentInputDetails = {
+      file: file(mode), hash: `browser-file-${mode}`,
+      entries: mode === "prod" ? [{ name, value: "db.m7g.large", sensitive: false }] : [],
+    };
+    await route.fulfill({ json: details });
+  });
+  await studio.goto(`/?select=${encodeURIComponent(databaseNode)}`);
+  const panel = page.getByRole("complementary", { name: "Inspector" });
+  const production = panel.getByRole("region", { name: "Production RDS" });
+  await production.getByRole("button", { name: "Database parameters", exact: true }).click();
+  await expect(page).toHaveURL(/select=framework%3Adatabase$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/select=database%3Aapplication$/);
+  await production.getByText("Capacity and storage", { exact: true }).click();
+  const inline = production.getByRole("textbox", { name: "Instance class", exact: true });
+  await expect(inline).toBeEnabled();
+  await expect(inline).toHaveValue("db.t3.micro");
+  const provenance = production.locator('[data-slot="database-setting-source"]');
+  await expect(provenance.getByRole("button", { name: "sizing.productionClass", exact: true })).toBeVisible();
+  await provenance.getByRole("button", { name, exact: true }).click();
+  await expect(page).toHaveURL(/select=envfile%3Acdk$/);
+  await expect(panel.getByRole("textbox", { name: `Value for ${name} in Production`, exact: true })).toBeFocused();
+  expect(studio.requests.some(request => request.method === "POST" && request.path.startsWith("/api/edits/"))).toBe(false);
+});
+
+test("missing production factory appears once on RDS while workload access stays inspectable", async ({ page, studio }) => {
+  withDatabase(studio);
+  const { dev, prod } = studio.response.snapshot.models;
+  for (const model of [dev, prod]) Object.assign(model, { managedDatabase: { ...declaration, provisioning: "framework" } });
+  Object.assign(prod, {
+    readinessIssues: [{
+      code: "database-factory-missing", severity: "error", entity: databaseNode, related: [writerId], blocksDeployment: true,
+      message: "Call createFrameworkDatabase in the application's CDK composition before building its workloads.",
+      source: { ...location, file: "cdk-app/lib/application.ts" },
+    }],
+  });
+  await studio.goto(`/?select=${encodeURIComponent(databaseNode)}`);
+  const panel = page.getByRole("complementary", { name: "Inspector" });
+  const map = page.getByRole("list", { name: "Entities in the landscape" });
+  const workloadWire = map.getByRole("button", { name: /^Connection: HTTP: Fixture handler 0 to Database: Application database,/ });
+  const sourceEnvironments = page.getByRole("group", { name: "Source environment" });
+  for (const mode of ["Development", "Production"]) {
+    await sourceEnvironments.getByRole("button", { name: mode, exact: true }).click();
+    await expect(panel.getByRole("alert").filter({ hasText: "Production database factory is missing" })).toHaveCount(1);
+    await expect(panel.getByRole("link", { name: /Open cdk-app\/lib\/application\.ts/ })).toBeVisible();
+    await expect(workloadWire).toHaveCount(1);
+  }
+  await panel.locator("summary").filter({ hasText: /^Connected workloads/ }).click();
+  await expect(panel.getByRole("button", { name: /Fixture handler 0/ })).toBeVisible();
 });

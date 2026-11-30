@@ -133,7 +133,6 @@ before(async () => {
 beforeEach(() => {
   fullscreenElement = null;
   persisted = workbench(); sourceReviews = []; saves = []; saveGate = undefined; refreshUnavailable = false; contractImpact = undefined;
-  mock.method(database.databaseApi, "load", async () => persisted);
   mock.method(database.databaseApi, "validate", async (text: string) => validate(text));
   mock.method(database.databaseApi, "review", async (text: string, expectedRevision: string) => {
     const validation = validate(text);
@@ -149,9 +148,14 @@ beforeEach(() => {
   });
   mock.method(history.historyApi, "load", async () => ({ revision: "history", sourceHash: persisted.revision, migrations: [], snapshots: [], heads: [], refs: [], issues: [], observedAt: "2026-10-22T12:00:00Z" }));
   mock.method(globalThis, "fetch", async (input: unknown) => {
+    if (String(input) === "/api/database/workbench/source") {
+      const { targets: _targets, authorization: _authorization, emitted: _emitted, ...source } = persisted;
+      return Response.json(source);
+    }
+    if (String(input) === "/api/database/workbench") return Response.json(persisted);
     if (String(input).startsWith("/api/deploy/local")) return Response.json({ project: "fixture", docker: { engine: "running" }, services: [], watch: { running: false }, client: { running: false }, exported: { client: false }, startedBy: "none", restartNeeded: [] });
     if (String(input) === "/api/database/application/operations") return Response.json([]);
-    // The access popup reads client operations to see which permissions are API surface.
+    // The access popup reads the GraphQL mapping after it opens.
     if (String(input).startsWith("/api/graphql/workspace")) return Response.json({ revision: "fixture", schema: { status: "missing", types: [], diagnostics: [] }, client: { status: "missing", documents: [], features: [], diagnostics: [] } });
     throw new Error(`Unexpected workbench request: ${String(input)}`);
   });
@@ -181,8 +185,9 @@ function replaceText(old: string, next: string) {
   const view = editor(), from = view.state.doc.toString().indexOf(old); assert.ok(from >= 0);
   ui.act(() => view.dispatch({ changes: { from, to: from + old.length, insert: next }, annotations: require("@codemirror/commands").isolateHistory.of("full") }));
 }
-function splitSchema() {
+async function splitSchema() {
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Split source and diagram" }));
+  await ui.screen.findByLabelText("Database relationship diagram");
 }
 async function openAccessFor(symbol: string) {
   ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Jump to model or enum" }), { target: { value: symbol } });
@@ -198,7 +203,7 @@ async function openStatus(mode: "dev" | "prod" = "dev") {
 
 test("diagram fields navigate to source and cursor navigation highlights their logical and physical identities", async () => {
   await mount();
-  splitSchema();
+  await splitSchema();
   const view = editor();
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Locate Entry.title" }));
   const selection = view.state.selection.main;
@@ -212,7 +217,7 @@ test("diagram fields navigate to source and cursor navigation highlights their l
 
 test("temporarily invalid drafts retain the labeled last-valid diagram and preserve editor undo", async () => {
   await mount();
-  splitSchema();
+  await splitSchema();
   const content = ui.screen.getByRole("textbox", { name: "Prisma schema source" });
   const view = editor();
   replaceText("title String", "title String?"); await validateDraft();
@@ -288,7 +293,7 @@ test("the source opens an anchored policy popup and review includes policy impac
 test("Ctrl+., a model's scope chip and a diagram field open the inspector at their declaration without editing", async () => {
   persisted = workbench(governedSource);
   await mount();
-  splitSchema();
+  await splitSchema();
   const view = editor();
   ui.act(() => view.dispatch({ selection: { anchor: governedSource.indexOf("title String") } }));
   // Ctrl+. is bound on every platform, so this does not depend on jsdom's platform.
@@ -447,7 +452,7 @@ test("workbench help opens a modal and dismissing it returns focus without chang
 test("keyboard resizing and schema focus modes preserve keyboard focus and the same editor session", async () => {
   await mount(); const view = editor();
   assert.ok(!ui.screen.queryByText("Next: understand database evolution"));
-  splitSchema();
+  await splitSchema();
   const separator = ui.screen.getByRole("separator", { name: "Resize source and diagram" });
   ui.fireEvent.keyDown(separator, { key: "End" }); assert.equal(separator.getAttribute("aria-valuenow"), "75");
   ui.fireEvent.keyDown(separator, { key: "Home" }); assert.equal(separator.getAttribute("aria-valuenow"), "25");
@@ -636,8 +641,9 @@ test("production database exposes pinned destination and billing before separate
   await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog"), null));
   ui.act(() => routed.history.forward());
   await ui.waitFor(() => assert.equal(routed.state.location.pathname, "/database/status"));
+  const checkDestination = await ui.screen.findByRole("button", { name: "Check database task destination" });
   assert.equal(ui.screen.queryByRole("dialog"), null, "returning to Status never reopens a discarded destination review");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Check database task destination" }));
+  ui.fireEvent.click(checkDestination);
   await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
   ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Inspect production" } });
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Start billed read-only task" }));

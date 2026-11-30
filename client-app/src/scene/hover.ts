@@ -271,12 +271,13 @@ export function groupHoverLines(group: ModelResource, model: ModeModel, index: M
   const use = groupUse(group, model.edges);
   const name = (id: string) => index.resources.get(id)?.path.at(-1) ?? id;
   const lines = [
-    entries.length ? undefined : "Holds no inputs or secrets.",
+    !entries.length && group.frameworkInput !== "database" ? "Holds no inputs or secrets." : undefined,
     use.readers.length ? `Read by ${nameList(use.readers.map((reader) => titleOf(index, reader.id)))}.` : undefined,
     ...use.feeds.filter((feed) => feed.relation === "maps").map((feed) => `Maps ${nameList(feed.entries.map(name))} into ${titleOf(index, feed.id)}.`),
     use.feeds.some((feed) => feed.relation === "deployWhen") ? `Controls deployment of ${nameList(use.feeds.filter((feed) => feed.relation === "deployWhen").map((feed) => titleOf(index, feed.id)))}.` : undefined,
+    ...use.feeds.filter((feed) => feed.relation === "databaseSetting").map((feed) => `Configures ${titleOf(index, feed.id)} in production.`),
     // The framework itself reads a framework-managed group; workloads never do.
-    group.frameworkInput ? `Read by ${FRAMEWORK_INPUT_GROUPS[group.frameworkInput].reader}; workloads never read it.` : undefined,
+    group.frameworkInput && group.frameworkInput !== "database" ? `Read by ${FRAMEWORK_INPUT_GROUPS[group.frameworkInput].reader}; workloads never read it.` : undefined,
     !group.frameworkInput && !use.readers.length && !use.feeds.length && entries.some((entry) => !entry.absent) ? "No workload reads these entries yet." : undefined,
   ].filter((line): line is string => !!line);
   return { lines, notes: [] };

@@ -56,7 +56,7 @@ export function Relations(props: { readonly id: string }) {
         </button>
         {edge.provenance === "derived" ? " (derived)" : null}
         {edge.provenance === "source"
-          ? ` (${edge.relation === "supplies" ? "input file" : "CDK source"})`
+          ? ` (${edge.relation === "supplies" || edge.relation === "databaseSetting" ? "input file" : "CDK source"})`
           : null}
       </span>
     </li>

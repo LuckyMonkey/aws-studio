@@ -106,6 +106,9 @@ export function withExportStacks(model: ModeModel, stacks: readonly ExportStackS
   const tagging = { ...model.tagging };
   const exportIds = new Map<string, string>();
   for (const stack of stacks) {
+    // The optional framework database factory can be in the release without being used.
+    if (stack.className === "RdsStack" && stack.location.file === "node_modules/aws-studio/cdk/rds-stack.ts"
+      && model.managedDatabase?.provisioning !== "framework") continue;
     const existing = resources.findIndex((item) => item.kind === "stack" && item.stackClass === stack.className && item.stackFile === stack.location.file);
     const id = existing >= 0 ? resources[existing]!.id : `framework-stack:${stack.className}`;
     exportIds.set(stack.className, id);

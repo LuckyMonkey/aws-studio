@@ -4,6 +4,7 @@ summary: PostgreSQL retention preserves complete dependencies; explicit referenc
 read_when:
   - Changing RDS retention, retained database reuse or network preservation
 source:
+  - packages/aws-studio/cdk/rds-stack.ts
   - packages/aws-studio/cdk/framework-database.ts
   - packages/aws-studio/src/deploy/stateful-references.ts
   - packages/aws-studio/src/deploy/stateful-resources.ts
@@ -20,8 +21,14 @@ Proxy are managed alongside the writer. There is no cluster recovery implementat
 The project declares its retention and references in `framework-config/deployment/stateful-resources.ts`.
 The framework's `deploy/stateful-resources` export resolves explicit policies and legacy defaults.
 
-`RdsStack` keeps historical `PostgresDatabase`/bootstrap/endpoint-output scopes for
-managed creation. Retention additionally preserves the underlying Secrets Manager
+For a database authored without a native `resource`, the application composition calls
+`createFrameworkDatabase` before its workload factories. This builds the package's
+`RdsStack` in production and keeps the historical `PostgresDatabase`, bootstrap,
+and endpoint export scopes. A database declared with an explicit `resource` uses
+the linked application's native CDK. The wrapper keeps reference metadata in its
+saved assembly so deployment preflight validates the exact selected identity.
+
+Retention preserves the underlying Secrets Manager
 secret (retaining its attachment alone is insufficient), DB subnet/parameter groups,
 database security groups and the entire `NetworkStack` dependency graph. Network
 retention applies at synthesis so later-created client groups are protected too.

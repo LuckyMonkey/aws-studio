@@ -3,12 +3,12 @@ import { cx } from "../ui/classes";
 import { buttonClasses } from "../ui/Button";
 import { iconButtonClasses } from "../ui/IconButton";
 import { Info, Lock, Minus, Plus, Scan, Search, Table2, UsersRound, X } from "lucide-react";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DeclaredSchema, SchemaRelation, SchemaRelationAccess, SchemaTable } from "../../shared/database";
 import type { SourceLocation } from "../../shared/model";
 import { schemaLayout, TABLE_WIDTH } from "../schema-layout";
 import { useSchemaViewport } from "../use-schema-viewport";
-import { ACCESS_DESCRIPTIONS, ACCESS_LABELS, fieldProtections } from "aws-studio/database/client-access";
+import { ACCESS_DESCRIPTIONS, ACCESS_LABELS, fieldProtections, type readEditorAccess } from "aws-studio/database/client-access";
 import { ACCESS_ICONS, ACCESS_TONES, FIELD_ACCESS_SHORTCUT } from "./access-presentation";
 
 
@@ -19,9 +19,11 @@ export interface SchemaSelection {
 }
 
 /** A projection of the current valid draft; this component never authors source. */
-export function DatabaseDiagram({
+export const DatabaseDiagram = memo(function DatabaseDiagram({
   schema,
   source,
+  readAccess,
+  active = true,
   selection,
   onSelect,
   onLocate,
@@ -30,6 +32,8 @@ export function DatabaseDiagram({
 }: {
   readonly schema: DeclaredSchema;
   readonly source?: string;
+  readonly readAccess?: typeof readEditorAccess;
+  readonly active?: boolean;
   readonly selection?: SchemaSelection;
   readonly onSelect: (selection: SchemaSelection) => void;
   readonly onLocate: (source: SourceLocation) => void;
@@ -40,11 +44,11 @@ export function DatabaseDiagram({
   const fieldLabels = useMemo(() => {
     const labels = new Map<number, string>();
     if (!source) return labels;
-    for (const item of fieldProtections(source)) {
+    for (const item of readAccess ? readAccess(source).protections : fieldProtections(source)) {
       labels.set(item.line, item.reason === "access-link" ? "Access link" : "Server-set");
     }
     return labels;
-  }, [schema, source]);
+  }, [source, readAccess]);
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState(false);
   const search = useRef<HTMLInputElement>(null);
@@ -54,7 +58,7 @@ export function DatabaseDiagram({
     if (!searching) setAspectRatio(ratio);
   }, [searching]);
   const layout = useMemo(() => schemaLayout(schema, aspectRatio), [schema, aspectRatio]);
-  const { viewport, camera, panning, handlers, zoomBy, frame, fit, zoomPercent, canZoomIn, canZoomOut } = useSchemaViewport({ x: 0, y: 0, width: layout.width, height: layout.height }, resizeLayout);
+  const { viewport, camera, panning, handlers, zoomBy, frame, fit, zoomPercent, canZoomIn, canZoomOut } = useSchemaViewport({ x: 0, y: 0, width: layout.width, height: layout.height }, resizeLayout, active);
   const { zoom } = camera;
   const navigationId = useId();
   const detailsId = useId();
@@ -72,19 +76,30 @@ export function DatabaseDiagram({
     });
   };
   useLayoutEffect(() => {
-    if (!detailsOpen) return;
+    if (!active || !detailsOpen) return;
     window.addEventListener("resize", positionDetails);
     window.addEventListener("scroll", positionDetails, true);
     return () => {
       window.removeEventListener("resize", positionDetails);
       window.removeEventListener("scroll", positionDetails, true);
     };
-  }, [detailsOpen]);
-  const selected = schema.tables.find((table) => table.id === selection?.table);
-  const relation = schema.relations.find((item) => item.id === selection?.relation);
+  }, [active, detailsOpen]);
+  const tables = useMemo(() => new Map(schema.tables.map(table => [table.id, table])), [schema.tables]);
+  const relations = useMemo(() => new Map(schema.relations.map(relation => [relation.id, relation])), [schema.relations]);
+  const foreignColumns = useMemo(() => {
+    const fields = new Map<string, Set<string>>();
+    for (const { from, fields: names } of schema.relations) {
+      let table = fields.get(from);
+      if (!table) fields.set(from, table = new Set());
+      for (const name of names) table.add(name);
+    }
+    return fields;
+  }, [schema.relations]);
+  const selected = selection && tables.get(selection.table);
+  const relation = selection?.relation && relations.get(selection.relation) || undefined;
   const accessWord = (rule: SchemaRelationAccess) => `${rule.kind}${rule.filter ? `(${rule.filter})` : ""}`;
   const accessLabel = (edge: SchemaRelation, rule: SchemaRelationAccess) => {
-    const table = schema.tables.find((table) => table.id === (rule.side === "from" ? edge.from : edge.to));
+    const table = tables.get(rule.side === "from" ? edge.from : edge.to);
     return `${table?.model ?? (rule.side === "from" ? edge.from : edge.to)}.${rule.field} · ${accessWord(rule)}`;
   };
   const accessColor = (edge: SchemaRelation) => `var(--access-${edge.access?.some((rule) => rule.kind === "via") ? "via" : edge.access?.some((rule) => rule.kind === "members") ? "members" : "owner"})`;
@@ -116,25 +131,23 @@ export function DatabaseDiagram({
       .flatMap((item) => [item.from, item.to]),
   ), [schema.relations, selected?.id]);
   const searched = query.trim().toLowerCase();
-  const matches = new Set(
-    schema.tables
-      .filter((table) =>
-        `${table.model} ${table.table} ${table.columns.map((column) => `${column.name} ${column.column}`).join(" ")}`
-          .toLowerCase()
-          .includes(searched),
-      )
-      .map((table) => table.id),
-  );
+  const searchText = useMemo(() => schema.tables.map(table => ({ id: table.id,
+    text: `${table.model} ${table.table} ${table.columns.map(column => `${column.name} ${column.column}`).join(" ")}`.toLowerCase(),
+  })), [schema.tables]);
+  const matches = useMemo(() => new Set(searchText.filter(({ text }) => text.includes(searched)).map(({ id }) => id)), [searchText, searched]);
+  const lastFrame = useRef<{ table: SchemaTable; layout: typeof layout }>(undefined);
   useLayoutEffect(() => {
-    if (!focus || !selected) return;
+    if (!focus || !selected) { lastFrame.current = undefined; return; }
+    if (!active || lastFrame.current?.table === selected && lastFrame.current.layout === layout) return;
     const entry = layout.tables.find(({ table }) => table.id === selected.id);
     if (!entry) return;
     const horizontalPadding = TABLE_WIDTH * 0.45;
     const verticalPadding = entry.height * 0.45;
     frame({ x: entry.x - horizontalPadding, y: entry.y - verticalPadding,
       width: TABLE_WIDTH + horizontalPadding * 2, height: entry.height + verticalPadding * 2 }, 0.9);
+    lastFrame.current = { table: selected, layout };
     // Retain manual pan/zoom when selecting another field in the same table.
-  }, [focus, selected, layout, frame]);
+  }, [active, focus, selected, layout, frame]);
   const choose = (
     table: SchemaTable,
     field?: string,
@@ -383,9 +396,7 @@ export function DatabaseDiagram({
                     ) : <Table2 size={18} className="flex-none" aria-hidden />}
                   </button>
                   {table.columns.map((column) => {
-                    const foreign = schema.relations.some(
-                      (item) => item.from === table.id && item.fields.includes(column.name),
-                    );
+                    const foreign = foreignColumns.get(table.id)?.has(column.name);
                     const highlighted =
                       (selected?.id === table.id && selection?.field === column.name) ||
                       (relation &&
@@ -651,4 +662,7 @@ export function DatabaseDiagram({
       </div>
     </div>
   );
-}
+}, (previous, next) => previous.active === false && next.active === false ||
+  previous.active === next.active && previous.schema === next.schema && previous.source === next.source &&
+  previous.readAccess === next.readAccess && previous.selection === next.selection && previous.retained === next.retained &&
+  previous.onSelect === next.onSelect && previous.onLocate === next.onLocate && previous.onFieldAccess === next.onFieldAccess);

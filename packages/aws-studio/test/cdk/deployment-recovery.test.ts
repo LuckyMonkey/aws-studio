@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assemblyDigest } from "../../cli/deployment-integrity";
-import { ACCOUNT, fakeAccount, frameworkStack, READ_VERB, REGION } from "./support/fake-aws-state";
+import { ACCOUNT, APP_ID, fakeAccount, frameworkStack, READ_VERB, REGION } from "./support/fake-aws-state";
 
 const root = testProjectRoot;
 function fixture() {
@@ -23,6 +23,27 @@ function fixture() {
 function run(directory: string, env: NodeJS.ProcessEnv, verb: "destroy" | "deploy", ...args: string[]) {
   const result = spawnSync(process.execPath, [projectCli(directory), verb, ...args], { cwd: directory, env: { ...env, FRAMEWORK_REPOSITORY_ROOT: directory }, encoding: "utf8", timeout: 30_000 });
   return { code: result.status, output: result.stdout + result.stderr, stdout: result.stdout };
+}
+
+function miniCdk(directory: string, stack: string, template: unknown): string {
+  const file = path.join(directory, "mini-cdk.mjs");
+  const manifest = { artifacts: { Current: { type: "aws:cloudformation:stack", environment: `aws://${ACCOUNT}/${REGION}`, properties: { stackName: stack, templateFile: "Current.template.json" } } } };
+  const fake = path.join(__dirname, "support/fake-cdk.mjs");
+  writeFileSync(file, `
+import { mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+if (args[0] === "synth") {
+  const dir = args[args.indexOf("--output") + 1];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(dir + "/manifest.json", ${JSON.stringify(JSON.stringify(manifest))});
+  writeFileSync(dir + "/Current.template.json", ${JSON.stringify(JSON.stringify(template))});
+  writeFileSync(dir + "/asset.txt", "reviewed");
+} else {
+  const result = spawnSync(process.execPath, [${JSON.stringify(fake)}, ...args], { env: process.env, stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}`);
+  return file;
 }
 
 test("teardown survives invalid current source/targets and refuses changed reviewed identities or unreadable policies before writes", () => {
@@ -57,9 +78,7 @@ test("deployed stacks absent from the saved assembly stay visible; broken curren
   const copy = fixture();
   const stack = frameworkStack("my-aws-app", "Current", "dev", { template: { Resources: { CurrentBucket: { Type: "AWS::S3::Bucket", Properties: { BucketName: "reviewed-bucket" } } } } });
   const account = fakeAccount({ allowWrites: true, regions: { [REGION]: { stacks: [{ ...stack, Template: JSON.stringify(stack.Template) }, frameworkStack("my-aws-app", "Retired", "dev")] } } });
-  const mini = path.join(copy.directory, "mini-cdk.mjs");
-  const manifest = { artifacts: { Current: { type: "aws:cloudformation:stack", environment: "aws://" + ACCOUNT + "/" + REGION, properties: { stackName: stack.StackName, templateFile: "Current.template.json" } } } };
-  writeFileSync(mini, "import{mkdirSync,writeFileSync}from'node:fs';import{spawnSync}from'node:child_process';const a=process.argv.slice(2);if(a[0]==='synth'){const d=a[a.indexOf('--output')+1];mkdirSync(d,{recursive:true});writeFileSync(d+'/manifest.json'," + JSON.stringify(JSON.stringify(manifest)) + ");writeFileSync(d+'/Current.template.json'," + JSON.stringify(JSON.stringify(stack.Template)) + ");writeFileSync(d+'/asset.txt','reviewed');}else{const r=spawnSync(process.execPath,[" + JSON.stringify(path.join(__dirname, "support/fake-cdk.mjs")) + ",...a],{env:process.env,stdio:'inherit'});process.exit(r.status??1);}");
+  const mini = miniCdk(copy.directory, stack.StackName, stack.Template);
   const env = { ...account.env, FRAMEWORK_CDK_CLI: mini };
   const directory = path.join(copy.directory, "plan");
   try {
@@ -96,6 +115,82 @@ test("deployed stacks absent from the saved assembly stay visible; broken curren
     const result = JSON.parse(readFileSync(path.join(applicable, "result.json"), "utf8"));
     assert.equal(result.status, "export-failed", "saved infrastructure applies despite current source errors; local export remains a separate outcome");
     assert.equal(result.verification.verified, true);
+  } finally { account.dispose(); copy.dispose(); }
+});
+
+test("primary writer apply rechecks retained inventory and the exact CloudFormation change set", () => {
+  const copy = fixture();
+  const name = "database-guard-prod";
+  const logicalId = "PostgresDatabase1A2B3C4D";
+  const databaseControl = { Type: "AWS::RDS::DBInstance", DeletionPolicy: "Snapshot", Properties: { DBInstanceClass: "db.t3.micro" } };
+  const stack = frameworkStack(name, "RdsStack", "prod", { template: { Resources: { [logicalId]: databaseControl } } });
+  const account = fakeAccount({ allowWrites: true, regions: { [REGION]: { stacks: [] } } });
+  const args = ["--all", "-c", "prodDeployment=true", "--profile", "dev", "--region", REGION];
+  try {
+    writeFileSync(path.join(copy.directory, "cdk-app/cdk.json"), JSON.stringify({ context: {
+      "framework:app": "fixture", "framework:appId": APP_ID,
+      "framework:targets": { prod: { deployAs: name, account: ACCOUNT, region: REGION } },
+    } }));
+    const initial = path.join(copy.directory, "first-review");
+    const env = { ...account.env, FRAMEWORK_CDK_CLI: miniCdk(copy.directory, stack.StackName, stack.Template) };
+    const fresh = run(copy.directory, env, "deploy", ...args, "--plan", initial, "--review", "template");
+    assert.equal(fresh.code, 0, fresh.output);
+    const state = account.read();
+    state.regions[REGION].databases = [{
+      DBInstanceIdentifier: "original-writer", DbiResourceId: "db-ORIGINAL1", Engine: "postgres",
+      DBInstanceArn: `arn:aws:rds:${REGION}:${ACCOUNT}:db:original-writer`, TagList: stack.Tags,
+    }];
+    account.write(state);
+    const blocked = run(copy.directory, env, "deploy", "--apply", initial, "--profile", "dev", "--confirm", name);
+    assert.notEqual(blocked.code, 0);
+    assert.match(blocked.output, /Database recovery/);
+    assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), []);
+
+    state.regions[REGION].stacks = [stack];
+    account.write(state);
+    const upgraded = { ...(stack.Template as object), Resources: { [logicalId]: { ...databaseControl, Properties: { DBInstanceClass: "db.t3.small" } } } };
+    const update = path.join(copy.directory, "change-set-review");
+    const updateEnv = { ...env, FRAMEWORK_CDK_CLI: miniCdk(copy.directory, stack.StackName, upgraded) };
+    const planned = run(copy.directory, updateEnv, "deploy", ...args, "--plan", update);
+    assert.equal(planned.code, 0, planned.output);
+    const prepared = account.read();
+    prepared.regions[REGION].stacks[0].ChangeSets[0].Changes[0].ResourceChange.Replacement = "Conditional";
+    account.write(prepared);
+    const rejected = run(copy.directory, updateEnv, "deploy", "--apply", update, "--profile", "dev", "--confirm", name);
+    assert.notEqual(rejected.code, 0);
+    assert.match(rejected.output, /cannot rule out replacement/);
+    assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), []);
+  } finally { account.dispose(); copy.dispose(); }
+});
+
+test("the saved teardown review binds the primary writer's immutable identity before any deletion", () => {
+  const copy = fixture();
+  const name = "retired-writer";
+  const logicalId = "PostgresDatabase1A2B3C4D";
+  const physicalId = "original-writer";
+  const stack = frameworkStack(name, "RdsStack", "prod", { template: {
+    Resources: { [logicalId]: { Type: "AWS::RDS::DBInstance", DeletionPolicy: "Snapshot", Properties: {} } },
+  } });
+  stack.Resources = [{ LogicalResourceId: logicalId, PhysicalResourceId: physicalId, ResourceType: "AWS::RDS::DBInstance" }];
+  const account = fakeAccount({ allowWrites: true, regions: { [REGION]: { stacks: [stack], databases: [{
+    DBInstanceIdentifier: physicalId, DbiResourceId: "db-ORIGINAL1", Engine: "postgres",
+    DBInstanceArn: `arn:aws:rds:${REGION}:${ACCOUNT}:db:${physicalId}`, TagList: stack.Tags,
+  }] } } });
+  const review = path.join(copy.directory, "review.json");
+  const args = ["--deployment", name, "-c", "prodDeployment=true", "--profile", "dev", "--region", REGION, "--plan", "--json"];
+  try {
+    const planned = run(copy.directory, account.env, "destroy", ...args, "--save-plan", review);
+    assert.equal(planned.code, 0, planned.output);
+    const plan = JSON.parse(planned.stdout);
+    assert.deepEqual(plan.blockers, []);
+    assert.deepEqual(plan.remains.map((item: any) => [item.policy, item.physicalId, item.databaseResourceId]), [["Snapshot", physicalId, "db-ORIGINAL1"]]);
+    const current = account.read();
+    current.regions[REGION].databases[0].DbiResourceId = "db-NEW1";
+    account.write(current);
+    const applied = run(copy.directory, account.env, "destroy", "--apply", review, "--profile", "dev", "--confirm", name);
+    assert.notEqual(applied.code, 0);
+    assert.match(applied.output, /changed since review/);
+    assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), []);
   } finally { account.dispose(); copy.dispose(); }
 });
 

@@ -38,6 +38,17 @@ test("typed source inventory cannot execute candidate-owned compiler code", t =>
   assert.equal(existsSync(marker), false, "inventory must never import executable packages from the candidate");
 });
 
+test("configuration import analysis follows same-size source edits and newly created helpers", t => {
+  const f = fixture(t);
+  f.put("prisma.config.ts", 'import "./alpha";\n');
+  f.put("alpha.ts", "export {};\n");
+  assert.deepEqual(f.names(sourceImportClosure(f.root, ["prisma.config.ts"], true)), ["prisma.config.ts", "alpha.ts"]);
+  f.put("prisma.config.ts", 'import "./bravo";\n');
+  assert.deepEqual(f.names(sourceImportClosure(f.root, ["prisma.config.ts"], true)), ["prisma.config.ts", "bravo"]);
+  f.put("bravo.ts", "export {};\n");
+  assert.deepEqual(f.names(sourceImportClosure(f.root, ["prisma.config.ts"], true)), ["prisma.config.ts", "bravo.ts"]);
+});
+
 test("trusted inventory does not let an unavailable project verification compiler establish proof", async t => {
   const f = fixture(t);
   f.put("package.json", '{"name":"missing-config-runner"}');

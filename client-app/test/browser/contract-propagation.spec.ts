@@ -4,7 +4,7 @@ import type { DatabaseSourceReview } from "../../shared/database-workbench";
 import { contractTaskFixture } from "../support/contract-propagation";
 import { graphqlChainFixture, withChainLink } from "../support/graphql-chain";
 import { test, expect, assertAccessible } from "./support/test";
-import { workbench } from "./support/scenarios";
+import { workbenchSource } from "./support/scenarios";
 
 const diffs = [{ surface: "prisma" as const, subject: "Note", path: "Note.slug", change: "added" as const, before: null, after: "String?" }];
 const savedChain = () => withChainLink(graphqlChainFixture(), { id: "prisma-pothos", kind: "reviewed", state: { status: "changed", diffs }, models: { Note: { status: "changed", diffs } }, actions: [{ kind: "agent", link: "prisma-pothos" }] });
@@ -22,8 +22,8 @@ test.beforeEach(async ({ studio }) => {
 for (const width of [1440, 390]) {
   test(`saved Prisma impact opens the API stage without starting a deep check at ${width}px`, async ({ page, studio }) => {
     await page.setViewportSize({ width, height: 900 });
-    let saved = workbench(), review: DatabaseSourceReview;
-    studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: saved }));
+    let saved = workbenchSource(), review: DatabaseSourceReview;
+    studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: saved }));
     studio.reply("POST", "/api/database/workbench/review", route => {
       const request = route.request().postDataJSON() as { source: string };
       review = { reviewId: "prisma-review", file: saved.file, before: saved.source, after: request.source, expectedRevision: saved.revision, configRevision: saved.configRevision, sourceHash: "saved-note-slug", expiresAt: "2099-01-01T00:00:00Z", validation: { ...saved.validation, valid: true }, effects: ["Writes only authored Prisma source."] };

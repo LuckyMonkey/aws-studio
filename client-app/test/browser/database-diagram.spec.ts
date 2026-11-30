@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { workbench } from "./support/scenarios";
+import { workbenchSource } from "./support/scenarios";
 import { parseDeclaredSchema } from "../../server/database";
 
 const viewportSelector = '[data-ui="schema-viewport"]';
@@ -19,7 +19,7 @@ function translated(initial: Awaited<ReturnType<typeof camera>>, x: number, y: n
 }
 
 function relatedWorkbench() {
-  const saved = workbench(), schema = saved.validation.schema!;
+  const saved = workbenchSource(), schema = saved.validation.schema!;
   let source = "";
   const tables = ["Note", "Owner", "Task", "Audit"].map(model => {
     const start = source.length;
@@ -39,7 +39,7 @@ function relatedWorkbench() {
 }
 
 function accessWorkbench() {
-  const saved = workbench();
+  const saved = workbenchSource();
   const source = `/// @access(read: id == auth.id || sentMessages.read || memberships.read && memberships.status == ACTIVE)
 model User {
   id String @id
@@ -79,7 +79,7 @@ enum MembershipStatus {
 for (const width of [1440, 390]) {
   test(`access relationships distinguish both rule endpoints and navigate inverse rules at ${width}px`, async ({ page, studio }) => {
     const saved = accessWorkbench();
-    studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: saved }));
+    studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: saved }));
     await page.setViewportSize({ width, height: 1000 });
     await studio.goto("/database/schema");
     await page.getByRole("button", { name: width < 800 ? "Focus diagram" : "Split source and diagram", exact: true }).click();
@@ -229,7 +229,7 @@ test("100% fits every table on load, resize and reset, including schemas below t
     id: `Table${index}`, model: `Table${index}`, table: `Table${index}`,
     columns: Array.from({ length: 60 }, (_, field) => ({ ...schema.tables[0]!.columns[0]!, name: field ? `field${field}` : "id" })),
   }));
-  studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: {
+  studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: {
     ...saved, validation: { ...saved.validation, schema: { ...schema, tables, relations: [] } },
   } }));
   await studio.goto("/database/schema");
@@ -283,7 +283,7 @@ test("100% fits every table on load, resize and reset, including schemas below t
 
 test("focus selection centers the table, dims its neighbors and follows a new selection", async ({ page, studio }) => {
   const saved = relatedWorkbench();
-  studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: saved }));
+  studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: saved }));
   await studio.goto("/database");
   await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
   const focus = page.getByRole("checkbox", { name: "Focus selection", exact: true });

@@ -1,4 +1,5 @@
 import type { ModeModel, ModelEdge, Relation } from "../../shared/model";
+import { connectionOrigin } from "../connections";
 import { edgeCategory } from "../lookup";
 import type { Point } from "./camera";
 
@@ -17,7 +18,7 @@ export interface LayoutGraph {
   readonly flows?: readonly IslandLink[];
   readonly signature: string;
 }
-const weights: Record<Relation, number> = { deployWhen: 2, contains: 1, routes: 3, authorizes: 2, env: 2, supplies: 2, maps: 2, secret: 2, grant: 1.5, database: 3, localReplay: 2, trigger: 3, runsTask: 3, startsWorkflow: 3, invokesAgent: 3, usesGateway: 3, usesTool: 3, step: 3, integration: 2, completesCallback: 2, manageConnections: 2, cdk: 1 };
+const weights: Record<Relation, number> = { deployWhen: 2, databaseSetting: 2, contains: 1, routes: 3, authorizes: 2, env: 2, supplies: 2, maps: 2, secret: 2, grant: 1.5, database: 3, localReplay: 2, trigger: 3, runsTask: 3, startsWorkflow: 3, invokesAgent: 3, usesGateway: 3, usesTool: 3, step: 3, integration: 2, completesCallback: 2, manageConnections: 2, cdk: 1 };
 const reverse = new Set<Relation>(["env", "secret", "grant", "database", "localReplay", "integration"]);
 /** Relations that follow a request from where it enters to what serves it: an architecture
  * diagram reads them left to right. Configuration, authorization, event sources (a stack both
@@ -38,7 +39,8 @@ export function extractLayoutGraph(anchors: readonly LayoutAnchor[], edges: read
   const pairs = new Map<string, IslandLink>();
   const flows = new Map<string, IslandLink>();
   for (const edge of [...edges].sort((a, b) => a.id < b.id ? -1 : 1)) {
-    const from = byId.get(representatives[edge.from] ?? edge.from), to = byId.get(representatives[edge.to] ?? edge.to);
+    const origin = connectionOrigin(edge, id => byId.has(id));
+    const from = byId.get(representatives[origin] ?? origin), to = byId.get(representatives[edge.to] ?? edge.to);
     if (!from || !to || from.island === to.island) continue;
     const key = `${from.id}>${to.id}:${edge.relation}`;
     const weight = weights[edge.relation];

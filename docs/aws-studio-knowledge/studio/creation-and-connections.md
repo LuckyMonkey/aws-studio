@@ -8,11 +8,13 @@ source:
   - client-app/shared/creation.ts
   - client-app/src/views/AddMenu.tsx
   - client-app/src/views/CreationWizard.tsx
+  - client-app/src/views/GatewaySettings.tsx
   - client-app/server/edits/creation.ts
   - client-app/server/edits/creation-generation.ts
   - client-app/server/edits/implementation-scaffold.ts
   - packages/aws-studio/src/scaffolding/index.ts
   - client-app/server/edits/connections.ts
+  - client-app/server/edits/gateways.ts
   - client-app/server/edits/iam-policy.ts
   - client-app/server/edits/resource-access.ts
   - client-app/server/edits/removal.ts
@@ -104,10 +106,26 @@ lists its gateways and routes. Select a compatible gateway there to register a r
 with that Lambda, or remove an existing binding. Tool Lambdas can manage their
 AgentCore gateway registrations from the same tab.
 
-App-owned HTTP and WebSocket gateway **Settings** expose **Deploy** and the configured
-authorizer switch. Turning off Cognito makes protected HTTP routes unavailable and
-leaves public routes available. Turning off the WebSocket authorizer removes the
-gateway's `$connect` authorization check with its Lambda declaration retained.
+App-owned HTTP and WebSocket gateway **Settings** expose **Deploy**, authorizer
+selection and an On/Off switch. For HTTP, select the **User pool** and its **App client**
+from public Cognito resources available in both graphs. Authenticated handlers with
+`userPool: true` require the application's configured pool and client. Turning off
+Cognito makes protected HTTP routes unavailable and leaves public routes available.
+The map shows a red connection from the pool's stack to the HTTP gateway. After
+applying an Off change, the wire stays visible with an **Off** badge.
+
+For WebSocket, select a declared **Authorizer Lambda** from the same source module
+as the gateway's literal `$connect` route. The chooser uses Lambdas declared with
+the WebSocket authorizer role, including authorizers on detached bindings. An
+authorizer receives the handshake authorization request and returns an Allow or
+Deny policy. A route handler receives a route event and returns a route response.
+Each Lambda declaration has one role. To reuse logic, import a common module from
+separate handler and authorizer entry points. When replacing an authorizer's only
+binding, Studio keeps the previous declaration on
+a `route: false` entry so it can be selected again. Turning off the authorizer
+removes the gateway's handshake check and keeps the selected Lambda configured.
+The `$connect` handler can still reject a handshake. Use **Review Changes** to
+inspect and apply either gateway's settings to application source.
 Older apps can declare a default API from the gateway inspector using **Declare gateway**.
 Gateway settings require a compatible installed framework.
 
@@ -146,6 +164,7 @@ states do not change the reviewed-source transaction or deploy authorization.
 | Function / API route | Node TypeScript zip handler plus literal section and root array registration. HTTP and WebSocket routes can reuse functions of the same category, preserving local references, imports, settings and construct identity. New WebSocket modules use `Partial<WebSocketSection>`. AgentCore tools use the tool scaffold below |
 | Stack | Application stack exposing an SQS queue or private, encrypted, retained S3 bucket, catalog type import/declaration and actual CDK entrypoint instantiation; custom members remain source-owned |
 | VPC | Create an independent VPC module and registry entry. Each has its own map island and settings; prod builds it when used. Placement edits generate imported references and subnet settings together |
+| RDS | Register one primary PostgreSQL declaration with a VPC, subnet and database name. The app's CDK composition must call the framework database factory. Reviewed removal requires an unused declaration and preserves the local volume. |
 | Workflow | Identity workflow or initial sequence of existing event Lambdas/tasks through the existing DSL |
 | Service / task | Node source, Dockerfile, declaration; service manifest and generated Compose/lock changes join the review where needed. No new arbitrary Docker execution path |
 | Agent | Contract, deterministic echo starter by default or explicit model/tool loop using shared model configuration and selected existing gateways, workspace manifest and TypeScript configuration; echo requires no provider/model setup |

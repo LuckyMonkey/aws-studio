@@ -2,12 +2,14 @@ import type { Lanes, Mode, ModelEdge, ModelTarget, Snapshot } from "../shared/mo
 import type { ModelIndex } from "./lookup";
 
 /** The same deployment facts used by map nodes, without constructing a scene. */
-export function connectionDisabledEndpoints(index: ModelIndex, mode: Mode, edge: Pick<ModelEdge, "from" | "to">): readonly string[] {
+export function connectionDisabledEndpoints(index: ModelIndex, mode: Mode, edge: Pick<ModelEdge, "from" | "to"> & Partial<Pick<ModelEdge, "relation">>): readonly string[] {
   const enabled = (id: string): boolean => {
     const gateway = index.gateways.get(id);
-    if (gateway) return environments(gateway.lanes)[mode];
+    if (gateway) return environments(gateway.lanes)[mode]
+      && !(id === edge.to && edge.relation === "authorizes" && gateway.protocol === "http" && gateway.authorizationEnabled === false);
     const local = index.localServices.get(id);
     if (local) return local.enabled;
+    if (edge.relation === "databaseSetting" && index.managedDatabase?.id === id) return mode === "prod" && index.managedDatabase.writer?.absent === false;
     const route = index.routes.get(id);
     const target = index.targets.get(route?.target ?? id);
     if (target) return environments(target.lanes)[mode];

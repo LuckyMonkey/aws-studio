@@ -39,7 +39,15 @@ export interface StatefulInventory {
     readonly observations: readonly {
       readonly createdAt: string;
       readonly phase: string;
-      readonly resources: readonly { readonly stack: string; readonly stackId: string; readonly logicalId: string; readonly type: string; readonly policy: string; readonly physicalId?: string }[];
+      readonly resources: readonly {
+        readonly stack: string;
+        readonly stackId: string;
+        readonly logicalId: string;
+        readonly type: string;
+        readonly policy: string;
+        readonly physicalId?: string;
+        readonly databaseResourceId?: string;
+      }[];
     }[];
   }[];
 }

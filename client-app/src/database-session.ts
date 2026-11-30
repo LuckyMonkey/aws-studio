@@ -1,4 +1,4 @@
-import type { DatabaseObservation, DatabaseSaveResult, DatabaseSourceReview, DatabaseValidation, DatabaseWorkbench } from "../shared/database-workbench";
+import type { DatabaseObservation, DatabaseSaveResult, DatabaseSourceReview, DatabaseTarget, DatabaseValidation, DatabaseWorkbench, DatabaseWorkbenchSource } from "../shared/database-workbench";
 import type { DeclaredSchema } from "../shared/database";
 
 export interface DatabaseSessionApi {
@@ -7,8 +7,8 @@ export interface DatabaseSessionApi {
   save(reviewId: string): Promise<DatabaseSaveResult>;
 }
 export interface DatabaseSessionState {
-  readonly baseline?: DatabaseWorkbench;
-  readonly latest?: DatabaseWorkbench;
+  readonly baseline?: DatabaseWorkbenchSource;
+  readonly latest?: DatabaseWorkbenchSource;
   readonly source: string;
   readonly version: number;
   readonly validation?: DatabaseValidation;
@@ -29,6 +29,7 @@ export class DatabaseSession {
   private validationRequest = 0;
   private observationRequest = 0;
   private observationTarget?: { id: string; identity: string };
+  private targets?: readonly DatabaseTarget[];
   private controller?: AbortController;
   constructor(private readonly api: DatabaseSessionApi) {}
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -43,10 +44,16 @@ export class DatabaseSession {
   get dirty() { return !!this.state.baseline && this.state.source !== this.state.baseline.source; }
   get conflict() { return !!this.state.baseline && !!this.state.latest && this.state.baseline.revision !== this.state.latest.revision; }
   get currentValid() { return this.state.validationVersion === this.state.version && this.state.validation?.valid === true; }
-  sync(next: DatabaseWorkbench) {
+  sync(next: DatabaseWorkbenchSource | DatabaseWorkbench, evidence = "targets" in next ? next : undefined) {
     if (this.state.busy === "save") return;
+    const previous = this.state.latest;
+    if (evidence?.revision === next.revision && evidence.configRevision === next.configRevision) {
+      if (JSON.stringify(this.targets) !== JSON.stringify(evidence.targets)) this.invalidateObservation();
+      this.targets = evidence.targets;
+    } else if (previous?.revision !== next.revision || previous.configRevision !== next.configRevision) {
+      this.targets = undefined;
+    }
     if (this.state.baseline?.revision === next.revision) {
-      const previous = this.state.latest ?? this.state.baseline;
       if (this.state.baseline.configRevision !== next.configRevision) {
         this.cancelValidation(); this.invalidateObservation();
         const version = this.state.version + 1;
@@ -54,8 +61,8 @@ export class DatabaseSession {
         else this.update({ baseline: next, latest: next, source: next.source, version, validation: next.validation, validationVersion: version, diagram: next.validation.schema ?? this.state.diagram, review: undefined, error: undefined });
         return;
       }
-      if (JSON.stringify(previous.targets) !== JSON.stringify(next.targets)) this.invalidateObservation();
-      this.update({ latest: next }); return;
+      if (previous !== next) this.update({ latest: next });
+      return;
     }
     this.invalidateObservation();
     if (this.dirty && this.state.source !== next.source) { this.update({ latest: next, review: undefined }); return; }
@@ -106,6 +113,7 @@ export class DatabaseSession {
       const result = await this.api.save(review.reviewId);
       const baseline = { ...this.state.baseline, source: result.source, revision: result.revision, validation: review.validation };
       this.invalidateObservation();
+      this.targets = undefined;
       this.update({ baseline, latest: baseline, source: result.source, review: undefined });
       return result;
     } catch (error) { this.update({ error: message(error), review: undefined }); }
@@ -128,12 +136,12 @@ export class DatabaseSession {
   invalidateObservation() { this.observationRequest++; this.observationTarget = undefined; if (this.state.observation) this.update({ observation: undefined }); }
   beginObservation(targetId?: string) {
     this.invalidateObservation();
-    const target = this.state.latest?.targets.find(target => target.id === targetId);
+    const target = this.targets?.find(target => target.id === targetId);
     if (target) this.observationTarget = { id: target.id, identity: target.identity };
     return this.observationRequest;
   }
   acceptObservation(request: number, observation: DatabaseObservation) {
-    const target = this.state.latest?.targets.find(target => target.id === observation.targetId);
+    const target = this.targets?.find(target => target.id === observation.targetId);
     if (request === this.observationRequest && observation.savedRevision === this.state.latest?.revision
       && target?.identity === observation.targetIdentity
       && (!this.observationTarget || this.observationTarget.id === observation.targetId && this.observationTarget.identity === observation.targetIdentity)) this.update({ observation });

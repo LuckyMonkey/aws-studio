@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { buttonClasses } from "./ui/Button";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   RouterProvider,
@@ -10,10 +10,12 @@ import {
   lazyRouteComponent,
   redirect,
   useNavigate,
+  useRouter,
   useSearch,
 } from "@tanstack/react-router";
-import { StrictMode, useCallback } from "react";
+import { StrictMode, useCallback, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { cancelDatabaseWorkbenchBootstrap, startDatabaseWorkbenchBootstrap } from "./database-workbench-query";
 import { useSnapshot } from "./snapshot";
 import { StudioProvider } from "./studio";
 import { GlobalDeploymentObservations } from "./deploy/observations";
@@ -32,6 +34,14 @@ interface Search {
 // An exported component gives the entry a React Refresh boundary.
 export function Root() {
   const { data, error, isPending, refetch, isFetching } = useSnapshot();
+  const client = useQueryClient();
+  const { history } = useRouter();
+  useEffect(() => history.subscribe(({ location }) => {
+    if (!isDirectDatabaseSchema(location.pathname)) cancelDatabaseWorkbenchBootstrap(client);
+  }), [client, history]);
+  useEffect(() => {
+    if (!data && error) cancelDatabaseWorkbenchBootstrap(client);
+  }, [client, data, error]);
   const search = useSearch({ from: rootRoute.id });
   const navigate = useNavigate();
   const select = useCallback(
@@ -224,6 +234,9 @@ const routeTree = rootRoute.addChildren([
 function createStudioRouter() {
   return createRouter({ routeTree });
 }
+function isDirectDatabaseSchema(pathname: string) {
+  return pathname === "/database/schema" || pathname === "/database/schema/";
+}
 interface Application {
   readonly root: ReturnType<typeof createRoot>;
   readonly queryClient: QueryClient;
@@ -251,13 +264,17 @@ if (import.meta.hot) {
     data.application = application;
   });
   import.meta.hot.prune(() => {
+    cancelDatabaseWorkbenchBootstrap(application.queryClient);
     application.root.unmount();
     application.queryClient.clear();
     application.router.history.destroy();
   });
 }
 
-if (!previous)
+if (!previous) {
+  if (isDirectDatabaseSchema(window.location.pathname) && window.location.hash !== "#status") {
+    startDatabaseWorkbenchBootstrap(application.queryClient);
+  }
   application.root.render(
     <StrictMode>
       <QueryClientProvider client={application.queryClient}>
@@ -265,3 +282,4 @@ if (!previous)
       </QueryClientProvider>
     </StrictMode>,
   );
+}

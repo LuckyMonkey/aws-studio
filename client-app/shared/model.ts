@@ -409,6 +409,8 @@ export interface ModelResource {
 export type Relation =
   /** An input controls whether a workload is deployed: input -> workload. */
   | "deployWhen"
+  /** A public parameter or configured CDK override supplies a production RDS setting. */
+  | "databaseSetting"
   /** A stack owns a resource shown independently on the map. */
   | "contains"
   /** A route reaches its target. */
@@ -530,7 +532,7 @@ export interface Diagnostic {
 
 /** Valid source can declare infrastructure that has not been connected yet. */
 export interface DeploymentReadinessIssue {
-  readonly code: "stack-not-constructed" | "construction-unknown" | "resource-unavailable" | "invocation-deploy-mismatch" | "resource-not-linked" | "link-unknown";
+  readonly code: "stack-not-constructed" | "construction-unknown" | "resource-unavailable" | "invocation-deploy-mismatch" | "resource-not-linked" | "link-unknown" | "database-factory-missing" | "database-factory-unverified";
   readonly severity: "error" | "warning";
   readonly entity: string;
   readonly related?: readonly string[];
@@ -667,6 +669,11 @@ export interface SourceIndex {
   readonly editability: Readonly<Record<string, Readonly<Record<string, Editability>>>>;
   /** Catalog path (`cognito`) to where `linkResources`/`linkResource` binds it in application CDK. */
   readonly links: Readonly<Record<string, readonly SourceLocation[]>>;
+  /** Static composition evidence. The actual factory call and writer binding are verified by synthesis. */
+  readonly applicationDatabaseFactory?: {
+    readonly status: "referenced" | "missing" | "unknown";
+    readonly source?: SourceLocation;
+  };
   /** Direct source-link evidence and the expressions that prevent proving a missing link. */
   readonly linkAnalysis?: {
     readonly complete: boolean;

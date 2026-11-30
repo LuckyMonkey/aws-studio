@@ -8,14 +8,20 @@ The parent stays mounted across these routes, preserving the Prisma editor, undo
 and draft. Back, Forward, reload and direct links select the same workspace.
 **Configure PostgreSQL** opens the **Application database** inspector on the map when
 the project declares a managed database.
-Saved workbench source uses the repository-scoped TanStack Query cache (the default
-five-minute inactive lifetime). Returning from another workspace renders it immediately
-while rereading source, configuration and targets in the background. Focus and source
-revision changes also refresh it; every accepted read rechecks migration history even
-when the source text is unchanged. Refresh failures keep the editor and offer Retry.
-Drafts and approvals remain owned by the guarded Database session. CodeMirror measures
-its actual line geometry before its first visible paint and when revealed from a hidden
-tab or layout, keeping line numbers aligned without retaining a hidden global editor.
+On a direct Schema load, Studio starts reading the authored source and validation
+alongside the project snapshot. Saved source uses the repository-scoped TanStack Query
+cache (the default five-minute inactive lifetime). Returning from another workspace
+renders it immediately while rechecking saved source. Focus, reconnect and source
+revision changes also refresh it. Concurrent refreshes share a pending read, and a
+revision change during that read schedules a follow-up. Refresh failures keep the
+editor and offer Retry. Drafts and approvals remain owned by the guarded Database session.
+
+The initial Source view loads the editor first. The diagram builds its layout when
+opened, and the Access popup fetches GraphQL exposure evidence when requested.
+CodeMirror measures line geometry before its first visible paint and when revealed
+from a hidden tab or layout. Status refreshes its database target and generated
+contract evidence separately and rechecks migration history even when the source is
+unchanged. Its evidence is tied to the saved source and configuration revisions.
 **History & migrations** explains evolution and prepares migration artifacts.
 **Database status** leads with readiness and the relevant next action, with technical
 evidence under **Inspection details**. Development selects local PostgreSQL context;

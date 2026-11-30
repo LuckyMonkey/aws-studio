@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { deployLanes } from "aws-studio/config";
 import type { DeployValue } from "../../shared/api";
-import type { ModelApiGateway, ModelGateway } from "../../shared/gateways";
+import { COGNITO_AUTHORIZER_FIELDS, cognitoAuthorizerOptions, webSocketAuthorizerOptions, type ModelApiGateway, type ModelGateway } from "../../shared/gateways";
 import { deploymentSettingLabel } from "../deployment";
 import { inspectorHelpClasses, inspectorLabelClasses, inspectorStackedFieldClasses, inspectorSwitchFieldClasses } from "../inspector-ui";
 import { titleOf } from "../lookup";
@@ -55,10 +55,13 @@ function GatewayDeploy({ gateway, disabled, sourceOwned }: { readonly gateway: M
 }
 
 function GatewayAuthorization({ gateway, disabled, sourceOwned }: { readonly gateway: ModelApiGateway; readonly disabled: boolean; readonly sourceOwned: boolean }) {
-  const { draft, model, index, select } = useStudio();
+  const { draft, model, index, select, snapshot } = useStudio();
   const id = useId();
   const http = gateway.protocol === "http";
-  const reference = http ? gateway.authorizerResource ?? model.cognitoAuthorizerResource : gateway.authorizer;
+  const cognito = draft.gatewayCognito(gateway.id);
+  const lambda = draft.gatewayLambdaAuthorizer(gateway.id);
+  const reference = http ? cognito.userPoolId || model.cognitoAuthorizerResource : lambda;
+  const facts = snapshot.source.editability[gateway.id];
   const label = http ? "Cognito authorizer" : "Lambda authorizer";
   const help = sourceOwned ? "Edit this authorizer setting in source." : !reference ? http
     ? "Configure a Cognito user pool and app client before enabling this authorizer."
@@ -66,11 +69,37 @@ function GatewayAuthorization({ gateway, disabled, sourceOwned }: { readonly gat
     : http ? "When off, this gateway serves public routes only."
       : "When on, the Lambda checks the $connect handshake. Turning it off allows unauthenticated handshakes.";
   const enabled = draft.gatewayAuthorization(gateway.id);
-  return <div className={inspectorSwitchFieldClasses} data-slot="gateway-authorization-control">
-    <label className={inspectorLabelClasses} htmlFor={id}>{label}</label>
-    <InspectorSwitch id={id} label={label} checked={enabled} disabled={disabled || sourceOwned || (!reference && !enabled)} describedBy={`${id}-help`} onChange={value => draft.setGatewayAuthorization(gateway.id, value)} />
-    <p id={`${id}-help`} className={`${inspectorHelpClasses} col-span-full`}>{help}</p>
-    {reference ? <button type="button" className={buttonClasses({ variant: "link", className: "col-span-full w-fit" })} onClick={() => select(reference)}>{titleOf(index, reference)}</button> : null}
+  const lambdas = http ? [] : webSocketAuthorizerOptions(snapshot, gateway);
+  const lambdaSourceOwned = !["absent", "literal"].includes(facts?.authorizer?.kind ?? "");
+  const lambdaHelp = lambdaSourceOwned ? "Use a literal $connect authorizer setting to edit it here."
+    : "Only Lambdas declared as WebSocket authorizers in the same file as $connect are eligible.";
+  return <div className="grid min-w-0 gap-3" data-slot="gateway-authorization-control">
+    <div className={inspectorSwitchFieldClasses}>
+      <label className={inspectorLabelClasses} htmlFor={id}>{label}</label>
+      <InspectorSwitch id={id} label={label} checked={enabled} disabled={disabled || sourceOwned || (!reference && !enabled)} describedBy={`${id}-help`} onChange={value => draft.setGatewayAuthorization(gateway.id, value)} />
+      <p id={`${id}-help`} className={`${inspectorHelpClasses} col-span-full`}>{help}</p>
+    </div>
+    {http ? COGNITO_AUTHORIZER_FIELDS.map(field => {
+      const options = cognitoAuthorizerOptions(snapshot, field);
+      const value = cognito[field];
+      const fieldSourceOwned = facts?.[field]?.kind !== "literal";
+      return <div key={field} className={inspectorStackedFieldClasses}>
+        <label className={inspectorLabelClasses} htmlFor={`${id}-${field}`}>{field === "userPoolId" ? "User pool" : "App client"}</label>
+        <Select id={`${id}-${field}`} value={value} disabled={disabled || fieldSourceOwned || !options.length} onChange={event => draft.setGatewayCognito(gateway.id, { ...cognito, [field]: event.target.value })}>
+          {options.some(item => item.id === value) ? null : <option value={value} disabled>{value ? titleOf(index, value) : "Choose a resource"}</option>}
+          {options.map(item => <option key={item.id} value={item.id}>{item.path.join(".")}</option>)}
+        </Select>
+        {fieldSourceOwned ? <span className={inspectorHelpClasses}>Edit this reference in source.</span> : null}
+      </div>;
+    }) : <div className={inspectorStackedFieldClasses}>
+      <label className={inspectorLabelClasses} htmlFor={`${id}-lambda`}>Authorizer Lambda</label>
+      <Select id={`${id}-lambda`} value={lambda ?? ""} aria-describedby={`${id}-lambda-help`} disabled={disabled || lambdaSourceOwned || !lambdas.length} onChange={event => draft.setGatewayLambdaAuthorizer(gateway.id, event.target.value)}>
+        {lambdas.some(item => item.ref === lambda) ? null : <option value={lambda ?? ""} disabled>{lambda ? titleOf(index, lambda) : "Choose a WebSocket authorizer"}</option>}
+        {lambdas.map(item => <option key={item.ref} value={item.ref}>{item.id}</option>)}
+      </Select>
+      <span id={`${id}-lambda-help`} className={inspectorHelpClasses}>{lambdaHelp}</span>
+    </div>}
+    {reference ? <button type="button" className={buttonClasses({ variant: "link", className: "w-fit" })} onClick={() => select(reference)}>{titleOf(index, reference)}</button> : null}
   </div>;
 }
 
@@ -78,7 +107,7 @@ export function GatewaySettings({ gateway, disabled }: { readonly gateway: Model
   const { draftState, snapshot } = useStudio();
   const facts = snapshot.source.editability[gateway.id];
   const changes = draftState.entries.filter(entry => entry.kind === "gatewayConfiguration"
-    && (entry.operation.kind === "gatewayDeploy" || entry.operation.kind === "gatewayAuthorization") && entry.operation.gateway === gateway.id);
+    && (entry.operation.kind === "gatewayDeploy" || entry.operation.kind === "gatewayAuthorization" || entry.operation.kind === "gatewayCognito" || entry.operation.kind === "gatewayLambdaAuthorizer") && entry.operation.gateway === gateway.id);
   return <InspectorDisclosure title="Settings" status={changes.some(entry => entry.error) ? "invalid" : changes.length ? "modified" : undefined}>
     <div className="grid min-w-0 gap-3">
       <GatewayDeploy gateway={gateway} disabled={disabled} sourceOwned={!!facts?.deploy && !["absent", "literal", "condition"].includes(facts.deploy.kind)} />

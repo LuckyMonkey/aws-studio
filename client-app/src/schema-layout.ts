@@ -83,10 +83,16 @@ function packGroup(members: SchemaTable[], columns: number) {
     height: Math.max(...bottoms) - GUTTER + MARGIN };
 }
 
+const grouping = new WeakMap<DeclaredSchema, ReturnType<typeof relationshipGroups>>();
+
 /** Compact relationship neighborhoods, balanced for an overview instead of fixed three-column rows. */
 export function schemaLayout(schema: DeclaredSchema, aspectRatio = 1.5) {
   const aspect = Math.max(0.3, Math.min(4, aspectRatio));
-  const neighborhoods = relationshipGroups(schema);
+  let neighborhoods = grouping.get(schema);
+  if (!neighborhoods) {
+    neighborhoods = relationshipGroups(schema);
+    grouping.set(schema, neighborhoods);
+  }
   const area = schema.tables.reduce((sum, table) => sum + (TABLE_WIDTH + GUTTER) * (tableHeight(table) + GUTTER), 0);
   const targetWidth = Math.max(600, Math.sqrt(area * aspect));
   let best: { groups: (ReturnType<typeof packGroup> & { x: number; y: number })[]; width: number; height: number; score: number } | undefined;

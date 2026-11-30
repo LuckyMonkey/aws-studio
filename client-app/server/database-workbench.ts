@@ -3,13 +3,14 @@ import { checkSource, compileDatabaseSource, databaseConfigurationRevision, data
 export { compileDatabaseSource, databaseConfigurationRevision, databaseConfigurationSourceFiles, databasePrismaConfig, type CompiledDatabaseSource } from "aws-studio/contract-chain/database-contract-source";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parseEnv } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import type { PrismaNextConfig } from "@prisma/orm-framework/config/config-types";
 import { format as formatPrisma } from "@prisma/orm-framework/psl-parser/format";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { parseCompose, readProjectCompose } from "aws-studio/compose-services";
-import type { DatabaseContractImpact, DatabaseObservation, DatabaseSaveResult, DatabaseSourceReview, DatabaseTarget, DatabaseValidation, DatabaseWorkbench } from "../shared/database-workbench";
+import type { DatabaseContractImpact, DatabaseObservation, DatabaseSaveResult, DatabaseSourceReview, DatabaseTarget, DatabaseValidation, DatabaseWorkbench, DatabaseWorkbenchSource } from "../shared/database-workbench";
 import { readClientAccess } from "aws-studio/database/client-access";
 import { canonicalPrisma, diffPrisma } from "aws-studio/contract-chain/core";
 import type { DatabaseHistory } from "../shared/database-history";
@@ -20,21 +21,31 @@ import { EditError, writeSourceChange } from "aws-studio/source/io";
 import { withSourceWrite } from "aws-studio/source/source-gate";
 import { sha256 } from "./files";
 import { repositoryTargets } from "aws-studio/deploy/node";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 
 const REVIEW_TTL = 15 * 60_000;
 const configurationSalt = randomBytes(32);
 // Capture the inherited shell override before any custom Prisma config loads.
 // The repository's config reads dotenv privately; fresh root .env supplies the fallback.
 const inheritedPostgresHostPort = process.env.POSTGRES_HOST_PORT;
+const runFile = promisify(execFile);
+const safeOverrideKeys = new Set(["healthcheck", "restart", "labels", "logging", "deploy", "mem_limit", "cpus", "shm_size", "stop_grace_period"]);
+type PostgresService = { environment?: unknown; ports?: unknown };
 
 /** Compose resolves its own merges/interpolation without starting an engine or container. */
-function effectivePostgres(root: string) {
+function composeConfigCommand(root: string) {
   const replacement = process.env.FRAMEWORK_DOCKER_CLI;
-  const output = execFileSync(replacement ? process.execPath : "docker", [...(replacement ? [replacement] : []), "compose", "config", "--format", "json"], { cwd: root, encoding: "utf8", timeout: 15_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  return {
+    executable: replacement ? process.execPath : "docker",
+    args: [...(replacement ? [replacement] : []), "compose", "config", "--format", "json"],
+    options: { cwd: root, encoding: "utf8" as const, timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+  };
+}
+
+function effectivePostgres(output: string): PostgresService {
   const service = parseCompose(output).services?.postgres;
   if (!service) throw new Error("No effective PostgreSQL service");
-  return { environment: service.environment, ports: service.ports };
+  return service;
 }
 
 /** Separate, fixed PSL authority; generic framework config writers remain unchanged. */
@@ -51,29 +62,28 @@ export function databaseContractPath(root: string): string {
 
 export interface PrivateDatabaseTarget { readonly public: DatabaseTarget; readonly connection?: string }
 
-/** Resolve only the declared Compose PostgreSQL binding; never inherit DATABASE_URL. */
-export function resolvePrivateDatabaseTargets(root: string): readonly PrivateDatabaseTarget[] {
-  let local: PrivateDatabaseTarget;
+function productionTarget(root: string): PrivateDatabaseTarget {
   let handoffs: NonNullable<DatabaseTarget["handoffs"]> = [];
   try { handoffs = repositoryTargets(root).filter(target => target.mode === "prod").map(target => ({ deployment: target.name, account: target.account, region: target.region, command: `npm run db:migrate:cloud -- --deployment ${target.name} -c deployment=${target.name} --profile <PROFILE>${target.region ? ` --region ${target.region}` : ""}`, detail: "Separately authorized database write: launches the declared db-migrate task inside its VPC with direct IAM/TLS access. Review migration SQL and old/new application compatibility first; task logs and exit code establish execution outcome." })); } catch { /* Invalid target catalogs remain an explicit setup prerequisite. */ }
-  const production: PrivateDatabaseTarget = { public: { id: "production", label: "Production RDS", available: false, identity: sha256(JSON.stringify(["production-task-review-v1", handoffs])), handoffs, detail: "Production database access uses the declared VPC db-migrate task with private-database IAM/TLS access. Select a named deployment and profile below, check the deployed task destination, then explicitly authorize a billed read-only task. Applying reviewed SQL requires a separate approval. Direct local inspection is unavailable; Studio never opens database ingress or accepts connection URLs." } };
+  return { public: { id: "production", label: "Production RDS", available: false, identity: sha256(JSON.stringify(["production-task-review-v1", handoffs])), handoffs, detail: "Production database access uses the declared VPC db-migrate task with private-database IAM/TLS access. Select a named deployment and profile below, check the deployed task destination, then explicitly authorize a billed read-only task. Applying reviewed SQL requires a separate approval. Direct local inspection is unavailable; Studio never opens database ingress or accepts connection URLs." } };
+}
+
+function declaredPostgres(root: string): { postgres?: PostgresService; needsEffectiveConfig: boolean } {
   try {
     const compose = readProjectCompose(root);
     const override = path.join(root, "docker-compose.override.yml");
     const postgresOverride = existsSync(override) ? parseCompose(readFileSync(override, "utf8")).services?.postgres : undefined;
-    // Non-identity overrides do not change the safely established connection.
-    // Identity-changing Compose merge/interpolation remains fail-closed until
-    // its effective binding can be established; never silently use base ports.
-    const safeOverrideKeys = new Set(["healthcheck", "restart", "labels", "logging", "deploy", "mem_limit", "cpus", "shm_size", "stop_grace_period"]);
-    let postgres: { environment?: unknown; ports?: unknown } | undefined = compose.services?.postgres;
-    let effective = false;
-    if (postgresOverride && Object.keys(postgresOverride).some(key => !safeOverrideKeys.has(key))) {
-      try {
-        postgres = effectivePostgres(root); effective = true;
-      } catch {
-        return [{ public: { id: "local:postgres", label: "Local PostgreSQL", available: false, identity: sha256("unsupported-postgres-override"), detail: "Compose overrides PostgreSQL and its effective configuration could not be resolved. Install the Compose CLI and resolve docker compose config errors, then refresh. Studio does not start containers or expose connection values." } }, production];
-      }
-    }
+    return { postgres: compose.services?.postgres, needsEffectiveConfig: !!postgresOverride && Object.keys(postgresOverride).some(key => !safeOverrideKeys.has(key)) };
+  } catch {
+    return { needsEffectiveConfig: false };
+  }
+}
+
+const unresolvedOverride: PrivateDatabaseTarget = { public: { id: "local:postgres", label: "Local PostgreSQL", available: false, identity: sha256("unsupported-postgres-override"), detail: "Compose overrides PostgreSQL and its effective configuration could not be resolved. Install the Compose CLI and resolve docker compose config errors, then refresh. Studio does not start containers or expose connection values." } };
+
+/** Resolve only the declared Compose PostgreSQL binding and use a read-only connection. */
+function localTarget(root: string, postgres: PostgresService | undefined, effective: boolean): PrivateDatabaseTarget {
+  try {
     const environment = postgres?.environment;
     const env = Array.isArray(environment) ? Object.fromEntries(environment.flatMap(item => typeof item === "string" && item.includes("=") ? [[item.slice(0, item.indexOf("=")), item.slice(item.indexOf("=") + 1)]] : [])) : environment;
     const inputs = existsSync(path.join(root, ".env")) ? parseEnv(readFileSync(path.join(root, ".env"), "utf8")) : {};
@@ -87,11 +97,42 @@ export function resolvePrivateDatabaseTargets(root: string): readonly PrivateDat
     // Enforce read-only at the PostgreSQL session level as well as API selection.
     connection.searchParams.set("options", "-c default_transaction_read_only=on -c statement_timeout=15000");
     connection.searchParams.set("connect_timeout", "5");
-    local = { public: { id: "local:postgres", label: "Local PostgreSQL", available: true, identity: createHmac("sha256", configurationSalt).update(connection.toString()).digest("hex"), detail: `Compose postgres · loopback port ${Number(portInput)} · existing database only` }, connection: connection.toString() };
+    return { public: { id: "local:postgres", label: "Local PostgreSQL", available: true, identity: createHmac("sha256", configurationSalt).update(connection.toString()).digest("hex"), detail: `Compose postgres · loopback port ${Number(portInput)} · existing database only` }, connection: connection.toString() };
   } catch {
-    local = { public: { id: "local:postgres", label: "Local PostgreSQL", available: false, identity: sha256("unconfigured-local"), detail: "Set POSTGRES_HOST_PORT in root .env and use the declared loopback Compose binding. Studio never starts Compose." } };
+    return { public: { id: "local:postgres", label: "Local PostgreSQL", available: false, identity: sha256("unconfigured-local"), detail: "Set POSTGRES_HOST_PORT in root .env and use the declared loopback Compose binding. Studio never starts Compose." } };
   }
-  return [local, production];
+}
+
+/** Resolve fresh identities synchronously where operation checks already require them. */
+export function resolvePrivateDatabaseTargets(root: string): readonly PrivateDatabaseTarget[] {
+  const production = productionTarget(root);
+  const { postgres, needsEffectiveConfig } = declaredPostgres(root);
+  if (!needsEffectiveConfig) return [localTarget(root, postgres, false), production];
+  try {
+    const { executable, args, options } = composeConfigCommand(root);
+    const output = execFileSync(executable, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    return [localTarget(root, effectivePostgres(output), true), production];
+  } catch {
+    // Identity-changing merge/interpolation must be resolved before the binding can be used.
+    return [unresolvedOverride, production];
+  }
+}
+
+/** Workbench evidence uses the same binding rules without blocking Studio during Compose. */
+async function publicDatabaseTargets(root: string, signal?: AbortSignal): Promise<readonly DatabaseTarget[]> {
+  signal?.throwIfAborted();
+  const production = productionTarget(root).public;
+  const { postgres, needsEffectiveConfig } = declaredPostgres(root);
+  if (!needsEffectiveConfig) return [localTarget(root, postgres, false).public, production];
+  try {
+    const { executable, args, options } = composeConfigCommand(root);
+    const { stdout } = await runFile(executable, args, { ...options, signal });
+    signal?.throwIfAborted();
+    return [localTarget(root, effectivePostgres(stdout), true).public, production];
+  } catch {
+    signal?.throwIfAborted();
+    return [unresolvedOverride.public, production];
+  }
 }
 
 const OBSERVATION_LIMITS = [
@@ -142,36 +183,90 @@ export function authorizationRecord(root: string): Pick<DatabaseWorkbench, "auth
   }
 }
 
+interface PendingCompilation {
+  readonly controller: AbortController;
+  readonly promise: Promise<CompiledDatabaseSource>;
+  consumers: number;
+}
+
 export class DatabaseWorkbenchService {
   readonly ownWrites = new Map<string, string>();
   private readonly reviews = new Map<string, DatabaseSourceReview & { readonly contractImpact: DatabaseContractImpact }>();
   private readonly compiled = new Map<string, CompiledDatabaseSource>();
+  private readonly compiling = new Map<string, PendingCompilation>();
   private saving = false;
 
   constructor(readonly root: string, private readonly refresh?: () => Promise<unknown>, private readonly inspectionClient?: (connection: string, config: PrismaNextConfig) => DatabaseInspectionClient) {}
 
   async compile(source: string, signal?: AbortSignal): Promise<CompiledDatabaseSource> {
+    signal?.throwIfAborted();
     checkSource(source);
     // Config identity is part of every cache key; source text is never keyed by a generation alone.
-    const key = databaseConfigurationRevision(this.root) + ":" + sha256(source);
+    const sourceHash = sha256(source);
+    const key = databaseConfigurationRevision(this.root) + ":" + sourceHash;
     signal?.throwIfAborted();
     const existing = this.compiled.get(key);
     if (existing) return existing;
-    const result = await compileDatabaseSource(this.root, source, signal);
-    if (this.compiled.size >= 12) this.compiled.delete(this.compiled.keys().next().value!);
-    this.compiled.set(result.configRevision + ":" + sha256(source), result);
-    return result;
+    const pending = this.compiling.get(key) ?? this.startCompilation(key, source, sourceHash);
+    pending.consumers++;
+    return new Promise((resolve, reject) => {
+      const release = () => {
+        signal?.removeEventListener("abort", abort);
+        if (--pending.consumers === 0 && this.compiling.get(key) === pending) {
+          this.compiling.delete(key);
+          pending.controller.abort();
+        }
+      };
+      const abort = () => { release(); reject(signal?.reason); };
+      signal?.addEventListener("abort", abort, { once: true });
+      void pending.promise.then(result => {
+        if (signal?.aborted) return;
+        release();
+        resolve(result);
+      }, error => {
+        if (signal?.aborted) return;
+        release();
+        reject(error);
+      });
+    });
   }
 
-  async load(): Promise<DatabaseWorkbench> {
-    const source = readFileSync(databaseContractPath(this.root), "utf8");
+  private startCompilation(key: string, source: string, sourceHash: string): PendingCompilation {
+    const controller = new AbortController();
+    const promise = compileDatabaseSource(this.root, source, controller.signal).then(result => {
+      controller.signal.throwIfAborted();
+      if (this.compiled.size >= 12) this.compiled.delete(this.compiled.keys().next().value!);
+      this.compiled.set(result.configRevision + ":" + sourceHash, result);
+      return result;
+    }).finally(() => {
+      if (this.compiling.get(key)?.controller === controller) this.compiling.delete(key);
+    });
+    const pending = { controller, promise, consumers: 0 };
+    this.compiling.set(key, pending);
+    return pending;
+  }
+
+  private async readSavedSource(signal?: AbortSignal): Promise<{ workbench: DatabaseWorkbenchSource; compiled: CompiledDatabaseSource }> {
+    signal?.throwIfAborted();
+    const source = await readFile(databaseContractPath(this.root), { encoding: "utf8", signal });
+    signal?.throwIfAborted();
     const accessModules = await applySourceAccessModules(this.root);
-    const compiled = await this.compile(source);
+    const compiled = await this.compile(source, signal);
     const { validation, configRevision } = compiled;
-    return { file: CONTRACT_FILE, source, ...(accessModules ? { accessModules } : {}), revision: sha256(source), configRevision, validation,
+    const workbench = { file: CONTRACT_FILE, source, ...(accessModules ? { accessModules } : {}), revision: validation.sourceHash, configRevision, validation,
       capabilities: { dialect: "Prisma 8 · installed 8.0.0-rc.14", semanticValidation: true, formatting: true, languageServer: false,
-        notes: ["Validation and formatting use the installed Prisma 8 parser and configured PostgreSQL interpreter.", "Completion provides syntax and local model suggestions. A compatible distributable language server is not exported by the installed packages; semantic completion, refactoring and safe rename are unavailable.", "The diagram is a projection. Valid declarations outside its supported surface remain accessible in source."] },
-      targets: resolvePrivateDatabaseTargets(this.root).map(target => target.public), ...authorizationRecord(this.root), emitted: await emittedContractEvidence(this.root, compiled) };
+        notes: ["Validation and formatting use the installed Prisma 8 parser and configured PostgreSQL interpreter.", "Completion provides syntax and local model suggestions. A compatible distributable language server is not exported by the installed packages; semantic completion, refactoring and safe rename are unavailable.", "The diagram is a projection. Valid declarations outside its supported surface remain accessible in source."] } };
+    signal?.throwIfAborted();
+    return { workbench, compiled };
+  }
+
+  async loadSource(signal?: AbortSignal): Promise<DatabaseWorkbenchSource> { return (await this.readSavedSource(signal)).workbench; }
+
+  async load(signal?: AbortSignal): Promise<DatabaseWorkbench> {
+    const { workbench, compiled } = await this.readSavedSource(signal);
+    const [targets, emitted] = await Promise.all([publicDatabaseTargets(this.root, signal), emittedContractEvidence(this.root, compiled, signal)]);
+    signal?.throwIfAborted();
+    return { ...workbench, targets, ...authorizationRecord(this.root), emitted };
   }
 
   async validate(source: string, signal?: AbortSignal): Promise<DatabaseValidation> { return (await this.compile(source, signal)).validation; }

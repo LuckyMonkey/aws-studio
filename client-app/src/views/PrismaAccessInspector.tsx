@@ -23,6 +23,7 @@ type ParsedAccess = ReturnType<typeof readClientAccess>;
 export type AccessSelection = { readonly kind: "model" | "enum"; readonly name: string; readonly line: number; readonly member?: string };
 
 export interface PrismaAccessInspectorProps {
+  readonly directives?: readonly SourceDirective[];
   readonly source: string;
   readonly parsed: ParsedAccess;
   readonly line: number;
@@ -396,7 +397,7 @@ function EnumAccess({ parsed, directives, selection, source, modules, onApplySou
 
 export function PrismaAccessInspector(props: PrismaAccessInspectorProps) {
   const { source, parsed, line, onNavigate, onEditSource, onClose } = props;
-  const directives = useMemo(() => accessDirectives(source), [source]);
+  const directives = useMemo(() => props.directives ?? accessDirectives(source), [props.directives, source]);
   const selection = accessSelectionAt(source.split("\n"), parsed, line);
   const graph = selection?.kind === "model" ? parsed.graph.models[selection.name] : undefined;
   const ruled = selection?.kind === "model" && !graph && !!parsed.rows.models[selection.name];

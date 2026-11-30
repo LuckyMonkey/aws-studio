@@ -30,7 +30,7 @@ test("every relationship has an action and a relevant value, never a capability-
   const expected: Readonly<Record<Relation, string>> = {
     env: "Reads: declared label", secret: "Loads secret: declared label", supplies: "Supplies input: declared label", maps: "Maps into: declared label",
     routes: "Routes to: declared label", authorizes: "Authorizes: data", grant: "Grants access: data",
-    database: "Connects to: data", localReplay: "Local replay: caller", trigger: "Triggers: declared label",
+    database: "Connects to: data", databaseSetting: "Configures: declared label", localReplay: "Local replay: caller", trigger: "Triggers: declared label",
     runsTask: "Runs task: data", startsWorkflow: "Starts workflow: data", invokesAgent: "Invokes agent: data", usesGateway: "Invokes gateway: data", usesTool: "Exposes tool: data",
     step: "Executes step: data", integration: "Calls service: data", completesCallback: "Completes callback: data",
     manageConnections: "Sends replies via: data", contains: "Contains: data", cdk: "References: data", deployWhen: "Conditional Deployment: $data",

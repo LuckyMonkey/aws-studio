@@ -902,12 +902,22 @@ there outright: no interface endpoint reaches API Gateway's management API.
 
 ### The database
 
-The imported `defineDatabase` declaration in
-`framework-config/databases/application.ts` owns the primary resource, VPC,
-private/isolated subnet and PostgreSQL settings. The root selects it once; workloads
-keep `database: true`. There is no password in a workload:
+The application owns its primary PostgreSQL declaration in
+`framework-config/databases/application.ts`. Declare the VPC, private or isolated
+subnet, database name and settings there. The root selects one database, and
+workloads opt in with `database: true`. The framework builds the production stack
+when the CDK composition invokes `createFrameworkDatabase` from
+`aws-studio/cdk/rds-stack`. Development uses the local PostgreSQL volume.
 
 ```ts
+// framework-config/databases/application.ts
+export const applicationDatabase = defineDatabase({
+  id: "application",
+  vpc: applicationVpc,
+  subnet: "isolated",
+  databaseName: "app_db",
+});
+
 // framework.config.ts
 database: applicationDatabase,
 
@@ -918,19 +928,35 @@ database: applicationDatabase,
 const database = getDatabase(databaseConnection());
 ```
 
-Infrastructure settings resolve from explicit CDK context, then the selected input file's
-`DATABASE_*` overrides, then declaration `settings`, then framework defaults. Nonblank
-database values supplied by the production template remain overrides: remove an override
-when the TypeScript declaration should own that setting. Moving declaration files does
-not alter those values or their precedence.
+Production infrastructure settings resolve from explicit CDK context, the selected
+input file's `DATABASE_*` overrides, a public input referenced by `settingsInputs`,
+literal declaration `settings`, then framework defaults. Remove a legacy override
+to make its mapped input or literal setting take effect. A mapping refers directly
+to a registered `inputs` value, for example
+`settingsInputs: { instanceClass: inputs.database.instanceClass }`.
+Blank or missing mapped values fall through to the inline or framework default.
+An invalid winning value blocks review and synthesis. Studio shows source
+references and authored fallbacks. [Configuring database input mappings](framework-studio/network-database-declarations.md)
 
-Studio's **Application database** node represents the declaration in both modes. Its
-inspector shows local PostgreSQL in Development and Amazon RDS in Production. The two
-environments share a schema and hold independent data. **Database → Configure PostgreSQL**
-also opens the inspector. Use **Infrastructure** to inspect the owning RDS stack. The
-inspector shows the VPC home, declared consumers, application/direct/reader connection
-paths, and settings for Multi-AZ, replicas, Proxy, storage, backups and maintenance.
-Deployment inputs and CDK context retain precedence.
+Studio's **Application database** node shows both environments and opens
+production settings for placement, capacity, availability, connections and maintenance.
+Open **Database parameters** to create a public source value, find a mapped input, or
+open the production CDK input file at the setting to override. The map connects
+that group to RDS for production when a setting has a mapped input or a configured
+CDK input file override. The connection shows which setting each source configures.
+Use the RDS inspector to edit inline settings. The parameters inspector previews
+the conventional production inputs file. Deployment review uses the selected target.
+The two environments share a schema and hold independent data. In an app wired to the
+framework database factory, **Add to application → RDS** registers a primary declaration
+and **Remove resource → Review removal** removes an unused declaration. Existing
+workload consumers and source imports block removal until resolved.
+
+Use **When the production stack is deleted** to review retention in
+`framework-config/deployment/stateful-resources.ts`. The reference starter uses
+**Take a final snapshot**. Deploy **Keep database** before teardown to preserve the
+writer and its dependencies. Use **Database recovery** to review a reference to the original retained
+database before deploying again. The deployed protection and retained physical identity
+are checked by the existing deployment workflows. [Retention and redeploy](DATABASE.md#retaining-and-referencing-postgresql)
 **Change placement** reviews one coordinated source edit for the database and every
 framework database consumer, preserving workload subnet tiers and IAM/connection policy.
 It never copies data or relocates a running RDS instance. Existing deployments need a
@@ -967,9 +993,10 @@ the helper keeps one randomly selected replica per execution environment and nev
 against the writer. Read-after-write consistency and transactions belong on the writer.
 See [Database](DATABASE.md#writer-and-reader-connections) for pooling and consistency details.
 
-The database is ordinary CDK, built into the network with `frameworkVpc(this, applicationVpc)`, with no
-security groups or ingress rules of its own. Its declaration must match the VPC named in
-the database binding; consumers in another VPC are rejected in both modes:
+Projects with a custom database stack can keep an explicit `resource` reference in
+`defineDatabase`. In that layout the native class and integration remain the app's
+responsibility. Its declaration must match the VPC named in the database binding.
+Consumers in another VPC are rejected in both modes.
 
 
 ```ts

@@ -78,7 +78,7 @@ export const FRAMEWORK_INPUT_GROUPS: Readonly<Record<FrameworkSettingOwner, {
   readonly rule?: string;
 }>> = {
   deployment: { id: "framework:deployment", title: "Deployment settings", reader: "framework-config/inputs/deployment.ts at synthesis", modes: ["dev", "prod"] },
-  database: { id: "framework:database", title: "Production database", reader: "the production database declaration at synthesis", modes: ["prod"] },
+  database: { id: "framework:database", title: "Database parameters", reader: "the production database declaration at synthesis", modes: ["prod"] },
   local: { id: "framework:local", title: "Local development", reader: "Docker Compose and the local tooling", modes: ["dev"] },
   authentication: { id: "resource:signInProviders", title: "Sign-in providers", reader: "the Cognito stack at synthesis", modes: ["dev", "prod"],
     rule: "Each provider is included where its file sets all of its lines and left out where it sets none; once one is set, the rest are required there. Client secrets reach Secrets Manager through npm run deploy:resources." },

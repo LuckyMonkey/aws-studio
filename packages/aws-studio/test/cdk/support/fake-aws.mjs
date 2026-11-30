@@ -115,6 +115,17 @@ switch (key) {
     const stack = requireStack();
     reply({ StackResources: stack.Resources ?? [] });
   }
+  case "rds describe-db-instances": {
+    const identifier = options["db-instance-identifier"];
+    const instances = (account.databases ?? []).filter(instance => !identifier || instance.DBInstanceIdentifier === identifier);
+    if (identifier && !instances.length) fail("not-found", "An error occurred (DBInstanceNotFound) when calling the DescribeDBInstances operation.");
+    reply({ DBInstances: instances });
+  }
+  case "rds list-tags-for-resource": {
+    const instance = (account.databases ?? []).find(instance => instance.DBInstanceArn === options["resource-name"]);
+    if (!instance) fail("not-found", "An error occurred (DBInstanceNotFound) when calling the ListTagsForResource operation.");
+    reply({ TagList: instance.TagList ?? [] });
+  }
   case "ssm get-parameters-by-path": {
     const path = options.path ?? "/";
     reply({ Parameters: (account.parameters ?? []).filter((parameter) => parameter.Name.startsWith(path)) });

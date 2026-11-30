@@ -4,6 +4,10 @@ import { gatewaysOf } from "../../shared/gateways";
 import { withConnectionAuthorizations } from "../../shared/permissions";
 
 const pool = "resource:cognito.userPool";
+const client = "resource:cognito.userPoolClient";
+const fallbackPool = "resource:alternate.pool";
+const fallbackClient = "resource:alternate.client";
+const fallbackLambda = "lambda:alternate-authorizer";
 
 function apiGatewayFixture(studio: StudioFixture) {
   for (const model of Object.values(studio.response.snapshot.models)) {
@@ -15,23 +19,32 @@ function apiGatewayFixture(studio: StudioFixture) {
     const routes = [http, socket, connect, mount];
     Object.assign(model, {
       cognitoAuthorizerResource: pool,
-      resources: [...model.resources, { id: pool, path: ["cognito", "userPool"], kind: "member", absent: false, typeText: "IUserPool" }],
+      resources: [...model.resources, ...[pool, client, fallbackPool, fallbackClient].map(id => ({ id, path: id.slice(9).split("."), kind: "member", absent: false }))],
       targets: [...model.targets,
         { ...base, ref: socket.target, id: "status", title: "Status", role: "webSocket", origins: [socket.origin] },
-        { ...base, ref: connect.authorizer, id: "upgrade-authorizer", title: "Upgrade authorizer", role: "webSocketAuthorizer" },
+        { ...base, ref: connect.authorizer, id: "upgrade-authorizer", title: "Upgrade authorizer", role: "webSocketAuthorizer", origins: ['webSocket["connect"].authorizer'] },
+        { ...base, ref: fallbackLambda, id: "alternate-authorizer", title: "Alternate authorizer", role: "webSocketAuthorizer", origins: ['webSocket["candidate"].authorizer'] },
       ],
+      ownership: { ...model.ownership, [connect.authorizer]: { managedBy: "developer", basis: "default" }, [fallbackLambda]: { managedBy: "developer", basis: "default" } },
       routes: [...model.routes, ...routes],
       gateways: [
         ...gatewaysOf(model),
-        { id: "gateway:http:orders", protocol: "http", title: "Orders API", routes: [http.id, mount.id], lanes: base.lanes, stackResource: "framework-stack:OrdersHttpApiGatewayStack", origin: 'apiGateways["orders"]', authorizerResource: pool, authorizationEnabled: true },
+        { id: "gateway:http:orders", protocol: "http", title: "Orders API", routes: [http.id, mount.id], lanes: base.lanes, stackResource: "framework-stack:OrdersHttpApiGatewayStack", origin: 'apiGateways["orders"]', authorizerResource: pool, authorizerClient: client, authorizationEnabled: true },
         { id: "gateway:websocket:updates", protocol: "websocket", title: "Updates API", routes: [socket.id, connect.id], lanes: base.lanes, stackResource: "framework-stack:UpdatesWebSocketApiStack", origin: 'apiGateways["updates"]', authorizer: connect.authorizer, authorizationEnabled: true },
       ],
     });
   }
   for (const [id, origin] of [["gateway:http:orders", 'apiGateways["orders"]'], ["gateway:websocket:updates", 'apiGateways["updates"]']]) {
     Object.assign(studio.response.snapshot.source.entities, { [id]: { origin, key: location, value: location } });
-    Object.assign(studio.response.snapshot.source.editability, { [id]: { deploy: { kind: "absent" }, authorization: { kind: "absent" } } });
+    Object.assign(studio.response.snapshot.source.editability, { [id]: { deploy: { kind: "absent" }, authorization: { kind: "absent" }, userPoolId: { kind: "literal" }, userPoolClientId: { kind: "literal" }, authorizer: { kind: "literal" } } });
   }
+  for (const id of ["route:ws:updates:$connect", "lambda:upgrade-authorizer", fallbackLambda]) {
+    Object.assign(studio.response.snapshot.source.entities, { [id]: { origin: 'webSocket["connect"]', key: location, value: location } });
+  }
+  Object.assign(studio.response.snapshot.source, { permissionCapabilities: [
+    ...[pool, fallbackPool].map(resource => ({ resource, canonicalTypes: ["aws-cognito:IUserPool"], category: "resource" })),
+    ...[client, fallbackClient].map(resource => ({ resource, canonicalTypes: ["aws-cognito:IUserPoolClient"], category: "resource" })),
+  ] });
 }
 
 function gatewaysFixture(studio: StudioFixture) {
@@ -215,6 +228,22 @@ for (const gateway of [
   await authorizer.click();
   await expect(authorizer).toHaveAttribute("aria-checked", "false");
   await expect(inspector.getByRole("button", { name: gateway.link, exact: true })).toBeVisible();
+  const selection = gateway.id.startsWith("gateway:http")
+    ? { kind: "gatewayCognito", gateway: gateway.id, selection: { userPoolId: fallbackPool, userPoolClientId: fallbackClient } }
+    : { kind: "gatewayLambdaAuthorizer", gateway: gateway.id, authorizer: fallbackLambda };
+  if (selection.kind === "gatewayCognito") {
+    const poolPicker = inspector.getByRole("combobox", { name: "User pool", exact: true });
+    const clientPicker = inspector.getByRole("combobox", { name: "App client", exact: true });
+    await expect(poolPicker).toHaveValue(pool);
+    await expect(clientPicker).toHaveValue(client);
+    await poolPicker.selectOption(fallbackPool);
+    await clientPicker.selectOption(fallbackClient);
+  } else {
+    const lambdaPicker = inspector.getByRole("combobox", { name: "Authorizer Lambda", exact: true });
+    await expect(lambdaPicker).toHaveValue("lambda:upgrade-authorizer");
+    await expect(lambdaPicker).toHaveAccessibleDescription("Only Lambdas declared as WebSocket authorizers in the same file as $connect are eligible.");
+    await lambdaPicker.selectOption(fallbackLambda);
+  }
   await inspector.locator("summary").filter({ hasText: /^Routes/ }).click();
   await expect(inspector.getByText(gateway.inactive)).toBeVisible();
   await assertAccessible(page);
@@ -224,6 +253,7 @@ for (const gateway of [
     edits: [
       { kind: "gatewayDeploy", gateway: gateway.id, value: "cloud-only" },
       { kind: "gatewayAuthorization", gateway: gateway.id, enabled: false },
+      selection,
     ],
   });
   await page.getByRole("button", { name: "Back to Editing", exact: true }).click();

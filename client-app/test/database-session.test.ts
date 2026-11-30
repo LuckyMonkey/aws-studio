@@ -162,6 +162,23 @@ test("private connection identity changes invalidate observations even when auth
   assert.equal(session.getSnapshot().observation, undefined);
 });
 
+test("source and Status reads can arrive separately and only matching evidence authorizes a target observation", () => {
+  const { session } = fixture();
+  const { targets, ...sourceOnly } = workbench();
+  const next = { ...sourceOnly, configRevision: "changed-config" };
+  const result = observation();
+  session.sync(next, workbench());
+  session.acceptObservation(session.beginObservation("local:postgres"), result);
+  assert.equal(session.getSnapshot().observation, undefined);
+
+  session.sync(next, { ...next, targets });
+  session.acceptObservation(session.beginObservation("local:postgres"), result);
+  assert.equal(session.getSnapshot().observation, result);
+
+  session.sync(next);
+  assert.equal(session.getSnapshot().observation, result, "Leaving Status preserves the accepted observation");
+});
+
 test("unreachable database evidence remains unknown instead of claiming a schema match", () => {
   const { session } = fixture();
   const result: DatabaseObservation = { ...observation(), status: "unreachable", marker: { status: "unknown" }, physical: { status: "unknown", issues: [], warnings: [] }, migrationState: { status: "unknown", message: "Database could not be reached." } };

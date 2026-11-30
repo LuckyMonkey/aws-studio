@@ -57,7 +57,7 @@ test("catalog identities use defining sources, project declarations and structur
   assert.deepEqual(ownershipOf(projected, group.id), { managedBy: "framework", basis: "entries" });
   assert.equal(ownershipOf(projected, mixed.id).basis, "project");
   const { integrations: settingIntegrations, ...settingOwner } = ownershipOf(projected, setting.id);
-  assert.deepEqual(settingOwner, { managedBy: "framework", basis: "inherited", from: "database:app" }, "a database override follows the database declaration");
+  assert.deepEqual(settingOwner, { managedBy: "developer", basis: "inherited", from: "database:app" }, "a database override follows the application-owned database declaration");
   assert.match((settingIntegrations ?? []).join(" "), /Read by the production database declaration/, "and states its framework reader without changing its owner");
   assert.equal(ownershipOf(projected, "local:postgres").managedBy, "developer");
   assert.match((ownershipOf(projected, "local:postgres").integrations ?? []).join(" "), /Runs the database:app declaration locally/);

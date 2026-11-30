@@ -314,14 +314,21 @@ never scoped by which network is selected. Select an individual entry to change 
 deployment scope. Client mapping Dev/Prod pills
 continue to control file generation rather than workload deployment.
 
-The **Application database** node opens the managed database inspector. Identity and
-description lead into Development and Production implementations, the required VPC home
-and connection paths. Group production capacity, availability, connections and maintenance
-into disclosures, followed by caller pool defaults, deployment overrides and ownership
-details. **Infrastructure → Inspect database stack** opens the RDS stack inspector.
-Explain independent data and shared schema without implying local replication or live health.
-Placement uses a coordinated source review for the database and its consumers, with no
-public or unplaced option. Existing RDS moves require cutover planning and a separate deployment.
+The **Application database** node opens one inspector for both environments. Two plain
+implementation rows name local PostgreSQL and production RDS. **View schema** opens the
+shared schema, and **Local storage** identifies the Compose service and its volumes.
+**Production RDS** holds placement, data retention, capacity, availability, Proxy
+and maintenance. Connection paths appear with Proxy controls. Show optional fields as
+their prerequisites are enabled, with a reset action for existing overrides. Caller
+pool defaults and connected workloads sit below production settings. Application
+ownership needs no separate disclosure. An explicit framework owner keeps the standard
+ownership controls. A database backed by a project stack links to it under
+**Infrastructure → Inspect database stack**.
+**Database parameters** opens the production parameter inspector. The settings editor
+keeps its inline values editable as fallbacks. Links on each affected setting open
+its mapped public parameter or the exact production CDK variable.
+Placement stages one review for the database and its consumers. Existing RDS moves
+require cutover planning and a separate deployment.
 
 For workloads, Implementation stays in the header. One **Settings** disclosure begins
 with Deploy, its condition and required-input controls, followed by **HTTP routing and access**,

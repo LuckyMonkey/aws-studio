@@ -21,12 +21,13 @@ const validateCognitoReference = (reference: CognitoReference, destination: Stat
 const assertDatabaseReference = (reference: unknown, destination: StatefulDestination) => (require("aws-studio/deploy/stateful-references") as typeof import("aws-studio/deploy/stateful-references")).assertDatabaseReference(reference, destination);
 
 /** A name is never ownership proof. Tags must agree with durable physical evidence when present. */
-function assertOwner(kind: StatefulKind, physicalId: string, arn: string, tags: Record<string, string>, originalDeployment: string, destination: StatefulDestination, read: StatefulAwsReader, aws: AwsTarget, evidenceRoot: string) {
+function assertOwner(kind: StatefulKind, physicalId: string, arn: string, tags: Record<string, string>, originalDeployment: string, destination: StatefulDestination, read: StatefulAwsReader, aws: AwsTarget, evidenceRoot: string, databaseResourceId?: string) {
   requireValue(tags["framework:owner"] === "matts-aws-framework" && tags["framework:deployment"] === originalDeployment, "Resource ownership is unproven or conflicts with the selected original framework deployment. Names alone cannot authorize reuse.");
   requireValue(tags["framework:mode"] === destination.mode, "The retained resource belongs to another environment mode. Select its original mode; cross-environment reuse is unsupported.");
   const ledgers = readRetainedResources(evidenceRoot, destination.account, destination.region, originalDeployment);
   requireValue(ledgers.every(ledger => ledger.mode === destination.mode), "Retained-resource ledger belongs to another environment mode. Resolve the ownership mismatch before reuse.");
-  const matches = ledgers.flatMap(ledger => ledger.observations.flatMap(observation => observation.resources.filter(resource => resource.physicalId === physicalId && resource.type === (kind === "database" ? "AWS::RDS::DBInstance" : "AWS::Cognito::UserPool"))));
+  const history = ledgers.flatMap(ledger => ledger.observations.flatMap(observation => observation.resources.filter(resource => resource.physicalId === physicalId && resource.type === (kind === "database" ? "AWS::RDS::DBInstance" : "AWS::Cognito::UserPool"))));
+  const matches = history.filter(resource => kind !== "database" || resource.policy !== "Snapshot");
   let sourceStackId: string | undefined = matches.at(-1)?.stackId;
   let verifiedDeletedStackId: string | undefined;
   // CFN retains deleted-stack lookup for a limited period. Live ownership always refuses.
@@ -45,6 +46,13 @@ function assertOwner(kind: StatefulKind, physicalId: string, arn: string, tags: 
     }
   } catch (error) {
     if (!(error instanceof AwsCliError && error.kind === "not-found")) throw error;
+  }
+  if (kind === "database") {
+    const original = history.filter(resource => !sourceStackId || resource.stackId === sourceStackId);
+    requireValue(!original.length || original.some(resource => resource.policy !== "Snapshot"), "The recorded teardown left a final snapshot. Use a separate snapshot restoration workflow for this database.");
+    const bound = original.filter(resource => resource.policy !== "Snapshot" && resource.databaseResourceId !== undefined);
+    requireValue(bound.every(resource => resource.databaseResourceId === databaseResourceId), "The immutable RDS writer ID has changed since the teardown review. Reinspect the original database before recovery.");
+    requireValue(bound.every(resource => (!resource.appId || resource.appId === tags["framework:app-id"]) && (!resource.stage || resource.stage === tags["framework:stage"])), "The live RDS writer lineage conflicts with the teardown review. Reinspect the original database before recovery.");
   }
   requireValue(sourceStackId || (kind === "cognito" && tags["aws:cloudformation:stack-id"]), "No exact retained physical-resource/StackId evidence was found. Preserve or restore the teardown ledger before recovery.");
   sourceStackId ??= tags["aws:cloudformation:stack-id"];
@@ -129,7 +137,7 @@ export function discoverStatefulReference(kind: StatefulKind, physicalId: string
   requireValue(db.Engine === "postgres" && !db.DBClusterIdentifier && !db.ReadReplicaSourceDBInstanceIdentifier, "Only a direct PostgreSQL writer instance can be referenced. Clusters and replicas require a separate recovery path.");
   requireValue(db.IAMDatabaseAuthenticationEnabled && db.StorageEncrypted && !db.PubliclyAccessible && (!db.PendingModifiedValues || Object.keys(db.PendingModifiedValues).length === 0), "Retained database must be private, encrypted, IAM-enabled and free of pending modifications before reuse.");
   const tags = tagsOf(read(["rds", "list-tags-for-resource", "--resource-name", db.DBInstanceArn], aws).TagList);
-  const owner = assertOwner(kind, physicalId, db.DBInstanceArn, tags, originalDeployment, destination, read, aws, evidenceRoot);
+  const owner = assertOwner(kind, physicalId, db.DBInstanceArn, tags, originalDeployment, destination, read, aws, evidenceRoot, db.DbiResourceId);
   const subnetGroup = db.DBSubnetGroup;
   requireValue(subnetGroup?.SubnetGroupStatus === "Complete" && subnetGroup.VpcId && subnetGroup.Subnets?.every((subnet: any) => subnet.SubnetStatus === "Active"), "Database subnet group or its original subnets are unavailable. Restore networking independently before reuse.");
   const vpcId = subnetGroup.VpcId;
@@ -172,7 +180,7 @@ export function discoverStatefulReference(kind: StatefulKind, physicalId: string
   const key = read(["kms", "describe-key", "--key-id", db.KmsKeyId], aws).KeyMetadata;
   requireValue(key?.Enabled === true && key.KeyState === "Enabled" && key.AWSAccountId === destination.account, "Database encryption key is unavailable or pending deletion. Resolve KMS dependencies separately.");
   const retainedSecrets = readRetainedResources(evidenceRoot, destination.account, destination.region, originalDeployment).flatMap(ledger => ledger.observations.flatMap(observation => {
-    const dependencies = observation.resources.find(resource => resource.physicalId === physicalId && resource.stackId === owner.sourceStackId)?.dependencyPhysicalIds ?? [];
+    const dependencies = observation.resources.find(resource => resource.physicalId === physicalId && resource.stackId === owner.sourceStackId && resource.policy !== "Snapshot")?.dependencyPhysicalIds ?? [];
     return observation.resources.filter(resource => resource.stackId === owner.sourceStackId && resource.type === "AWS::SecretsManager::Secret" && ["Retain", "RetainExceptOnCreate"].includes(resource.policy) && resource.physicalId && dependencies.includes(resource.physicalId)).map(resource => resource.physicalId!);
   }));
   const distinctSecrets = [...new Set(retainedSecrets)];

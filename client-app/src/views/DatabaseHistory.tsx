@@ -13,7 +13,7 @@ import type {
   DatabaseMigrationReview,
   DatabaseSchemaComparison,
 } from "../../shared/database-history";
-import type { DatabaseObservation, DatabaseValidation, DatabaseWorkbench } from "../../shared/database-workbench";
+import type { DatabaseObservation, DatabaseValidation, DatabaseWorkbenchSource } from "../../shared/database-workbench";
 import { call } from "../http";
 import {
   WorkbenchDialog,
@@ -322,7 +322,7 @@ export function DatabaseHistory({
   readonly observation?: DatabaseObservation;
   readonly snapshotRevision: string;
   readonly active: boolean;
-  readonly saved: DatabaseWorkbench;
+  readonly saved: DatabaseWorkbenchSource;
   readonly draft: string;
   readonly draftValidation?: DatabaseValidation;
   readonly dirty: boolean;

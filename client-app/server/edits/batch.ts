@@ -21,7 +21,9 @@ import { EditError, sourceContents, writeSourceChange } from "aws-studio/source/
 import { assertCreationFile, creationCapability, planCreation, type CreationExpectation } from "./creation";
 import { planPlacement, planNetwork, planNetworkRemoval } from "./networks";
 import { planDatabasePlacement, planDatabaseSettings } from "./database";
+import { planDatabaseRemoval } from "./database-removal";
 import { databaseConsumers } from "../../shared/managed-database";
+import { databaseSettingsReviewIssue } from "../database-settings-preview";
 import { generateCreationArtifacts } from "./creation-generation";
 import { CreationValidationError } from "../../shared/creation";
 import { diffOf, planEdit } from "./plan";
@@ -159,6 +161,7 @@ const identity = (model: ModeModel) => JSON.stringify([...model.targets.map(targ
 function removedEntities(edits: readonly DraftEdit[], state: StudioState): string[] {
   return [...new Set(edits.flatMap(edit => {
     if (edit.kind === "removeWorkload") return [edit.target];
+    if (edit.kind === "removeDatabase") return [`database:${edit.database}`];
     if (edit.kind === "removeGatewayRoute") return [edit.route];
     if (edit.kind !== "removeGateway") return [];
     const routes = Object.values(state.snapshot.models).flatMap(model => gatewaysOf(model).flatMap(gateway =>
@@ -324,13 +327,14 @@ export class BatchEditor {
       }
     }
     if (edits.some(edit => {
-      if (edit.kind === "gatewayAuthorization") return true;
+      if (edit.kind === "gatewayAuthorization" || edit.kind === "gatewayCognito" || edit.kind === "gatewayLambdaAuthorizer") return true;
       if (edit.kind === "gatewayDeploy" || edit.kind === "removeGateway") return /^gateway:(?:http|websocket)(?::|$)/.test(edit.gateway);
       return edit.kind === "deploy" && /^gateway:(?:http|websocket)(?::|$)/.test(edit.target);
     }) && !resolveProjectInstallation(this.root).compatibility.capabilities.includes("api-gateway-lifecycle")) {
       throw new EditError(422, "Review a compatible framework upgrade before changing API gateway deployment or authorization, or removing an API gateway.");
     }
     if (edits.some(edit => edit.kind === "removeNetwork") && edits.length !== 1) throw new EditError(422, "Review a VPC removal on its own. Reassign its consumers first.");
+    if (edits.some(edit => edit.kind === "removeDatabase") && edits.length !== 1) throw new EditError(422, "Review RDS removal on its own. Update its workload connections first.");
     let creation: ReturnType<typeof planCreation> | undefined;
     if (creationEdit?.kind === "create") {
       try { creation = planCreation(this.root, state, creationEdit.request); }
@@ -437,7 +441,7 @@ export class BatchEditor {
         summaries.push(`${edit.entity} — ${edit.value?.trim() ? `display as ${JSON.stringify(edit.value.trim())}` : "restore automatic name"}`);
         continue;
       }
-      if (edit.kind === "agentGateways" || edit.kind === "gatewayTools" || edit.kind === "gatewayDeploy" || edit.kind === "gatewayAuthorization" || edit.kind === "removeGateway") {
+      if (edit.kind === "agentGateways" || edit.kind === "gatewayTools" || edit.kind === "gatewayDeploy" || edit.kind === "gatewayAuthorization" || edit.kind === "gatewayCognito" || edit.kind === "gatewayLambdaAuthorizer" || edit.kind === "removeGateway") {
         const key = `${edit.kind}:${edit.kind === "agentGateways" ? edit.target : edit.gateway}`;
         if (seen.has(key)) throw new EditError(400, "Review one complete change per Gateway setting.");
         seen.add(key);
@@ -446,6 +450,8 @@ export class BatchEditor {
           : edit.kind === "gatewayTools" ? `${edit.gateway} — expose Lambda tools: ${edit.tools.join(", ") || "none"}`
           : edit.kind === "gatewayDeploy" ? `${edit.gateway} — update Gateway deployment`
           : edit.kind === "gatewayAuthorization" ? `${edit.gateway} — turn gateway authorization ${edit.enabled ? "on" : edit.gateway.startsWith("gateway:http") ? "off. Protected HTTP routes become unavailable" : "off. The gateway stops authorizing WebSocket handshakes"}.`
+          : edit.kind === "gatewayCognito" ? `${edit.gateway} — use ${edit.selection.userPoolId} and ${edit.selection.userPoolClientId} for Cognito authorization.`
+          : edit.kind === "gatewayLambdaAuthorizer" ? `${edit.gateway} — use ${edit.authorizer} to authorize WebSocket handshakes.`
           : `Remove ${edit.gateway} and prune its declared connections. Workloads and their implementation files stay in the project.`);
         continue;
       }
@@ -516,6 +522,14 @@ export class BatchEditor {
         summaries.push(`Remove ${edit.target} declaration.${folder} Deployed AWS resources require a separate deployment review.`, ...removal.connectionSummaries);
         continue;
       }
+      if (edit.kind === "removeDatabase") {
+        for (const change of planDatabaseRemoval(this.root, state, edit.database, new SourceFiles(overrides))) {
+          if (change.after === null) deletions.set(change.file, change);
+          else overrides.set(change.file, change.after);
+        }
+        summaries.push(`Remove the ${edit.database} PostgreSQL declaration.`);
+        continue;
+      }
       const key = edit.kind === "tags" ? `tags:${tagOwner(model, edit.entity)}` : edit.kind === "ownership" ? `ownership:${tagOwner(model, edit.entity)}` : edit.kind === "databasePlacement" ? `databasePlacement:${edit.database}` : edit.kind === "database" ? `database:${edit.database}` : edit.kind === "removeNetwork" ? `removeNetwork:${edit.network}` : edit.kind === "placement" ? `placement:${edit.target}` : edit.kind === "network" ? `network:${edit.network}` : edit.kind === "clientEnvironment" ? "clientEnvironment" : edit.kind === "field" ? `${edit.intent.target}:${edit.intent.field}` : edit.kind === "description" ? `description:${edit.entity}` : edit.kind === "triggers" ? `triggers:${edit.event}` : edit.kind === "onFailure" ? `onFailure:${edit.event}` : edit.kind === "nativeTrigger" ? `native:${edit.edge}` : edit.route;
       if (seen.has(key)) throw new EditError(400, "A draft can change each setting only once.");
       seen.add(key);
@@ -535,7 +549,7 @@ export class BatchEditor {
         summaries.push(`Application database ${edit.database} — ${edit.vpc} VPC, ${edit.subnet} subnets${moved.length ? `; update ${moved.length} connected workloads` : ""}`);
       }
       if (edit.kind === "database") {
-        const planned = planDatabaseSettings(this.root, state, edit.database, edit.settings, new SourceFiles(overrides));
+        const planned = planDatabaseSettings(this.root, state, edit.database, edit.settings, new SourceFiles(overrides), edit.settingsInputs);
         overrides.set(planned.file, planned.after);
         summaries.push(`Database ${edit.database} — update PostgreSQL infrastructure settings`);
       }
@@ -768,6 +782,7 @@ export class BatchEditor {
         ...(edits.some(edit => edit.kind === "database") ? ["Changes PostgreSQL declaration defaults while preserving native construct identities. Multi-AZ, replicas, and Proxy add billed capacity. Review engine/storage changes and the production synth before a separate deployment; DATABASE_* inputs or CDK context may override these defaults."] : []),
         ...(edits.some(edit => edit.kind === "databasePlacement") ? ["Changes the database's declared home and coordinates framework workload VPC references. This saves source only: it does not copy data, relocate a running RDS instance, or change local PostgreSQL. Existing RDS requires a separately approved migration/cutover and review of both synths before deployment. Native CDK connections remain source-owned."] : []),
         ...(edits.some(edit => edit.kind === "removeNetwork") ? ["Removes an unused VPC declaration, its registry import, and descriptions. Existing AWS resources are unchanged until a separately reviewed deployment."] : []),
+        ...(edits.some(edit => edit.kind === "removeDatabase") ? ["Removes the PostgreSQL selection and its declaration from application source. Review deployed database protection and teardown separately. The local PostgreSQL volume is preserved."] : []),
         ...(edits.some(edit => edit.kind === "placement") ? ["Moving a workload between VPCs updates its cloud networking. Local Compose networking remains shared."] : []),
         ...(routes.length ? ["Public route paths change; Lambda target and construct identities are preserved. Generated API contracts are included in this review; update callers before deployment."] : []),
         ...(triggerSources ? edits.filter((edit) => edit.kind === "triggers").flatMap((edit) => {
@@ -859,6 +874,10 @@ export class BatchEditor {
       const verdict = (model: ModeModel) => {
         const diagnostics = [...model.diagnostics];
         if (diagnostics.some(item => item.stage === "load" && item.severity === "error")) return { mode: model.mode, ok: false, diagnostics };
+        const databaseIssue = databaseSettingsReviewIssue(model, state.snapshot.models[model.mode]);
+        if (databaseIssue) diagnostics.push({
+          severity: "error", stage: "validate", entity: `database:${model.managedDatabase!.id}`, message: databaseIssue,
+        });
         for (const target of model.targets) {
           const prior = state.snapshot.models[model.mode].targets.find(item => item.ref === target.ref);
           const changed = JSON.stringify(target.compute) !== JSON.stringify(prior?.compute) || !prior;
@@ -875,6 +894,7 @@ export class BatchEditor {
         if (!creation && stableIdentity(model) !== stableIdentity(state.snapshot.models[model.mode])) diagnostics.push({ severity: "error", stage: "validate", message: "An inspector edit must preserve workload target and construct identities." });
         for (const id of removedTargets) {
           if (model.targets.some(target => target.ref === id) || model.gateways?.some(gateway => gateway.id === id)
+            || model.managedDatabase && `database:${model.managedDatabase.id}` === id
             || model.routes.some(route => route.id === id || route.target === id || route.authorizer === id) || model.edges.some(edge => edge.from === id || edge.to === id)) {
             diagnostics.push({ severity: "error", stage: "validate", entity: id, message: `The proposed removal still contains ${id} or a connection to it.` });
           }
@@ -893,6 +913,14 @@ export class BatchEditor {
             diagnostics.push({ severity: "error", stage: "validate", message: "The proposed HTTP route must register GET and HEAD on the same Lambda." });
           }
           if (creation.network && Object.entries(creation.network).some(([key, value]) => JSON.stringify(model.networks?.find(network => network.id === creation.network!.id)?.[key as keyof NonNullable<ModeModel["networks"]>[number]]) !== JSON.stringify(value))) diagnostics.push({ severity: "error", stage: "validate", message: "The proposed network declaration does not contain the expected VPC." });
+          if (creation.database) {
+            const database = model.managedDatabase;
+            if (!database || database.provisioning !== "framework" || database.id !== creation.database.id
+              || database.networkId !== creation.database.networkId || database.subnet !== creation.database.subnet
+              || database.databaseName !== creation.database.databaseName) {
+              diagnostics.push({ severity: "error", stage: "validate", message: "The proposed declaration must provision primary PostgreSQL in the selected VPC." });
+            }
+          }
           const previous = state.snapshot.models[model.mode];
           const allowed = new Set(creation.targets);
           for (const target of previous.targets) if (!allowed.has(target.ref) && !model.targets.some((item) => item.ref === target.ref && item.constructId === target.constructId)) diagnostics.push({ severity: "error", stage: "validate", message: "Creation must preserve existing workload identities." });
@@ -948,6 +976,9 @@ export class BatchEditor {
   private checkRemovalConsumers(entry: BatchChanges, state: StudioState): void {
     withCommentReview(this.root, entry.commentOptions, () => {
       for (const edit of entry.edits) if (edit.kind === "removeNetwork") planNetworkRemoval(this.root, state, edit.network, new SourceFiles());
+      for (const edit of entry.edits) if (edit.kind === "removeDatabase") {
+        planDatabaseRemoval(this.root, state, edit.database, new SourceFiles());
+      }
       for (const edit of entry.edits) if (edit.kind === "removeWorkload") {
         const reviewed = entry.workloadRemovals?.get(edit.target);
         const current = planWorkloadRemoval(this.root, state, edit.target, new Map(), edit.deleteImplementation === true);
@@ -1080,6 +1111,7 @@ export class BatchEditor {
             if (JSON.stringify(placement(model)) !== JSON.stringify(placement(expected))) throw new Error(`The database placement of ${consumer.target} did not match the review.`);
           }
           if (edit.kind === "removeNetwork" && JSON.stringify(model.networks?.find(network => network.id === edit.network)) !== JSON.stringify(expected.networks?.find(network => network.id === edit.network))) throw new Error("The VPC registry did not match the removal review.");
+          if (edit.kind === "removeDatabase" && model.managedDatabase?.id === edit.database) throw new Error("The application database did not match the removal review.");
           if (edit.kind === "placement") {
             const placement = (value: ModeModel) => value.targets.find(target => target.ref === edit.target)?.placement;
             if (JSON.stringify(placement(model)) !== JSON.stringify(placement(expected))) throw new Error(`The placement of ${edit.target} did not match the review.`);

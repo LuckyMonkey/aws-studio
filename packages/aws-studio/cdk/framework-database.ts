@@ -8,7 +8,7 @@ import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as rds from "aws-cdk-lib/aws-rds";
 import * as cr from "aws-cdk-lib/custom-resources";
 import { Construct, type IConstruct } from "constructs";
-import { DATABASE_LOGIN, hasEndpoint, resolveNetwork, subnetEgress, isResourceAbsent, type ConnectsToBinding, type NormalizedTarget, type CdkResourceSpec, DEFAULT_DATABASE_POOL } from "aws-studio/config";
+import { DATABASE_LOGIN, hasEndpoint, resolveNetwork, subnetEgress, isFrameworkDatabase, isResourceAbsent, type ConnectsToBinding, type NormalizedTarget, type CdkResourceSpec, DEFAULT_DATABASE_POOL } from "aws-studio/config";
 import { linkedConstruct, deferResourceAttachment, frameworkResourceOptions } from "./framework-resources";
 import { databaseClientPlacement, dualStackEnvironment, frameworkVpc, presentConnections } from "./framework-network";
 
@@ -43,9 +43,13 @@ function state(scope: IConstruct): DatabaseState {
 
 /** Check the native writer even when no deployed workload requests database access. */
 export function validateDatabaseNetwork(scope: IConstruct): void {
-  const database = frameworkResourceOptions(scope)?.config.database;
+  const options = frameworkResourceOptions(scope);
+  const database = options?.config.database;
   if (!database || isResourceAbsent(database.resource)) return;
   const linked = linkedConstruct(scope, database.resource);
+  if (!linked && options.mode === "prod" && isFrameworkDatabase(database) && database.provisioning === "framework") {
+    throw new Error("The application database was declared but its stack was not built. Call createFrameworkDatabase with the resolved deployment before composing workloads and finalizing resources.");
+  }
   if (!linked || !(linked.construct instanceof rds.DatabaseInstance)) return;
   const expected = frameworkVpc(linked.construct, database.vpc);
   if (linked.construct.vpc !== expected) throw new Error(`The database is built in another VPC. Build resources.${database.resource.path.join(".")} with vpc: frameworkVpc(this, the configured database VPC).`);
@@ -209,7 +213,7 @@ function databaseLogin(scope: IConstruct, binding: ConnectsToBinding, instance: 
  * uses no database this deployment builds.
  */
 export function connectDatabase(scope: IConstruct, grantee: iam.IGrantable, target: NormalizedTarget): Record<string, string> {
-  const [binding] = presentConnections(target);
+  const [binding] = presentConnections(target, scope);
   if (!binding) return {};
   const connection = databaseConnectionTarget(scope, binding);
   connection.bootstrap(binding);

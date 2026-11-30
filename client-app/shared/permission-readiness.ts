@@ -6,6 +6,24 @@ export function withPermissionReadiness(model: ModeModel, source?: SourceIndex):
   const resources = new Map(model.resources.map(resource => [resource.id, resource]));
   const targets = new Map(model.targets.map(target => [target.ref, target]));
   const issues: DeploymentReadinessIssue[] = [];
+  const database = model.managedDatabase?.provisioning === "framework" ? model.managedDatabase : undefined;
+  const factory = source?.applicationDatabaseFactory;
+  if (database && model.mode === "prod" && factory && factory.status !== "referenced") {
+    // The factory wires every framework database consumer. A composition
+    // problem belongs to the declaration, with one source location.
+    const missing = factory.status === "missing";
+    issues.push({
+      code: missing ? "database-factory-missing" : "database-factory-unverified",
+      severity: missing ? "error" : "warning",
+      entity: `database:${database.id}`,
+      related: [database.resource],
+      message: missing
+        ? "Call createFrameworkDatabase in the application's CDK composition before building its workloads."
+        : "Studio could not verify createFrameworkDatabase in the application's CDK composition. Check its wiring in a production synth.",
+      blocksDeployment: missing,
+      source: factory.source,
+    });
+  }
   const owningStack = (resource: ModelResource): ModelResource | undefined => {
     const seen = new Set<string>();
     let current: ModelResource | undefined = resource;
@@ -53,7 +71,9 @@ export function withPermissionReadiness(model: ModeModel, source?: SourceIndex):
     if (!edge.to.startsWith("resource:") || edge.relation === "contains" || edge.provenance === "source") return current;
     const resource = resources.get(edge.to);
     if (!resource) return current;
-    const stack = owningStack(resource);
+    const factoryWriter = database?.resource === resource.id;
+    if (factoryWriter && !deployed) return current;
+    const stack = factoryWriter ? undefined : owningStack(resource);
     let issue: DeploymentReadinessIssue | undefined;
     if (stack?.stackUsage?.status === "unreferenced") issue = {
       code: "stack-not-constructed", severity: "error", entity: edge.id,
@@ -71,7 +91,9 @@ export function withPermissionReadiness(model: ModeModel, source?: SourceIndex):
       message: `${resource.path.join(".")} is unavailable in the caller's ${model.mode === "dev" ? "development" : "production"} AWS lane. Align the declarations before deployment.`,
       blocksDeployment: true, source: source?.entities[resource.id]?.value,
     };
-    else if (source?.linkAnalysis && (resource.kind === "construct" || resource.kind === "member" && stack)) {
+    // The factory links its writer internally; native declarations and
+    // unrelated members still need application-owned link evidence.
+    else if (!factoryWriter && source?.linkAnalysis && (resource.kind === "construct" || resource.kind === "member" && stack)) {
       const catalogPath = resource.path.join(".");
       const groupPath = stack?.path.join(".");
       const linked = !!source.links[catalogPath]?.length || !!groupPath && source.linkAnalysis.groups.includes(groupPath);

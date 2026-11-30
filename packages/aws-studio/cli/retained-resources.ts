@@ -9,6 +9,10 @@ export interface RetainedResourceEvidence {
   readonly type: string;
   readonly policy: string;
   readonly physicalId?: string;
+  /** Immutable RDS writer identity, captured while the deployed stack owns it. */
+  readonly databaseResourceId?: string;
+  readonly appId?: string;
+  readonly stage?: string;
   readonly templateDigest: string;
   /** Resolved physical Ref/GetAtt dependencies from the reviewed deployed template. */
   readonly dependencyPhysicalIds?: readonly string[];
@@ -44,7 +48,10 @@ function assertLedgerPath(root: string, file: string): void {
 function validLedger(value: any, account: string, region: string, deployment: string): value is RetainedResourcesLedger {
   const text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && !/[\x00-\x1f]/.test(value);
   const stackId = (value: unknown) => text(value) && new RegExp(`^arn:(?:aws|aws-us-gov|aws-cn):cloudformation:${region}:${account}:stack/[^/]+/[^/]+$`).test(value);
-  const resource = (item: any) => item && text(item.stack) && stackId(item.stackId) && /^[A-Za-z][A-Za-z0-9]*$/.test(item.logicalId) && /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/.test(item.type) && ["Retain", "RetainExceptOnCreate", "Snapshot"].includes(item.policy) && text(item.templateDigest) && (item.physicalId === undefined || text(item.physicalId)) && (item.dependencyPhysicalIds === undefined || (Array.isArray(item.dependencyPhysicalIds) && item.dependencyPhysicalIds.every(text)));
+  const resource = (item: any) => item && text(item.stack) && stackId(item.stackId) && /^[A-Za-z][A-Za-z0-9]*$/.test(item.logicalId) && /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/.test(item.type) && ["Retain", "RetainExceptOnCreate", "Snapshot"].includes(item.policy) && text(item.templateDigest) && (item.physicalId === undefined || text(item.physicalId)) &&
+    (item.databaseResourceId === undefined || (item.type === "AWS::RDS::DBInstance" && text(item.physicalId) && typeof item.databaseResourceId === "string" && /^db-[A-Z0-9]+$/i.test(item.databaseResourceId))) &&
+    (item.appId === undefined || text(item.appId)) && (item.stage === undefined || text(item.stage)) &&
+    (item.dependencyPhysicalIds === undefined || (Array.isArray(item.dependencyPhysicalIds) && item.dependencyPhysicalIds.every(text)));
   const observation = (item: any) => item && text(item.reviewDigest) && typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt)) && ["before-teardown", "teardown-completed", "teardown-failed"].includes(item.phase) && Array.isArray(item.resources) && item.resources.every(resource) && Array.isArray(item.completedStackIds) && item.completedStackIds.every(stackId) && (item.problem === undefined || typeof item.problem === "string");
   return value?.version === 1 && value.account === account && value.region === region && value.deployment === deployment && (value.mode === "dev" || value.mode === "prod") && Array.isArray(value.observations) && value.observations.every(observation);
 }

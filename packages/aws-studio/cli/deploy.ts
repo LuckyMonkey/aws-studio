@@ -52,6 +52,7 @@ import { inspectInfrastructureAssembly } from "./infrastructure-inventory";
 import { assertCognitoDomainReview, cognitoDomainChanges, type CognitoDomainChange } from "./deployment-cognito-domains";
 import { assertStatefulOwnershipTransitions, validateAssemblyStatefulReferences } from "./stateful-references";
 import { acquireStatefulReferenceLocks } from "./stateful-reference-locks";
+import { assertNoRetainedDatabaseWriter, assertPrimaryDatabaseWriterPresent, primaryDatabaseChangeProblem, primaryDatabaseWriter } from "./database-deployment-guard";
 
 const root = frameworkRepositoryRoot();
 const cdk = process.env.FRAMEWORK_CDK_CLI ?? createRequire(resolve(root, "cdk-app/package.json")).resolve("aws-cdk/bin/cdk");
@@ -150,6 +151,7 @@ interface Prepared {
   readonly assembly: string;
   readonly stacks: readonly AssemblyStackEntry[];
   readonly deployed: DeploymentState;
+  readonly primaryWriters: ReadonlyMap<string, { readonly id: string; readonly changed: boolean }>;
   readonly callerArn: string;
   readonly release: () => void;
 }
@@ -218,8 +220,17 @@ async function prepare(args: readonly string[], assembly: { directory: string; s
     const stacks = stackOrder(assembly.directory, graph.stacks);
     releaseReferences = acquireStatefulReferenceLocks(resolve(root, ".cache/deploy/references"), stacks, graph.identity);
     validateAssemblyStatefulReferences(stacks, aws, graph.identity);
-    if (deployed.kind !== "absent") for (const stack of stacks) if (deployed.stacks.some(existing => existing.name === stack.name)) assertStatefulOwnershipTransitions(deployedTemplate(aws, stack.name), stack.template);
-    return { selection, target, authored, profile, aws, graph, assembly: assembly.directory, stacks, deployed, callerArn: String(caller.Arn ?? ""), release };
+    const existingNames = new Set(deployed.kind === "absent" ? [] : deployed.stacks.map(existing => existing.name));
+    const primaryWriters = new Map<string, { id: string; changed: boolean }>();
+    for (const stack of stacks) {
+      const previous = existingNames.has(stack.name) ? deployedTemplate(aws, stack.name) : undefined;
+      if (existingNames.has(stack.name)) assertStatefulOwnershipTransitions(previous, stack.template);
+      if (graph.identity.mode !== "prod") continue;
+      const id = assertPrimaryDatabaseWriterPresent(stack.name, previous, stack.template);
+      if (id) primaryWriters.set(stack.name, { id, changed: templateChanges(previous, stack.template).length > 0 });
+      else if (primaryDatabaseWriter(stack.name, stack.template)) assertNoRetainedDatabaseWriter(root, graph.identity, graph.lineage, aws);
+    }
+    return { selection, target, authored, profile, aws, graph, assembly: assembly.directory, stacks, deployed, primaryWriters, callerArn: String(caller.Arn ?? ""), release };
   } catch (error) {
     release(); cleanups.delete(release);
     throw error;
@@ -238,6 +249,11 @@ function developmentCognitoDomainChanges(prepared: Prepared): CognitoDomainChang
   const existing = new Set(prepared.deployed.stacks.map(stack => stack.name));
   return prepared.stacks.filter(stack => existing.has(stack.name)).flatMap(stack =>
     cognitoDomainChanges(stack.name, deployedTemplate(prepared.aws, stack.name), stack.template));
+}
+
+function primaryWriterReviewProblem(prepared: Prepared): string | undefined {
+  const changed = [...prepared.primaryWriters].filter(([, writer]) => writer.changed).map(([stack]) => stack);
+  return changed.length ? `Use a reviewed CloudFormation change set to verify that the primary database writer will stay in place in ${changed.join(", ")}.` : undefined;
 }
 
 async function exportDevelopment(prepared: Prepared): Promise<void> {
@@ -281,6 +297,8 @@ async function deployDirectly(wrapper: Wrapper): Promise<void> {
   try {
     try {
       prepared = await prepare(wrapper.rest, { directory: assembly, synthesize: true });
+      const writerProblem = primaryWriterReviewProblem(prepared);
+      if (writerProblem) throw new Error(writerProblem);
       const domainChanges = developmentCognitoDomainChanges(prepared);
       if (domainChanges.length) throw new Error(`${domainChanges.map(change => change.consequence).join(" ")} Direct deployment is refused. Create and review a saved deployment plan with --plan <directory>, then apply it with --confirm ${prepared.graph.identity.deployment}. Nothing was changed.`);
       // A Ctrl+C during the synchronous checks above lands here: write nothing.
@@ -354,6 +372,8 @@ async function plan(wrapper: Wrapper): Promise<void> {
       ...(security.code !== 0 && !iamBroadening ? ["Security analysis failed; permissions impact is unknown. Resolve the error and plan again."] : []),
       ...(templateDiff.code !== 0 ? ["Template diff failed. Resolve the error and plan again."] : []),
     ];
+    const writerProblem = review === "template" ? primaryWriterReviewProblem(prepared) : undefined;
+    if (writerProblem) problems.push(writerProblem);
     const retainedStacks = prepared.deployed.kind === "absent" ? [] : prepared.deployed.stacks.filter((stack) => !prepared.stacks.some((entry) => entry.name === stack.name)).map((stack) => ({ name: stack.name, status: stack.status }));
 
     const creating = secretPlan.entries.filter((secret) => secret.action === "create");
@@ -418,18 +438,22 @@ async function plan(wrapper: Wrapper): Promise<void> {
           recordPreparing();
         }
         const set = describeChangeSet(aws, entry.name, planId);
+        if (!set.noChanges) {
+          const problem = primaryDatabaseChangeProblem(entry.name, prepared.primaryWriters.get(entry.name)?.id, set.changes);
+          if (problem) problems.push(problem);
+        }
         if (set.noChanges) {
           try { runAwsSync(["cloudformation", "delete-change-set", "--stack-name", entry.name, "--change-set-name", planId], aws); } catch { /* Reported as no changes either way. */ }
         }
         const { changes: authoritative, ...summary } = set;
         const detailed = authoritative.map((change) => ({ ...changes.find((candidate) => candidate.logicalId === change.logicalId), ...change }));
         // What apply should find: preparing a change set for a new stack creates it, awaiting review.
-        const prepared = fingerprintOf(describeStack(aws, entry.name));
-        preparing.stacks[preparing.stacks.length - 1]!.stackId = prepared.stackId;
+        const preparedFingerprint = fingerprintOf(describeStack(aws, entry.name));
+        preparing.stacks[preparing.stacks.length - 1]!.stackId = preparedFingerprint.stackId;
         recordPreparing();
-        stacks.push({ id: entry.id, name: entry.name, fingerprint: prepared, changes: set.noChanges ? [] : detailed, exportsInUse, noChanges: set.noChanges, changeSet: summary, ...(!fingerprint.exists ? { createdByPlan: true } : {}) });
+        stacks.push({ id: entry.id, name: entry.name, fingerprint: preparedFingerprint, changes: set.noChanges ? [] : detailed, exportsInUse, noChanges: set.noChanges, changeSet: summary, ...(!fingerprint.exists ? { createdByPlan: true } : {}) });
       }
-      status = statusOf(stacks, secretPlan.entries);
+      status = problems.length ? "blocked" : statusOf(stacks, secretPlan.entries);
     } else {
       for (const { entry, fingerprint, changes, exportsInUse } of reviewed) {
         stacks.push({ id: entry.id, name: entry.name, fingerprint, changes, exportsInUse, noChanges: fingerprint.exists && !changes.length });
@@ -522,6 +546,8 @@ async function apply(wrapper: Wrapper): Promise<void> {
       throw new Error("The plan's assembly no longer resolves to the identity it was reviewed for. Plan again.");
     }
     if (assemblyDigest(prepared.assembly) !== document.assemblyDigest) throw new Error("The plan's templates, manifests or staged assets changed after review. Plan again. Nothing was changed.");
+    const writerProblem = document.review === "template" ? primaryWriterReviewProblem(prepared) : undefined;
+    if (writerProblem) throw new Error(writerProblem);
     assertCognitoDomainReview(developmentCognitoDomainChanges(prepared), document, graph.identity.deployment, wrapper.confirm);
     const stale = staleness(Object.fromEntries(document.stacks.map((stack) => [stack.name, stack.fingerprint])), Object.fromEntries(document.stacks.map((stack) => [stack.name, fingerprintOf(describeStack(aws, stack.name))])));
     if (stale) throw new Error(`${stale} Plan again: the review no longer describes what AWS holds. Nothing was changed.`);
@@ -532,6 +558,10 @@ async function apply(wrapper: Wrapper): Promise<void> {
         if (set.status !== "CREATE_COMPLETE" || set.executionStatus !== "AVAILABLE") {
           throw new Error(`The change set for ${stack.name} is ${set.status}/${set.executionStatus}${set.statusReason ? ` (${set.statusReason})` : ""}, not available to execute. Plan again. Nothing was changed.`);
         }
+        const writer = prepared.primaryWriters.get(stack.name);
+        if (writer && (!set.id || set.id !== stack.changeSet?.id)) throw new Error(`The reviewed change set for ${stack.name} has changed. Prepare a new review for the primary database writer.`);
+        const writerProblem = primaryDatabaseChangeProblem(stack.name, writer?.id, set.changes);
+        if (writerProblem) throw new Error(writerProblem);
       }
     }
     // The secret writes must be the ones reviewed: the same names and actions,

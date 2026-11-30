@@ -78,6 +78,7 @@ export const CATEGORY_DESCRIPTION: Readonly<Record<EdgeCategory, string>> = {
 
 export const RELATION_CATEGORY: Readonly<Record<Relation, EdgeCategory>> = {
   deployWhen: "inputs",
+  databaseSetting: "inputs",
   contains: "structure",
   routes: "routes",
   authorizes: "routes",

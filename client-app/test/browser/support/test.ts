@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { STUDIO_PROTOCOL_VERSION } from "../../../shared/protocol";
 import { DEFAULT_FRONTEND_RELEASE } from "../../../shared/frontend-release";
-import { batchPlan, discovery, discoveryFor, identity, NOW, overview, snapshot, stateful, workbench } from "./scenarios";
+import { batchPlan, discovery, discoveryFor, identity, NOW, overview, snapshot, stateful, workbench, workbenchSource } from "./scenarios";
 import { installEvents } from "./events";
 import { connectionCatalogFixture, connectionObservationFixture } from "./aws-connections";
 import { logEvidence, logPage } from "../../support/development-logs";
@@ -105,6 +105,7 @@ export const test = base.extend<{ studio: StudioFixture; fixedClock: boolean }>(
           case "GET /api/stateful-resources/source": value = stateful(url.searchParams.get("mode") === "prod" ? "prod" : "dev"); break;
           case "GET /api/identity/domain-dns/history": value = []; break;
           case "GET /api/database/workbench": value = workbench(); break;
+          case "GET /api/database/workbench/source": value = workbenchSource(); break;
           case "GET /api/graphql/chain": value = graphqlChainFixture(); break;
           case "GET /api/graphql/workspace": value = graphqlWorkspaceFixture(); break;
           case "GET /api/graphql/runtime": value = { status: "stopped", endpoint: null, message: "Local API is stopped." }; break;

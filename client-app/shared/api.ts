@@ -42,6 +42,8 @@ export type DraftEdit =
   | { readonly kind: "gatewayTools"; readonly gateway: string; readonly tools: readonly string[] }
   | { readonly kind: "gatewayDeploy"; readonly gateway: string; readonly value: DeployValue }
   | { readonly kind: "gatewayAuthorization"; readonly gateway: string; readonly enabled: boolean }
+  | { readonly kind: "gatewayCognito"; readonly gateway: string; readonly selection: import("./gateways").CognitoAuthorizerSelection }
+  | { readonly kind: "gatewayLambdaAuthorizer"; readonly gateway: string; readonly authorizer: string }
   | { readonly kind: "removeGateway"; readonly gateway: string }
   | { readonly kind: "removeGatewayRoute"; readonly gateway: string; readonly route: string }
   | import("./private-dns").PrivateZoneEdit
@@ -59,7 +61,8 @@ export type DraftEdit =
   | { readonly kind: "ownership"; readonly entity: string; readonly managedBy: "framework" | "developer" }
   | import("./managed-database").DatabasePlacementEdit
   | { readonly kind: "removeNetwork"; readonly network: string }
-  | { readonly kind: "database"; readonly database: string; readonly settings: import("aws-studio/config/database").DatabaseSettingsInput }
+  | { readonly kind: "removeDatabase"; readonly database: string }
+  | import("./managed-database").DatabaseEdit
   | ({ readonly kind: "placement" } & import("./networks").PlacementEdit)
   | { readonly kind: "network"; readonly network: string; readonly settings: import("./networks").NetworkSettings }
   | { readonly kind: "create"; readonly request: import("./creation").CreationRequest }

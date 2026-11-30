@@ -90,6 +90,9 @@ export interface ChangeSetReview {
 export function describeChangeSet(aws: AwsTarget, stack: string, name: string): ChangeSetReview {
   const set = runAwsSync(["cloudformation", "describe-change-set", "--stack-name", stack, "--change-set-name", name], aws);
   const noChanges = set.Status === "FAILED" && /didn't contain changes|No updates are to be performed/i.test(String(set.StatusReason ?? ""));
+  if (set.NextToken || (set.Status === "CREATE_COMPLETE" && !Array.isArray(set.Changes))) {
+    throw new Error(`Cannot read the complete CloudFormation change set for ${stack}. Prepare a new review before applying.`);
+  }
   const changes: ResourceChange[] = (set.Changes ?? []).flatMap((entry: any) => {
     const change = entry.ResourceChange;
     if (!change) return [];

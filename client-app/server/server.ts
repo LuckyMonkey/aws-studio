@@ -152,6 +152,7 @@ export function readDraftEdits(entries: unknown): readonly DraftEdit[] {
         catch (error) { throw new EditError(422, error instanceof Error ? error.message : String(error)); }
       }
       if (item?.kind === "removeNetwork" && Object.keys(item).every(key => ["kind", "network"].includes(key)) && typeof item.network === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(item.network)) return { kind: "removeNetwork", network: item.network };
+      if (item?.kind === "removeDatabase" && Object.keys(item).every(key => ["kind", "database"].includes(key)) && typeof item.database === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(item.database)) return { kind: "removeDatabase", database: item.database };
       if (item?.kind === "database") {
         try { return readDatabaseDraft(item); } catch (error) { throw new EditError(422, error instanceof Error ? error.message : String(error)); }
       }
@@ -436,11 +437,17 @@ async function configureServer(
   const databaseCloud = new DatabaseCloudService(repositoryRoot);
   const requestSignal = (request: Request, response: Response) => {
     const controller = new AbortController();
-    request.on("aborted", () => controller.abort());
-    response.on("close", () => { if (!response.writableEnded) controller.abort(); });
+    const abort = () => controller.abort();
+    if (request.aborted || response.destroyed) abort();
+    else {
+      request.once("aborted", abort);
+      response.once("close", () => { if (!response.writableEnded) abort(); });
+      response.once("finish", () => request.off("aborted", abort));
+    }
     return controller.signal;
   };
-  api.get("/database/workbench", (_request, response) => send(response, () => database.load()));
+  api.get("/database/workbench/source", (request, response) => send(response, () => database.loadSource(requestSignal(request, response))));
+  api.get("/database/workbench", (request, response) => send(response, () => database.load(requestSignal(request, response))));
   api.post("/database/workbench/validate", (request, response) => send(response, () => database.validate(request.body?.source, requestSignal(request, response))));
   api.post("/database/workbench/format", (request, response) => send(response, () => database.format(request.body?.source)));
   api.post("/database/workbench/review", (request, response) => send(response, () => database.review(request.body?.source, String(request.body?.expectedRevision ?? ""))));
@@ -451,7 +458,7 @@ async function configureServer(
     const after = await databaseHistory.load();
     return after.revision === history.revision ? result : { ...result, status: "stale", message: "Migration history changed during inspection. Inspect again before using this evidence." };
   }));
-  api.get("/database/history", (_request, response) => send(response, () => databaseHistory.load()));
+  api.get("/database/history", (request, response) => send(response, () => databaseHistory.load(requestSignal(request, response))));
   api.post("/database/history/compare", (request, response) => send(response, () => databaseHistory.compare(request.body, requestSignal(request, response))));
   api.post("/database/history/plan", (request, response) => send(response, () => databaseHistory.plan(request.body, requestSignal(request, response))));
   api.post("/database/history/install", (request, response) => send(response, async () => {

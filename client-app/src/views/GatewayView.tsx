@@ -90,9 +90,10 @@ function ApiGatewayView({ gateway }: { readonly gateway: Exclude<ModelGateway, {
             const pending = removed.has(route.id);
             const methods = route.methods === "*" ? "ANY " : route.methods ? `${route.methods.join(", ")} ` : "";
             const label = `${methods}${route.browserPath ?? route.path}`;
-            const access = editable && !authorizationEnabled && route.auth
+            const guarded = route.auth || (route.path === "$connect" && !!draft.gatewayLambdaAuthorizer(gateway.id));
+            const access = editable && !authorizationEnabled && guarded
               ? gateway.protocol === "http" ? "Unavailable while the Cognito authorizer is off" : "Handshake authorizer off"
-              : route.auth ? "Authenticated" : "Public";
+              : guarded ? "Authenticated" : "Public";
             return (
               <InspectorResourceRow
                 key={route.id}

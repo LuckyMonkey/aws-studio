@@ -67,12 +67,17 @@ after(async () => { try { await builder?.dispose(); } finally { fixture?.dispose
 afterEach(async () => { ui.cleanup(); for (const client of clients.splice(0)) { await client.cancelQueries(); client.clear(); } mock.restoreAll(); });
 beforeEach(() => {
   persisted = baseline; planCalls = []; resourceCalls = []; applyCalls = 0; failApply = false; failReview = false; reviewGate = undefined;
+  const fetch = globalThis.fetch;
+  mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    input === "/api/stateful-resources/source?mode=prod"
+      ? Response.json({ mode: "prod", resources: { database: {} }, legacy: { retain: false }, problems: [] })
+      : fetch(input, init));
   mock.method(apiModule.api, "planBatch", async (edits: readonly DraftEdit[]) => {
     planCalls.push(edits);
     resourceCalls.push(...edits.flatMap(edit => edit.kind === "resourceConfig" ? [edit.intent] : []));
     await reviewGate;
     if (failReview) throw new Error("Could not validate changes. Try reviewing again.");
-    return { planId: "batch", ok: true, summaries: edits.map((edit) => edit.kind === "frameworkUpgrade" ? "upgrade framework" : edit.kind === "agentGateways" ? `gateways ${edit.target}` : "gateway" in edit ? `${edit.kind} ${edit.gateway}` : edit.kind === "privateZone" ? `private zone ${edit.id}` : edit.kind === "implementation" || edit.kind === "connection" || edit.kind === "removeWorkload" || edit.kind === "identityPolicy" || edit.kind === "iamPolicy" || edit.kind === "deploy" ? `${edit.kind} ${edit.target}` : edit.kind === "tags" ? `tags ${edit.entity}` : edit.kind === "placement" ? `placement ${edit.target}` : edit.kind === "network" ? `network ${edit.network}` : edit.kind === "removeNetwork" ? `remove ${edit.network}` : edit.kind === "databasePlacement" ? `database placement ${edit.database}` : edit.kind === "database" ? `database ${edit.database}` : edit.kind === "create" ? "create resource" : edit.kind === "clientEnvironment" ? "client mappings" : edit.kind === "field" ? `${edit.intent.field}: ${String(edit.intent.value ?? "inherit")}` : edit.kind === "triggers" ? edit.event : edit.kind === "nativeTrigger" ? edit.edge : edit.kind === "onFailure" ? edit.event : edit.kind === "rename" ? edit.name : edit.kind === "resourceConfig" ? edit.intent.resource : edit.kind === "ownership" ? edit.entity : edit.value), changes: [{ file: edits.some(edit => edit.kind === "resourceConfig") ? "framework-config/inputs/index.ts" : "framework-config/settings.ts", diff: { unified: "combined", lines: [{ kind: "add", text: "// complete proposed draft", newLine: 1 }] } }], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, impact: [] };
+    return { planId: "batch", ok: true, summaries: edits.map((edit) => edit.kind === "frameworkUpgrade" ? "upgrade framework" : edit.kind === "agentGateways" ? `gateways ${edit.target}` : "gateway" in edit ? `${edit.kind} ${edit.gateway}` : edit.kind === "privateZone" ? `private zone ${edit.id}` : edit.kind === "implementation" || edit.kind === "connection" || edit.kind === "removeWorkload" || edit.kind === "identityPolicy" || edit.kind === "iamPolicy" || edit.kind === "deploy" ? `${edit.kind} ${edit.target}` : edit.kind === "tags" ? `tags ${edit.entity}` : edit.kind === "placement" ? `placement ${edit.target}` : edit.kind === "network" ? `network ${edit.network}` : edit.kind === "removeNetwork" ? `remove ${edit.network}` : edit.kind === "databasePlacement" || edit.kind === "database" || edit.kind === "removeDatabase" ? `${edit.kind} ${edit.database}` : edit.kind === "create" ? "create resource" : edit.kind === "clientEnvironment" ? "client mappings" : edit.kind === "field" ? `${edit.intent.field}: ${String(edit.intent.value ?? "inherit")}` : edit.kind === "triggers" ? edit.event : edit.kind === "nativeTrigger" ? edit.edge : edit.kind === "onFailure" ? edit.event : edit.kind === "rename" ? edit.name : edit.kind === "resourceConfig" ? edit.intent.resource : edit.kind === "ownership" ? edit.entity : edit.value), changes: [{ file: edits.some(edit => edit.kind === "resourceConfig") ? "framework-config/inputs/index.ts" : "framework-config/settings.ts", diff: { unified: "combined", lines: [{ kind: "add", text: "// complete proposed draft", newLine: 1 }] } }], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, impact: [] };
   });
   mock.method(apiModule.api, "applyBatch", async () => {
     applyCalls++; if (failApply) throw new Error("Source changed. Your draft is preserved.");
@@ -1963,11 +1968,13 @@ test("the database and its development and production aliases open the same insp
     await mount(id);
     assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
     assert.deepEqual([...document.querySelectorAll("[data-slot=database-environment] strong")].map(node => node.textContent), ["Development", "Production"]);
-    assert.ok(ui.screen.getByText(/data is not synchronized/));
-    assert.ok(ui.screen.getByRole("heading", { name: "Database home" }));
+    assert.equal(document.querySelector("[data-slot=database-environments] [data-entity-icon]"), null);
+    assert.ok(ui.screen.getByText(/Independent data in development and production/));
+    assert.ok(ui.screen.getByRole("link", { name: "View schema" }));
+    assert.ok(openSection("Placement"));
     assert.equal(ui.screen.queryByRole("combobox", { name: "Deploy" }), null);
     ui.fireEvent.click(headerPill("prod"));
-    assert.ok(ui.screen.getByText(/production RDS follows its owning stack/));
+    assert.ok(ui.screen.getByText(/production RDS follows its owning stack/i));
     ui.fireEvent.click(ui.screen.getByRole("button", { name: "Close environment details" }));
     openSection("Connected workloads");
     assert.ok(document.querySelector("[data-slot=database-consumers]")?.textContent?.includes("Direct writer"));
@@ -1985,7 +1992,7 @@ test("database placement stages a coordinated review, guards navigation, and res
     prod: { ...baseline.models.prod, networks: [...baseline.models.prod.networks!, spare] },
   } };
   await mount("resource:rds.database");
-  ui.fireEvent.click(ui.screen.getByText("Change placement"));
+  openSection("Placement");
   const vpc = () => ui.screen.getByRole("combobox", { name: "Database VPC" }) as HTMLSelectElement;
   const subnet = () => ui.screen.getByRole("combobox", { name: "Database subnets" }) as HTMLSelectElement;
   assert.ok(![...vpc().options].some(option => option.value === "none" || !option.value));
@@ -2006,6 +2013,7 @@ test("database placement stages a coordinated review, guards navigation, and res
   await waitDialog("Unsaved changes");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Keep Editing" }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Restore current placement" }));
+  openSection("Placement");
   assert.equal(vpc().value, database.networkId);
   assert.equal(subnet().value, database.subnet);
   assert.equal(ui.screen.queryByLabelText("Pending inspector changes"), null);
@@ -2032,8 +2040,12 @@ test("the combined PostgreSQL inspector shows the database declaration owner fro
       await mount(id, mode);
       const panel = ui.screen.getByRole("complementary", { name: "Inspector" });
       assert.equal(ui.within(panel.querySelector("header")!).queryAllByText("Framework managed").length, owner === "framework" ? 1 : 0);
-      openSection("Database declaration ownership");
-      assert.equal(panel.querySelector("[data-slot=ownership-owner]")?.getAttribute("data-owner"), owner);
+      if (owner === "framework") {
+        openSection("Database declaration ownership");
+        assert.equal(panel.querySelector("[data-slot=ownership-owner]")?.getAttribute("data-owner"), owner);
+      } else {
+        assert.equal(panel.querySelector("[data-slot=ownership]"), null);
+      }
       ui.cleanup();
     }
   }
@@ -2053,8 +2065,10 @@ test("managed PostgreSQL policy stays editable in development and retains its co
   const standby = () => ui.screen.getByRole("switch", { name: "Multi-AZ standby" });
   const replicas = () => ui.screen.getByRole("spinbutton", { name: "Read replicas" }) as HTMLInputElement;
   const retention = () => ui.screen.getByRole("spinbutton", { name: "Backup retention (days)" }) as HTMLInputElement;
+  assert.equal(ui.screen.queryByRole("textbox", { name: "Replica instance class" }), null);
   ui.fireEvent.click(standby());
   ui.fireEvent.change(replicas(), { target: { value: "2" } });
+  assert.ok(ui.screen.getByRole("textbox", { name: "Replica instance class" }));
   assert.equal(standby().getAttribute("aria-checked"), "true");
   assert.equal(replicas().value, "2");
   assert.ok(ui.screen.getByText(/Multi-AZ upgrade staged/));
@@ -2092,6 +2106,27 @@ test("database callers' global pool defaults remain reviewable beside the databa
   assert.deepEqual(planCalls[0], [{ kind: "field", intent: { target: "defaults:database", field: fact.field, value } }]);
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Back to Editing" }));
   assert.equal((ui.screen.getByRole("spinbutton", { name: "Maximum connections in connections" }) as HTMLInputElement).value, String(value));
+  assert.equal(applyCalls, 0);
+});
+
+test("a framework-provisioned database with consumers can open its blocked removal review", async () => {
+  const database = baseline.models.prod.managedDatabase!;
+  const declaration = `database:${database.id}`;
+  const graph = (mode: "dev" | "prod"): Snapshot["models"]["dev"] => ({
+    ...baseline.models[mode],
+    managedDatabase: { ...database, provisioning: "framework" },
+    ownership: { ...baseline.models[mode].ownership, [declaration]: { managedBy: "developer", basis: "default" } },
+  });
+  persisted = { ...baseline, models: { dev: graph("dev"), prod: graph("prod") } };
+  const blocker = "Remove database access from connected workloads before removing this database.";
+  mockBlockedRemoval([blocker]);
+  await mount(declaration);
+  const removal = ui.within(openSection("Remove resource"));
+  ui.fireEvent.click(removal.getByRole("button", { name: "Review removal" }));
+  await waitDialog("Review removal");
+  assert.deepEqual(planCalls, [[{ kind: "removeDatabase", database: database.id }]]);
+  assert.ok(ui.screen.getByText(blocker));
+  assert.equal((ui.screen.getByRole("button", { name: "Apply All" }) as HTMLButtonElement).disabled, true);
   assert.equal(applyCalls, 0);
 });
 

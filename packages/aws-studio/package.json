@@ -10,7 +10,7 @@
   "studioCompatibility": {
     "minimumStudio": "1.0.0",
     "protocol": 1,
-    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle"]
+    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle", "application-database"]
   },
   "exports": {
     "./cli": "./cli/aws-studio.cjs",

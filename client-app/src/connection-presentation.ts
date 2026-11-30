@@ -7,6 +7,7 @@ import { ROLE_LABEL, titleOf, type ModelIndex } from "./lookup";
 import type { Availability } from "./deployment";
 import { nameList } from "./input-groups";
 import { deploymentReadinessIssues, requirementIssue, type EntityIssue } from "./issues";
+import { databaseSettingOptions } from "./database-settings-presentation";
 
 /** The line a relationship carries when no value or default supplies its required input. */
 export const REQUIRED_MISSING = "Required value missing.";
@@ -22,7 +23,7 @@ export interface RelationshipPresentation {
 const ACTIONS: Readonly<Record<Relation, string>> = {
   env: "Reads", secret: "Loads secret", supplies: "Supplies input", maps: "Maps into",
   routes: "Routes to", authorizes: "Authorizes", grant: "Grants access",
-  database: "Connects to", localReplay: "Local replay", trigger: "Triggers",
+  database: "Connects to", databaseSetting: "Configures", localReplay: "Local replay", trigger: "Triggers",
   runsTask: "Runs task", startsWorkflow: "Starts workflow", invokesAgent: "Invokes agent",
   usesGateway: "Invokes gateway", usesTool: "Exposes tool", step: "Executes step", integration: "Calls service",
   completesCallback: "Completes callback", manageConnections: "Sends replies via",
@@ -77,8 +78,13 @@ export function presentRelationship(edge: ModelEdge, index: ModelIndex): Relatio
     const local = index.localServices.has(edge.to);
     lines.push(local ? "Framework supplies the local connection settings." : "Framework supplies connection settings, private networking and IAM login.");
     if (context?.kind === "database" && context.readers) lines.push(local ? "Writer and reader connections share the local database." : "Includes writer and reader connections.");
+  } else if (edge.relation === "databaseSetting") {
+    value = databaseSettingOptions.find(field => field.key === edge.label)?.label ?? edge.label;
+    if (edge.detail) lines.push(edge.detail);
   } else if (edge.relation === "contains") {
     if (index.resources.get(edge.to)?.frameworkManaged === "database") action = "Provides database";
+  } else if (edge.relation === "authorizes" && index.gateways.get(edge.to)?.protocol === "http") {
+    if (edge.detail) lines.push(edge.detail);
   } else if (edge.relation === "localReplay") {
     value = endpointName(index, edge.from);
   } else if (edge.relation === "deployWhen") {
@@ -135,6 +141,7 @@ const FAMILIES: Readonly<Record<Relation, { readonly singular: string; readonly 
   authorizes: { singular: "API route", plural: "API routes", verb: "Authorizes" },
   grant: { singular: "permission", plural: "permissions", verb: "Grants access" },
   database: { singular: "database", plural: "databases", verb: "Connects to" },
+  databaseSetting: { singular: "database setting", plural: "database settings", verb: ACTIONS.databaseSetting },
   localReplay: { singular: "event handler", plural: "event handlers", verb: "Local replay" },
   trigger: { singular: "event trigger", plural: "event triggers", verb: "Triggers" },
   runsTask: { singular: "task", plural: "tasks", verb: "Runs" },
@@ -175,7 +182,7 @@ export function presentConnection(connection: ConnectionGroup, mode: Mode, index
   const lines = members.slice(0, 4).map(({ edge, member }) => {
     const native = nativeGrantPresentation(edge, index);
     const presentation = presentRelationship(edge, index);
-    const compact = ["env", "secret", "supplies", "maps", "routes"].includes(edge.relation);
+    const compact = ["env", "secret", "supplies", "maps", "databaseSetting", "routes"].includes(edge.relation);
     const label = `${compact ? presentation.value : presentation.title}${native?.objectScope !== undefined ? ` · ${native.objectScope}` : ""}`;
     const otherMode = member.models[mode] ? "" : member.models.dev ? " (Dev)" : " (Prod)";
     return `${label}${otherMode}${edge.inputRequirement?.status === "missing" ? " — required value missing" : ""}`;
@@ -259,6 +266,7 @@ function hoverEndpoint(id: string, indexes: HoverIndexes): ConnectionHoverEndpoi
 /** Supply rows use catalog names; the variable-to-source mapping remains in the inspector. */
 function hoverMemberLabel(edge: ModelEdge, connection: ConnectionGroup, index: ModelIndex): string {
   const presentation = presentRelationship(edge, index);
+  if (edge.relation === "databaseSetting") return `${presentation.value} · ${endpointName(index, edge.from)}`;
   if (edge.relation === "supplies") {
     const parameter = index.resources.get(edge.to);
     const group = index.resources.get(connection.to);

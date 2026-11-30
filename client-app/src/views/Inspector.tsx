@@ -91,6 +91,7 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
   const showConnectionGroup = groupedConnection && (
     groupedConnection.members.length > 1 ||
     groupedConnection.members.some(member => member.sourceIds) ||
+    groupedConnection.edge.relation === "databaseSetting" ||
     (groupedConnection.edge.relation === "database" && groupedConnection.to === database?.id)
   );
   // The map also draws the other environment's own connections, faintly marked; selecting one opens it here.

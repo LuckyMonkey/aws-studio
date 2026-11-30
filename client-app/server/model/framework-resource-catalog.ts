@@ -37,9 +37,6 @@ export function frameworkResourceOwnership(
   for (const gateway of gatewaysOf(model)) {
     if (gateway.protocol !== "agentcore" && !gateway.origin) register(gateway.id, `AWS Studio builds the ${gateway.title} from the project's routes.`);
   }
-  if (model.managedDatabase) {
-    register(`database:${model.managedDatabase.id}`, "AWS Studio provides the primary PostgreSQL database integration. The project configures it through defineDatabase().", true);
-  }
   for (const service of model.localServices ?? []) {
     if (service.source?.file === RELEASE_COMPOSE_FILE) register(service.id, `The installed AWS Studio release defines this service in ${RELEASE_COMPOSE_FILE}.`);
   }

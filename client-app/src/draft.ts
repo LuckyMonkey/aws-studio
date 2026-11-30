@@ -17,7 +17,7 @@ export type {
 } from "./draft-entries";
 
 import { networkCreationProblem, unusedNetworkCidr, networkSettings, type NetworkSettings, type PlacementEdit } from "../shared/networks";
-import { gatewaysOf } from "../shared/gateways";
+import { gatewaysOf, type CognitoAuthorizerSelection } from "../shared/gateways";
 import type { DeployValue, ApplyResponse, BatchPlanResponse, CommentReviewOptions, DraftEdit, InspectorDraftErrorReport, LiteralValue } from "../shared/api";
 import type { ApiError } from "./http";
 import type { FieldFact, Mode, ModelResource, Snapshot } from "../shared/model";
@@ -25,8 +25,8 @@ import type { DeploymentInputFileEdits, DeploymentInputPlan } from "../shared/de
 import { descriptionError } from "../shared/descriptions";
 import { triggerBindingsEqual, type FailureDestinationSettings, type TriggerBinding } from "../shared/triggers";
 import { CLIENT_ENVIRONMENT_ID, clientMappingsError, type ClientEnvironmentMappings } from "../shared/client-environment";
-import { readDatabaseDraft, readDatabasePlacementDraft, type DatabasePlacementEdit } from "../shared/managed-database";
-import type { DatabaseSettingsInput } from "aws-studio/config/database";
+import { readDatabaseDraft, readDatabasePlacementDraft, type DatabaseEdit, type DatabasePlacementEdit } from "../shared/managed-database";
+import type { DatabaseSettings, DatabaseSettingsInput } from "aws-studio/config/database";
 import { validateTags } from "aws-studio/config/tags";
 import { codeNameError, displayNameError, remapEntity } from "../shared/naming";
 
@@ -150,7 +150,7 @@ export class InspectorDraft {
   }
   private savedGatewayAuthorization(gateway: string): boolean {
     const saved = gatewaysOf(this.state.baseline.models[this.state.mode]).find(item => item.id === gateway);
-    return !!saved && saved.protocol !== "agentcore" && (saved.authorizationEnabled ?? !!(saved.authorizer || saved.authorizerResource));
+    return !!saved && saved.protocol !== "agentcore" && (saved.authorizationEnabled ?? !!(this.gatewayLambdaAuthorizer(gateway) || saved.authorizerResource));
   }
   gatewayAuthorization(gateway: string): boolean {
     const operation = this.state.entries.find((entry): entry is GatewayConfigurationEntry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayAuthorization" && entry.operation.gateway === gateway)?.operation;
@@ -159,6 +159,33 @@ export class InspectorDraft {
   setGatewayAuthorization(gateway: string, enabled: boolean): void {
     const key = `gatewayAuthorization:${gateway}`;
     this.put(key, enabled === this.savedGatewayAuthorization(gateway) ? undefined : { kind: "gatewayConfiguration", key, operation: { kind: "gatewayAuthorization", gateway, enabled } });
+  }
+  private savedGatewayCognito(gateway: string): CognitoAuthorizerSelection {
+    const saved = gatewaysOf(this.state.baseline.models[this.state.mode]).find(item => item.id === gateway);
+    return saved?.protocol === "http" ? { userPoolId: saved.authorizerResource ?? "", userPoolClientId: saved.authorizerClient ?? "" }
+      : { userPoolId: "", userPoolClientId: "" };
+  }
+  gatewayCognito(gateway: string): CognitoAuthorizerSelection {
+    const operation = this.state.entries.find((entry): entry is GatewayConfigurationEntry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayCognito" && entry.operation.gateway === gateway)?.operation;
+    return operation?.kind === "gatewayCognito" ? operation.selection : this.savedGatewayCognito(gateway);
+  }
+  setGatewayCognito(gateway: string, selection: CognitoAuthorizerSelection): void {
+    const key = `gatewayCognito:${gateway}`;
+    const saved = this.savedGatewayCognito(gateway);
+    this.put(key, saved.userPoolId === selection.userPoolId && saved.userPoolClientId === selection.userPoolClientId
+      ? undefined : { kind: "gatewayConfiguration", key, operation: { kind: "gatewayCognito", gateway, selection } });
+  }
+  gatewayLambdaAuthorizer(gateway: string): string | undefined {
+    const operation = this.state.entries.find((entry): entry is GatewayConfigurationEntry => entry.kind === "gatewayConfiguration" && entry.operation.kind === "gatewayLambdaAuthorizer" && entry.operation.gateway === gateway)?.operation;
+    if (operation?.kind === "gatewayLambdaAuthorizer") return operation.authorizer;
+    const saved = gatewaysOf(this.state.baseline.models[this.state.mode]).find(item => item.id === gateway);
+    return saved?.protocol === "websocket" ? saved.authorizer : undefined;
+  }
+  setGatewayLambdaAuthorizer(gateway: string, authorizer: string): void {
+    const key = `gatewayLambdaAuthorizer:${gateway}`;
+    const saved = gatewaysOf(this.state.baseline.models[this.state.mode]).find(item => item.id === gateway);
+    this.put(key, saved?.protocol === "websocket" && saved.authorizer === authorizer ? undefined
+      : { kind: "gatewayConfiguration", key, operation: { kind: "gatewayLambdaAuthorizer", gateway, authorizer } });
   }
   removeGateway(gateway: string): void {
     if (this.dirty) throw new Error("Apply or discard pending changes before removing a gateway.");
@@ -212,12 +239,34 @@ export class InspectorDraft {
     return this.state.entries.find((entry): entry is DatabaseEntry => entry.kind === "database" && entry.database === id)?.settings
       ?? this.state.baseline.models[this.state.mode].managedDatabase?.authored;
   }
-  setDatabase(id: string, settings: DatabaseSettingsInput): void {
-    let error: string | undefined;
-    try { readDatabaseDraft({ kind: "database", database: id, settings }); } catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
-    const base = this.state.baseline.models[this.state.mode].managedDatabase;
-    this.put(`database:${id}`, base?.id === id && JSON.stringify(base.authored) === JSON.stringify(settings) ? undefined : { kind: "database", key: `database:${id}`, database: id, settings, error });
+  databaseSettingsInputs(id: string): NonNullable<DatabaseEdit["settingsInputs"]> {
+    return this.state.entries.find((entry): entry is DatabaseEntry => entry.kind === "database" && entry.database === id)?.settingsInputs
+      ?? this.state.baseline.models[this.state.mode].managedDatabase?.settingsInputs ?? {};
   }
+  setDatabase(id: string, settings: DatabaseSettingsInput): void {
+    this.stageDatabase(id, settings, this.databaseSettingsInputs(id));
+  }
+  setDatabaseSettingsInput(id: string, field: keyof DatabaseSettings, resource: string | undefined): void {
+    const inputs = { ...this.databaseSettingsInputs(id) };
+    if (resource === undefined) delete inputs[field];
+    else inputs[field] = resource;
+    this.stageDatabase(id, this.database(id) ?? {}, inputs);
+  }
+  private stageDatabase(id: string, settings: DatabaseSettingsInput, settingsInputs: NonNullable<DatabaseEdit["settingsInputs"]>): void {
+    let error: string | undefined;
+    const base = this.state.baseline.models[this.state.mode].managedDatabase;
+    const baseline = base?.settingsInputs ?? {};
+    const changed = [...new Set([...Object.keys(baseline), ...Object.keys(settingsInputs)])].some(key => baseline[key as keyof DatabaseSettings] !== settingsInputs[key as keyof DatabaseSettings]);
+    const edit = { kind: "database" as const, database: id, settings, ...(changed ? { settingsInputs } : {}) };
+    try { readDatabaseDraft(edit); } catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
+    this.put(`database:${id}`, base?.id === id && !changed && JSON.stringify(base.authored) === JSON.stringify(settings)
+      ? undefined : { ...edit, key: `database:${id}`, error });
+  }
+  removeDatabase(id: string): void {
+    if (this.dirty) throw new Error("Apply or discard pending changes before removing RDS.");
+    this.put(`removeDatabase:${id}`, { kind: "removeDatabase", key: `removeDatabase:${id}`, database: id });
+  }
+  undoRemoveDatabase(id: string): void { this.put(`removeDatabase:${id}`, undefined); }
   databasePlacement(id: string): DatabasePlacementEdit | undefined {
     return this.state.entries.find((entry): entry is DatabasePlacementEntry => entry.kind === "databasePlacement" && entry.edit.database === id)?.edit;
   }
@@ -246,6 +295,11 @@ export class InspectorDraft {
     if (kind === "service" || kind === "task") for (const key of ["architecture", "subnet"] as const) inherit(key, "container", key);
     if (kind === "vpc") {
       form.cidr = unusedNetworkCidr(Object.values(this.state.baseline.models).flatMap(model => model.networks ?? [])) ?? "";
+    }
+    if (kind === "database") {
+      const { dev, prod } = this.state.baseline.models;
+      const available = (prod.networks ?? []).filter(network => dev.networks?.some(item => item.id === network.id));
+      if (available.length === 1) form.vpc = available[0]!.id;
     }
     this.setCreation(kind, { ...form, ...initial });
   }

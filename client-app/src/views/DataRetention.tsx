@@ -94,17 +94,22 @@ export function DataRetention({
   selection: suppliedSelection,
   appearance = "workbench",
   headingLevel = 2,
+  productionInspector = false,
+  requestedMode,
 }: {
   readonly kind?: StatefulKind;
   readonly selection?: StatefulSelection;
   readonly appearance?: RetentionAppearance;
   readonly headingLevel?: 2 | 3;
+  readonly productionInspector?: boolean;
+  readonly requestedMode?: Mode;
 }) {
   const styles = retentionStyles(appearance);
   const Heading = headingLevel === 3 ? "h3" : "h2";
   const Subheading = headingLevel === 3 ? "h4" : "h3";
   const { snapshot, mode: selectedMode, draft, draftState, live, awsProfile } = useStudio();
-  const [mode, setMode] = useState<Mode>(suppliedSelection?.mode ?? selectedMode);
+  const wantedMode = productionInspector ? "prod" : suppliedSelection?.mode ?? requestedMode ?? selectedMode;
+  const [mode, setMode] = useState<Mode>(wantedMode);
   const [source, setSource] = useState<StatefulSource>();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string>(),
@@ -133,9 +138,20 @@ export function DataRetention({
     const next = await call<StatefulSource>(`/stateful-resources/source?mode=${selected}`);
     if (generation.current === request) setSource(next);
   };
+  const reviewRetention = (kind: StatefulKind, retention: string) => {
+    if (!source) return;
+    const request = generation.current;
+    const connection = currentConnection.current;
+    void run(async () => {
+      const reviewed = await call<StatefulPlan>("/stateful-resources/retention/plan", {
+        mode, kind, retention, hash: source.hash, revision: snapshot.revision,
+      });
+      if (generation.current === request && currentConnection.current === connection) setPlan(reviewed);
+    });
+  };
   useEffect(() => {
-    setMode(suppliedSelection?.mode ?? selectedMode);
-  }, [suppliedSelection?.mode, selectedMode]);
+    setMode(wantedMode);
+  }, [wantedMode]);
   useEffect(() => {
     const request = ++generation.current;
     setSource(undefined);
@@ -152,12 +168,40 @@ export function DataRetention({
   }, [mode, snapshot.revision]);
   useEffect(() => { setPlan(undefined); }, [selectedMode, awsProfile, live.awsConnectionRevision]);
   const kinds: readonly StatefulKind[] = kind ? [kind] : ["database", "cognito"];
+  const database = source?.resources.database;
+  const retainsDatabase = (database?.retention ?? (source?.legacy.retain ? "retain" : "remove")) === "retain";
   return (
     <section
-      className={styles.content}
+      className={productionInspector ? "grid min-w-0 gap-2" : styles.content}
       aria-label="Stateful retention and reuse"
       data-slot="data-retention"
     >
+      {productionInspector ? (
+        <>
+          <label className={styles.label}>
+            When the production stack is deleted
+            <Select
+              aria-label="Production database retention"
+              value={database?.retention ?? "inherit"}
+              disabled={busy || sourceBusy || !source || !!source.problems.length || !!database?.reference}
+              onChange={event => reviewRetention("database", event.target.value)}
+            >
+              <option value="inherit">Use the deployment default</option>
+              <option value="retain">Keep database</option>
+              <option value="remove">Take a final snapshot</option>
+            </Select>
+          </label>
+          {error || source?.problems.length ? <p role="alert" className={noticeClasses()}>{error ?? "Resolve the retention policy in source."}</p> : null}
+          {message ? <p role="status" className={styles.support}>{message}</p> : null}
+          <p className={styles.support}>
+            {sourceBusy ? "Finish the current source draft before reviewing retention."
+              : database?.reference ? "This deployment reconnects an existing database."
+              : source && retainsDatabase ? "Deploy this policy before teardown. The retained database and network can continue billing."
+              : source ? "Review the deployed policy before teardown. A final snapshot can continue billing for storage." : "Loading retention policy…"}
+          </p>
+          <Link to="/database/retention" hash="production" className={cx("justify-self-start", buttonClasses({ variant: "link" }))}>Database recovery</Link>
+        </>
+      ) : <>
       {databasePage ? (
         <WorkbenchPageHeader
           icon={DatabaseIcon}
@@ -267,7 +311,7 @@ export function DataRetention({
                 <strong>Management:</strong>{" "}
                 {value?.reference
                   ? "Externally referenced; the original resource stays outside this stack’s management."
-                  : "Framework-managed when deployed."}
+                  : resource === "database" ? "Production RDS stack." : "Framework-managed when deployed."}
               </p>
               {value?.reference ? (
                 <p className={styles.paragraph}>
@@ -286,26 +330,12 @@ export function DataRetention({
                   disabled={
                     busy || sourceBusy || !source || !!source.problems.length || !!value?.reference
                   }
-                  onChange={(event) => {
-                    const retention = event.target.value;
-                    const request = generation.current;
-                    const connection = currentConnection.current;
-                    void run(async () => {
-                      const reviewed = await call<StatefulPlan>("/stateful-resources/retention/plan", {
-                        mode,
-                        kind: resource,
-                        retention,
-                        hash: source!.hash,
-                        revision: snapshot.revision,
-                      });
-                      if (generation.current === request && currentConnection.current === connection) setPlan(reviewed);
-                    });
-                  }}
+                  onChange={event => reviewRetention(resource, event.target.value)}
                   className="w-full min-w-0"
                 >
                   <option value="inherit">{databasePage ? "Use inherited default" : "Inherit legacy input"}</option>
                   <option value="retain">{databasePage ? "Keep database after deletion" : "Retain"}</option>
-                  <option value="remove">{databasePage ? "Remove database with deployment" : "Remove"}</option>
+                  <option value="remove">{resource === "database" ? "Take a final snapshot" : "Remove"}</option>
                 </Select>
               </label>
               {value?.reference ? (
@@ -395,6 +425,7 @@ export function DataRetention({
           passwords cannot be recreated by referencing a new empty pool.
         </p>
       </details>
+      </>}
       {plan ? (
         <WorkbenchDialog
           titleClassName={styles.heading}
@@ -536,13 +567,12 @@ function StatefulRecovery({
   const protectionSummary = !deployed
     ? "Unverified for this destination."
     : `${deployed.remains.filter((resource) => kinds.some((kind) => resource.type === resourceType(kind))).length} stateful resource policies leave a resource or snapshot; inspect the exact consequences below.`;
-  const candidates =
+  const observed =
     inventory?.ledgers.flatMap((ledger) =>
       [...ledger.observations]
         .reverse()
         .flatMap((observation) =>
           observation.resources
-            .filter((resource) => resource.type === resourceType(kind) && resource.physicalId)
             .map((resource) => ({
               ...resource,
               originalDeployment: ledger.deployment,
@@ -551,14 +581,22 @@ function StatefulRecovery({
             })),
         ),
     ) ?? [];
-  const unique = candidates.filter(
-    (candidate, at) =>
-      candidates.findIndex(
-        (other) =>
-          other.physicalId === candidate.physicalId &&
-          other.originalDeployment === candidate.originalDeployment,
-      ) === at,
-  );
+  const latestByIdentity = new Map<string, (typeof observed)[number]>();
+  for (const resource of observed) {
+    const key = `${resource.originalDeployment}/${resource.type}/${resource.physicalId ?? resource.logicalId}`;
+    if (!latestByIdentity.has(key)) latestByIdentity.set(key, resource);
+  }
+  const latestResources = [...latestByIdentity.entries()];
+  const candidates = latestResources.map(([, resource]) => resource).filter(resource => resource.type === resourceType(kind) && resource.physicalId &&
+    (kind !== "database" || (resource.policy === "Retain" || resource.policy === "RetainExceptOnCreate") &&
+      (resource.databaseResourceId || resource.stack.endsWith("-RdsStack") && /^PostgresDatabase(?:[A-F0-9]{8})?$/.test(resource.logicalId))));
+  const recoveryArtifacts = kind === "database" ? latestResources.flatMap(([key, resource]) => {
+    const label = resource.type === "AWS::RDS::DBProxy" ? "RDS Proxy"
+      : resource.type !== resourceType(kind) ? undefined
+      : resource.policy === "Snapshot" ? "Final snapshot policy"
+      : /^ReadReplica\d/.test(resource.logicalId) ? "Read replica" : undefined;
+    return label ? [{ key, label, identity: resource.physicalId ?? resource.logicalId, deployment: resource.originalDeployment }] : [];
+  }) : [];
   const inspect = async () => {
     const captured = context;
     setBusy(true);
@@ -725,7 +763,7 @@ function StatefulRecovery({
             RDS instances/storage, snapshots, KMS and Secrets Manager can continue incurring
             charges. Exact costs are unverified.
           </p>
-          {!unique.length ? (
+          {!candidates.length ? (
             <p className={styles.paragraph}>
               No saved {title(kind).toLowerCase()} identity was found. Older teardown evidence may
               be unavailable in this checkout; an exact resource with verified ownership tags can
@@ -733,7 +771,7 @@ function StatefulRecovery({
             </p>
           ) : (
             <ul className="pl-4.5" data-slot="stateful-candidates">
-              {unique.map((candidate) => (
+              {candidates.map((candidate) => (
                 <li
                   key={`${candidate.originalDeployment}/${candidate.physicalId}`}
                   className="my-2"
@@ -758,6 +796,17 @@ function StatefulRecovery({
               ))}
             </ul>
           )}
+          {recoveryArtifacts.length ? (
+            <details className={styles.details}>
+              <InspectorSummary className={styles.summary}>Snapshots and advanced database resources</InspectorSummary>
+              <p className={styles.support}>Verify these artifacts separately. A final snapshot policy records the source instance, and restoring a snapshot creates a separate instance.</p>
+              <ul className="pl-4.5">
+                {recoveryArtifacts.map(artifact => (
+                  <li key={artifact.key} className="wrap-anywhere">{artifact.label} · {artifact.identity} · {artifact.deployment}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </>
       ) : null}
       <details className={styles.details}>

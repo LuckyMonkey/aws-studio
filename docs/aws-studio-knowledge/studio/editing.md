@@ -244,7 +244,7 @@ version. New CDK or runtime functionality still follows the project's reviewed r
 | Resource | Ownership rule |
 | --- | --- |
 | HTTP and WebSocket APIs | Implicit gateways are framework-owned. Gateways declared in `apiGateways` are developer-owned by default and honor an explicit `managedBy`. Routes and handlers keep their own owners. |
-| Primary PostgreSQL database | Framework by default. The project supplies database settings and placement. |
+| Primary PostgreSQL database | Application-owned declaration by default. An explicit `managedBy` controls its Studio editability. The framework implements the provisioned RDS stack. |
 | CDK stacks and their public members | Stacks defined by the installed framework package belong to the framework. Studio also registers the starter's website and RDS stack classes at their canonical source paths. Members inherit their stack's owner. |
 | Framework inputs and services | Studio registers known deployment, local and sign-in settings, the logical CDK environment editor, and services defined by the packaged Compose file. Each project's own files and client environment mappings belong to the project. Database overrides follow the database. |
 | Application declarations | An explicit `managedBy` records the owner's decision on a configurable declaration. Other application workloads, AgentCore gateways, VPCs, native stacks and custom inputs default to developer. Routes and network components inherit their structural owner's classification. |

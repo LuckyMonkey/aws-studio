@@ -193,7 +193,9 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
   const resultStacks = new Map(exportStacks.map(stack => [stack.className, stack]));
   const capabilities: TriggerCapability[] = [];
   const permissionCapabilities: PermissionCapability[] = [];
-  const permissionTypes = [...new Set([...RESOURCE_ACCESS_DEFINITIONS.flatMap(definition => definition.types), "aws-secretsmanager:ISecret", "aws-secretsmanager:Secret", "aws-iam:IManagedPolicy", "aws-iam:ManagedPolicy"] )];
+  const permissionTypes = [...new Set([...RESOURCE_ACCESS_DEFINITIONS.flatMap(definition => definition.types),
+    "aws-secretsmanager:ISecret", "aws-secretsmanager:Secret", "aws-iam:IManagedPolicy", "aws-iam:ManagedPolicy",
+    "aws-cognito:IUserPool", "aws-cognito:UserPool", "aws-cognito:IUserPoolClient", "aws-cognito:UserPoolClient"])];
   const permissionFacts = (type: ts.Type) => permissionTypes.filter(name => {
     const [module, symbol] = name.split(":");
     return matches(type, canonicalSymbol(module!, symbol!));

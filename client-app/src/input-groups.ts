@@ -48,17 +48,19 @@ export interface GroupUse {
 
 export function groupUse(group: ModelResource, edges: readonly ModelEdge[]): GroupUse {
   const readers = new Map<string, Set<string>>();
-  const feeds = new Map<string, { relation: ModelEdge["relation"]; entries: Set<string> }>();
+  const feeds = new Map<string, { id: string; relation: ModelEdge["relation"]; entries: Set<string> }>();
   for (const edge of edges) {
     if ((edge.relation === "env" || edge.relation === "secret") && withinGroup(group.id, edge.to) && !withinGroup(group.id, edge.from)) {
       readers.set(edge.from, (readers.get(edge.from) ?? new Set()).add(edge.to));
-    } else if ((edge.relation === "maps" || edge.relation === "deployWhen") && withinGroup(group.id, edge.from) && !withinGroup(group.id, edge.to)) {
-      const feed = feeds.get(edge.to) ?? { relation: edge.relation, entries: new Set<string>() };
-      feeds.set(edge.to, { ...feed, entries: feed.entries.add(edge.from) });
+    } else if (((edge.relation === "maps" || edge.relation === "deployWhen" || edge.relation === "databaseSetting") && withinGroup(group.id, edge.from)
+      || edge.relation === "databaseSetting" && group.frameworkInput === "database") && !withinGroup(group.id, edge.to)) {
+      const key = `${edge.relation}:${edge.to}`;
+      const feed = feeds.get(key) ?? { id: edge.to, relation: edge.relation, entries: new Set<string>() };
+      feeds.set(key, { ...feed, entries: feed.entries.add(edge.from) });
     }
   }
   return {
     readers: [...readers].map(([id, entries]) => ({ id, entries: [...entries] })),
-    feeds: [...feeds].map(([id, feed]) => ({ id, relation: feed.relation, entries: [...feed.entries] })),
+    feeds: [...feeds.values()].map(({ id, relation, entries }) => ({ id, relation, entries: [...entries] })),
   };
 }

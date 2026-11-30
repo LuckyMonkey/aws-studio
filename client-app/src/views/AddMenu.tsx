@@ -2,6 +2,7 @@ import { cx } from "../ui/classes";
 import {
   Bot,
   Container,
+  Database,
   KeyRound,
   Layers3,
   Network,
@@ -21,6 +22,7 @@ const options = [
   { kind: "function", icon: SquareFunction },
   { kind: "stack", icon: Layers3 },
   { kind: "vpc", icon: Network },
+  { kind: "database", icon: Database },
   { kind: "workflow", icon: Workflow },
   { kind: "service", icon: Container },
   { kind: "task", icon: Container },
@@ -32,8 +34,9 @@ const options = [
 
 /** Creation shares the Inspector's guarded draft and complete diff review. */
 export function AddMenu() {
-  const { draft, draftState, live } = useStudio();
+  const { draft, draftState, live, snapshot } = useStudio();
   const creation = draft.creation();
+  const hasDatabase = Object.values(snapshot.models).some(model => model.managedDatabase || model.databaseNetworkId);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -156,7 +159,7 @@ export function AddMenu() {
                 items[next]?.focus();
               }}
             >
-              {options.map(({ kind, icon: Icon, ...option }) => (
+              {options.filter(({ kind }) => kind !== "database" || !hasDatabase).map(({ kind, icon: Icon, ...option }) => (
                 <button
                   className={cx(
                     focusClasses,

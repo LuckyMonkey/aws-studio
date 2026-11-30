@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Contract } from "@prisma/orm-framework/contract/types";
 import { computeExecutionHash } from "@prisma/orm-framework/contract/hashing";
@@ -102,17 +103,20 @@ export interface CompiledDatabaseSource {
  * stack own semantics. No output is emitted, no file is written, no DB connects.
  */
 export async function compileDatabaseSource(root: string, source: string, signal?: AbortSignal): Promise<CompiledDatabaseSource> {
+  checkSource(source);
+  signal?.throwIfAborted();
   // contract.prisma's Access Graph directives read the access policy module; a module that
   // cannot load is a validation error of the draft, never a silent fallback.
   let accessModules: AccessModules | undefined;
   let accessModuleProblem: string | undefined;
   try { accessModules = await sourceAccessModules(root); }
   catch (error) { accessModuleProblem = `The access policy module (packages/database/prisma/access) could not be loaded: ${error instanceof Error ? error.message : String(error)}`; }
-  checkSource(source);
   signal?.throwIfAborted();
   const config = await databasePrismaConfig(root);
+  signal?.throwIfAborted();
   const configRevision = databaseConfigurationRevision(root);
   const { loadContractSource } = await import("@prisma/orm-toolchain/cli/control-api");
+  signal?.throwIfAborted();
   const provider = config.contract!.source;
   if (!hasPslInterpreter(provider)) throw new EditError(422, "The configured Prisma source does not expose the Prisma 8 interpreter. Open this contract in your editor.");
   const warnings: ContractSourceDiagnostic[] = [];
@@ -149,7 +153,8 @@ export async function compileDatabaseSource(root: string, source: string, signal
   };
 }
 
-export async function emittedContractEvidence(root: string, compiled: CompiledDatabaseSource): Promise<EmittedContractEvidence> {
+export async function emittedContractEvidence(root: string, compiled: CompiledDatabaseSource, signal?: AbortSignal): Promise<EmittedContractEvidence> {
+  signal?.throwIfAborted();
   const output = compiled.config.contract?.output;
   const relative = output ? path.relative(root, output).replaceAll("\\", "/") : "";
   const base = { file: relative && !relative.startsWith("../") && !path.isAbsolute(relative) ? relative : "Configured generated contract", observedAt: new Date().toISOString(), revision: "missing" };
@@ -160,10 +165,12 @@ export async function emittedContractEvidence(root: string, compiled: CompiledDa
     let component = root;
     for (const segment of relative.split("/")) { component = path.join(component, segment); if (lstatSync(component).isSymbolicLink()) throw new Error("Linked generated artifact"); }
     if (lstatSync(output).size > 5 * 1024 * 1024) throw new Error("Generated artifact too large");
-    const contents = readFileSync(output, "utf8");
+    const contents = await readFile(output, { encoding: "utf8", signal });
+    signal?.throwIfAborted();
     const json = JSON.parse(contents);
     const contract = compiled.config.target.contractSerializer.deserializeContract(json);
     const { createSnapshotContentVerifier } = await import("@prisma/orm-postgres/migration-tools/contract-snapshot-store");
+    signal?.throwIfAborted();
     createSnapshotContentVerifier(compiled.config.target.contractSerializer.hashCanonicalizationHooks).assertSnapshotContentMatches(json, contract.storage.storageHash, output);
     const execution = json.execution;
     if (execution) {
@@ -176,6 +183,9 @@ export async function emittedContractEvidence(root: string, compiled: CompiledDa
     const executionMatches = contract.execution?.executionHash === compiled.validation.executionHash;
     return { ...evidence, status: storageMatches && executionMatches ? "matches" : "differs", storageMatches, executionMatches,
       message: storageMatches && executionMatches ? "Emitted storage and execution hashes match saved source. This does not establish migration or live database state." : storageMatches ? "Saved execution behavior differs from generated artifacts, while storage matches. Regenerate artifacts separately; storage SQL may be unnecessary." : "Saved storage differs from generated artifacts. Generate separately, then review a migration plan; no artifact or database has been changed." };
-  } catch { return { ...base, status: "invalid", message: "The emitted contract is unreadable, invalid, linked, too large, or does not reproduce its canonical storage/execution hashes. Regenerate artifacts separately from reviewed saved source." }; }
+  } catch {
+    signal?.throwIfAborted();
+    return { ...base, status: "invalid", message: "The emitted contract is unreadable, invalid, linked, too large, or does not reproduce its canonical storage/execution hashes. Regenerate artifacts separately from reviewed saved source." };
+  }
 }
 

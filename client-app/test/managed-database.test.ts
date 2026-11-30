@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
+import { readDatabaseDraft, readDatabasePlacementDraft, type DatabaseSettingInputMappings } from "../shared/managed-database";
 import { planDatabaseSettings } from "../server/edits/database";
 import { assessOwnership } from "../server/edits/ownership-guard";
 import { SourceFiles } from "../server/source";
@@ -31,6 +31,11 @@ test("managed database HTTP drafts validate names, topology and typed settings",
     request({ constructor: 1 }), request(JSON.parse('{"__proto__":true}')),
     request(Object.create({ multiAz: true })), Object.assign(Object.create({ kind: "database" }), request()),
   ]) assert.throws(() => readDatabaseDraft(raw));
+  const binding = { ...request(), settingsInputs: { multiAz: "resource:databaseSizing.standby" } };
+  assert.deepEqual(readDatabaseDraft(binding), binding);
+  for (const settingsInputs of [{ arbitrary: "resource:databaseSizing.standby" }, { multiAz: "secret:abc" }, { multiAz: 42 }, []]) {
+    assert.throws(() => readDatabaseDraft({ ...request(), settingsInputs }), /declared public input/);
+  }
 });
 
 function fixture(run: (root: string, file: string, before: string, state: StudioState) => void): void {
@@ -65,6 +70,38 @@ test("managed database source follows its imported declaration and changes only 
   assert.equal(readFileSync(file, "utf8"), before, "planning writes no source");
   const removal = planDatabaseSettings(root, state, "application", { instanceClass: "db.t3.micro", multiAz: false }, new SourceFiles());
   assert.equal(removal.after, before.replace("    proxyEnabled: false,\n", ""));
+}));
+
+test("database input mappings stage exact catalog references and preserve fallback source", () => fixture((root, file, before, state) => {
+  const inputsFile = path.join(root, "framework-config/inputs.ts");
+  const configFile = path.join(root, "framework.config.ts");
+  writeFileSync(inputsFile, 'import { defineInputs, input } from "aws-studio/config"; export const inputs = defineInputs({ sizing: { standby: input.value("true"), legacy: input.secret("LEGACY_TOKEN") } });');
+  writeFileSync(configFile, 'import { applicationDatabase as primary } from "./framework-config/databases/application"; import { inputs } from "./framework-config/inputs"; defineFrameworkConfig({ database: primary, inputs });');
+  const model = state.snapshot.models.dev;
+  const authored = model.managedDatabase!.authored;
+  const mapState = (settingsInputs: DatabaseSettingInputMappings, provisioning: "framework" | "native" = "framework") => {
+    const graph = { ...model, managedDatabase: { ...model.managedDatabase!, provisioning, settingsInputs }, resources: [
+      { kind: "input", absent: false, id: "resource:sizing.standby", path: ["sizing", "standby"], authoredValue: "true" },
+      { kind: "secret", absent: false, id: "resource:sizing.legacy", path: ["sizing", "legacy"], fromEnv: "LEGACY_TOKEN" },
+    ] };
+    return { snapshot: { models: { dev: graph, prod: graph } } } as unknown as StudioState;
+  };
+  const wanted = { multiAz: "resource:sizing.standby" };
+  const planned = planDatabaseSettings(root, mapState({}), "application", authored, new SourceFiles(), wanted);
+  assert.match(planned.after, /import \{ inputs \} from "\.\.\/inputs";/);
+  assert.match(planned.after, /settingsInputs: \{ multiAz: inputs\.sizing\.standby \}/);
+  assert.match(planned.after, /\/\/ Retain this operational explanation\./);
+  assert.match(planned.after, /multiAz: false/);
+  assert.equal(readFileSync(file, "utf8"), before);
+  const files = new SourceFiles(new Map([[file, planned.after]]));
+  const removed = planDatabaseSettings(root, mapState(wanted), "application", authored, files, {});
+  assert.doesNotMatch(removed.after, /import \{ inputs \}|inputs\.sizing\.standby/);
+  assert.match(removed.after, /multiAz: false/);
+  assert.throws(() => planDatabaseSettings(root, mapState({}), "application", authored, new SourceFiles(), { multiAz: "resource:sizing.legacy" }), /public input declared for production/);
+  const computed = new SourceFiles(new Map([[file, planned.after.replace("inputs.sizing.standby", "chooseSizing()")]]));
+  assert.throws(() => planDatabaseSettings(root, mapState(wanted), "application", authored, computed, {}), /computed/);
+  assert.throws(() => planDatabaseSettings(root, state, "application", authored, new SourceFiles(), wanted), /framework upgrade/);
+  assert.throws(() => planDatabaseSettings(root, mapState({}, "native"), "application", authored, new SourceFiles(), wanted), /provisioned RDS/);
 }));
 
 test("the catalog database keeps project settings editable and reviews changes to its owner separately", () => fixture((root, file, before, state) => {

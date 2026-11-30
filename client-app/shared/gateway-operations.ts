@@ -1,7 +1,7 @@
 import type { DraftEdit } from "./api";
 
-export type GatewayOperation = Extract<DraftEdit, { kind: "agentGateways" | "gatewayTools" | "gatewayDeploy" | "gatewayAuthorization" | "removeGateway" | "removeGatewayRoute" }>;
-export const isGatewayOperation = (kind: string): boolean => ["agentGateways", "gatewayTools", "gatewayDeploy", "gatewayAuthorization", "removeGateway", "removeGatewayRoute"].includes(kind);
+export type GatewayOperation = Extract<DraftEdit, { kind: "agentGateways" | "gatewayTools" | "gatewayDeploy" | "gatewayAuthorization" | "gatewayCognito" | "gatewayLambdaAuthorizer" | "removeGateway" | "removeGatewayRoute" }>;
+export const isGatewayOperation = (kind: string): boolean => ["agentGateways", "gatewayTools", "gatewayDeploy", "gatewayAuthorization", "gatewayCognito", "gatewayLambdaAuthorizer", "removeGateway", "removeGatewayRoute"].includes(kind);
 const apiGateway = /^gateway:(?:http|websocket)(?::[a-z][a-z0-9-]*)?$/;
 const agentGateway = /^gateway:agentcore:[A-Za-z][A-Za-z0-9_-]*$/;
 /** Bounded source intent. Runtime endpoints and IAM policies are derived, never supplied by the browser. */
@@ -13,6 +13,18 @@ export function readGatewayOperation(raw: unknown): GatewayOperation {
   if (item.kind === "gatewayAuthorization") {
     if (Object.keys(item).length !== 3 || typeof item.gateway !== "string" || item.gateway.length > 300 || !apiGateway.test(item.gateway) || typeof item.enabled !== "boolean") return fail();
     return { kind: item.kind, gateway: item.gateway, enabled: item.enabled };
+  }
+  if (item.kind === "gatewayCognito" || item.kind === "gatewayLambdaAuthorizer") {
+    if (Object.keys(item).length !== 3 || typeof item.gateway !== "string" || item.gateway.length > 300 || !apiGateway.test(item.gateway)) return fail();
+    if (item.kind === "gatewayLambdaAuthorizer") {
+      if (!item.gateway.startsWith("gateway:websocket") || typeof item.authorizer !== "string" || item.authorizer.length > 300 || !/^lambda:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.authorizer)) return fail();
+      return { kind: item.kind, gateway: item.gateway, authorizer: item.authorizer };
+    }
+    if (!item.gateway.startsWith("gateway:http") || !item.selection || typeof item.selection !== "object" || Array.isArray(item.selection) || Object.keys(item.selection).length !== 2) return fail();
+    const { userPoolId, userPoolClientId } = item.selection as Record<string, unknown>;
+    const resource = (value: unknown): value is string => typeof value === "string" && value.length <= 300 && /^resource:[^\s\0]+$/.test(value);
+    if (!resource(userPoolId) || !resource(userPoolClientId)) return fail();
+    return { kind: item.kind, gateway: item.gateway, selection: { userPoolId, userPoolClientId } };
   }
   if (item.kind === "removeGatewayRoute") {
     if (Object.keys(item).length !== 3 || typeof item.gateway !== "string" || item.gateway.length > 300 || !apiGateway.test(item.gateway)

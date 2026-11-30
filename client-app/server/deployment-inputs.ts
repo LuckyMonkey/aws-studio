@@ -10,6 +10,7 @@ import type { InputModePolicy, Mode, ModeModel, ModelEdge, ModelResource, Owners
 import { inputRequirements } from "./input-requirements";
 import { resolveInput, type InputResolution } from "aws-studio/config/resources";
 import { DATABASE_SETTING_INPUTS } from "aws-studio/config/database";
+import { databaseSettingInputResource } from "../shared/managed-database";
 import { frameworkInputBehavior, frameworkInputChoices } from "./input-choices-source";
 import { EMPTY_INPUT_METADATA, type InputMetadata } from "./evaluator/input-metadata";
 
@@ -240,6 +241,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   // by reader. Legacy template requirements are combined with the declaration's policy. A name the catalog also
   // declares stays the catalog's, and database overrides apply only with a managed database.
   const database = (models?.prod ?? model).managedDatabase;
+  const hasDatabase = !!(database ?? (models?.dev ?? model).managedDatabase);
   type Owned = { readonly owner: FrameworkSettingOwner; readonly key: string; readonly choices?: readonly string[]; readonly note?: string; readonly inputChoices?: ModelResource["inputChoices"]; readonly modes?: Readonly<Record<Mode, InputModePolicy>> };
   const owned = new Map<string, Owned>();
   for (const owner of ["deployment", "local"] as const) for (const reference of metadata[owner]) {
@@ -351,7 +353,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   for (const owner of ["deployment", "database", "local"] as const) {
     const group = FRAMEWORK_INPUT_GROUPS[owner];
     const members = [...owned].filter(([, known]) => known.owner === owner && projected(known));
-    if (!members.length) continue;
+    if (!members.length && (owner !== "database" || !hasDatabase)) continue;
     const absent = !group.modes.includes(model.mode);
     resources.push({ id: group.id, path: [group.title], kind: "group", absent, frameworkInput: owner });
     for (const [name, known] of members) {
@@ -372,7 +374,43 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
     label: entry.name, source: entry.source, detail: `${file.path}: ${lineState(entry)}. Required links can represent an unfilled input; values are excluded.`,
   }))));
   const byResource = new Map(resources.map((resource) => [resource.id, resource]));
+  // A configured production file override reaches synthesis directly even if an application
+  // parameter also reads that key. Keep the original public source when one is unambiguous.
+  const overrides = new Map<string, ModelEdge>();
+  if (model.mode === "prod" && model.managedDatabase) {
+    const to = `database:${model.managedDatabase.id}`;
+    const file = files.find(file => file.mode === "prod")!;
+    if (!file.problem) for (const [field, name] of Object.entries(DATABASE_SETTING_INPUTS) as [keyof typeof DATABASE_SETTING_INPUTS, string][]) {
+      const entry = file.entries.find(entry => entry.name === name);
+      if (entry?.status !== "configured" || entry.sensitive) continue;
+      const group = FRAMEWORK_INPUT_GROUPS.database.id;
+      const member = `${group}.${field}`;
+      const parameters = entry.targets.filter(id => {
+        const resource = byResource.get(id);
+        return resource && databaseSettingInputResource(resource);
+      });
+      const from = byResource.has(member) ? member : parameters.length === 1 ? parameters[0]! : group;
+      const winner = model.managedDatabase.settingSources?.[field];
+      overrides.set(field, {
+        id: `databaseSetting:${from}->${to}:${field}`, relation: "databaseSetting", from, to,
+        provenance: "source", label: field, source: entry.source,
+        detail: winner?.kind === "context"
+          ? `${name} is configured in ${file.path}. CDK context ${winner.contextKey} takes precedence in this preview.`
+          : `${name} in ${file.path} overrides the production RDS setting.`,
+      });
+    }
+  }
   const reads = model.edges.filter((edge) => edge.relation !== "supplies").map((edge) => {
+    if (edge.relation === "databaseSetting") {
+      const override = overrides.get(edge.label);
+      const winner = model.managedDatabase?.settingSources?.[edge.label as keyof typeof DATABASE_SETTING_INPUTS];
+      if (override?.id === edge.id) return { ...override, detail: `${edge.detail} ${override.detail}` };
+      const precedence = winner?.kind === "context" ? ` CDK context ${winner.contextKey} takes precedence in this preview.`
+        : override ? " The configured CDK override takes precedence."
+        : winner?.input === edge.from && (winner.kind === "literal" || winner.kind === "default") ? " This mapping is blank or unset in the conventional production preview."
+        : "";
+      return precedence ? { ...edge, detail: `${edge.detail}${precedence}` } : edge;
+    }
     if (edge.relation !== "env" && edge.relation !== "secret") return edge;
     const { inputRequirement: _previous, ...plain } = edge;
     const resource = byResource.get(edge.to) ?? byResource.get(edge.from);
@@ -382,5 +420,6 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   });
   const targets = model.targets.map(target => ({ ...target, inputRequirements: [...(consumerRequirements.get(target.ref)?.values() ?? [])].filter(requirement => requirement.required &&
     (requirement.consumers?.includes(target.ref) || target.environment.some(entry => entry.value.kind === "reference" && entry.value.resource === requirement.resource) || target.secrets.some(entry => entry.resource === requirement.resource))) }));
-  return { ...model, targets, resources, edges: [...reads, ...edges] };
+  const readIds = new Set(reads.filter(edge => edge.relation === "databaseSetting").map(edge => edge.id));
+  return { ...model, targets, resources, edges: [...reads, ...edges, ...[...overrides.values()].filter(edge => !readIds.has(edge.id))] };
 }

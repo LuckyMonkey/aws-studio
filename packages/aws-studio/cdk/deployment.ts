@@ -2,7 +2,7 @@ import * as cdk from "aws-cdk-lib";
 import { createHash } from "crypto";
 import { defineInputs, resolveInput, resourceEnvContextKey, type CloudMode, type ResourceReference } from "aws-studio/config";
 import { modeFromContext, type DeploymentTarget } from "aws-studio/deploy";
-import { resolveDatabaseSettings, type DatabaseSettingsInput } from "./database-settings";
+import { resolveDatabaseSettings, type DatabaseSettingInputs, type DatabaseSettingsInput } from "./database-settings";
 import { resolveStatefulResources, type StatefulResourcesConfiguration } from "aws-studio/deploy/stateful-resources";
 import { frameworkRepositoryRoot } from "aws-studio/config/source";
 import { projectDeclarations, requireDeploymentSettings, type ProjectDeclarations, type SignInProviderSettings } from "aws-studio/config/project-declarations";
@@ -18,10 +18,12 @@ export interface DeploymentSources {
   target?: Pick<DeploymentTarget, "name" | "mode" | "account" | "region">;
   /** The primary database declaration, before explicit deployment overrides. */
   databaseSettings?: DatabaseSettingsInput;
+  /** Public input bindings resolve for the production RDS settings only. */
+  databaseSettingInputs?: Readonly<DatabaseSettingInputs>;
   statefulResources?: StatefulResourcesConfiguration;
 }
 
-export function resolveDeploymentInputs({ getContext, env, target, databaseSettings, statefulResources }: DeploymentSources) {
+export function resolveDeploymentInputs({ getContext, env, target, databaseSettings, databaseSettingInputs, statefulResources }: DeploymentSources) {
   const warnings: string[] = [];
   const account = env.CDK_DEFAULT_ACCOUNT;
   const region = env.CDK_DEFAULT_REGION;
@@ -122,7 +124,12 @@ export function resolveDeploymentInputs({ getContext, env, target, databaseSetti
 
   // Days of automated RDS backups. Production only; 0 turns backups off, which
   // is a deliberate choice for a disposable deployment and nothing else.
-  const database = resolveDatabaseSettings({ getContext, env, defaults: databaseSettings });
+  const database = resolveDatabaseSettings({
+    getContext,
+    env,
+    defaults: databaseSettings,
+    inputs: mode === "prod" ? databaseSettingInputs : undefined,
+  });
   const databaseBackupRetentionDays = database.backupRetentionDays;
 
   // Guards deletion protection and the removal policy on the database and user

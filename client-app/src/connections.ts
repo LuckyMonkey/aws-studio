@@ -1,4 +1,4 @@
-import { CDK_ENVIRONMENT_ID } from "../shared/deployment-inputs";
+import { CDK_ENVIRONMENT_ID, FRAMEWORK_INPUT_GROUPS } from "../shared/deployment-inputs";
 import type { Mode, ModeModel, ModelEdge, Snapshot } from "../shared/model";
 import { availabilityBadge, connectionDisabledEndpoints, type Availability, type DeploymentBadgeKind } from "./deployment";
 import { CATEGORY_LABEL, edgeCategory, indexModel, type EdgeCategory, type ModelIndex } from "./lookup";
@@ -45,6 +45,10 @@ export interface ConnectionGroup {
 export const connectionHasSource = (connection: Pick<ConnectionGroup, "members">, id: string): boolean =>
   connection.members.some(member => member.edge.id === id || member.sourceIds?.includes(id));
 
+/** The database parameters group presents the routes while each member retains its declaration. */
+export const connectionOrigin = (edge: Pick<ModelEdge, "from" | "relation">, hasEntity: (id: string) => boolean): string =>
+  edge.relation === "databaseSetting" && hasEntity(FRAMEWORK_INPUT_GROUPS.database.id) ? FRAMEWORK_INPUT_GROUPS.database.id : edge.from;
+
 /** Bundle only the same relationship type between visible nodes, across both graphs. */
 export function aggregateConnections(model: ModeModel, layoutModels: readonly ModeModel[] = [model]): readonly ConnectionGroup[] {
   const models = [model, ...layoutModels.filter((other) => other.mode !== model.mode)];
@@ -85,7 +89,8 @@ export function aggregateConnections(model: ModeModel, layoutModels: readonly Mo
   const groups = new Map<string, { from: string; to: string; type: string; members: ConnectionMember[] }>();
   for (const versions of members.values()) {
     const edge = versions[model.mode] ?? versions.dev ?? versions.prod!;
-    const from = representatives[edge.from] ?? edge.from;
+    const origin = connectionOrigin(edge, id => indexes.get(model.mode)!.resources.has(id));
+    const from = representatives[origin] ?? origin;
     const to = representatives[edge.to] ?? edge.to;
     if (from === to) continue;
     const type = connectionType(edge);
@@ -120,7 +125,10 @@ export function aggregateConnections(model: ModeModel, layoutModels: readonly Mo
 export const missingConnectionInput = (connection: Pick<ConnectionGroup, "members" | "mode">): boolean => {
   const own = connection.mode && connection.members.some(member => member.models[connection.mode!]);
   return connection.members.some(member => {
-    const edge = own ? member.models[connection.mode!] : member.edge;
+    // Other-environment database failures are visible when inspecting the
+    // relationship, but are not an error in the current map environment.
+    const database = member.edge.relation === "database" || member.edge.relation === "databaseSetting";
+    const edge = connection.mode && (own || database) ? member.models[connection.mode] : member.edge;
     return edge?.inputRequirement?.status === "missing" || edge?.readinessIssues?.some(issue => issue.severity === "error");
   });
 };

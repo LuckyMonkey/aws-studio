@@ -12,13 +12,13 @@ networks: [applicationVpc],
 database: { resource: stacks.rds.database, vpc: applicationVpc },
 ```
 
-After, one independently importable database declaration owns its placement and defaults:
+For an application using the framework factory, one independently importable database
+declaration owns its placement and defaults.
 
 ```ts
 // framework-config/databases/application.ts
 export const applicationDatabase = defineDatabase({
   id: "application",
-  resource: stacks.rds.database,
   vpc: applicationVpc,
   subnet: "isolated",
   engine: "postgres",
@@ -37,10 +37,10 @@ database: applicationDatabase,
 
 Workloads keep `database: true` and an explicit reference to the database's VPC. IAM-only
 login, the local Compose PostgreSQL counterpart, and cross-VPC refusal remain unchanged.
-Existing `DATABASE_*` inputs and matching CDK context deliberately override declaration
-defaults. Studio labels these values as declaration defaults; synthesis resolves the
-deployment's final settings. The structural `{ resource, vpc }` reference remains accepted
-for native/framework fixtures; application guidance uses `defineDatabase`.
+Existing `DATABASE_*` inputs and matching CDK context override declaration defaults.
+The CDK composition calls `createFrameworkDatabase` before its workload factories.
+An explicit `resource` keeps a developer-owned native stack with its own
+`linkResource` or `linkResources` call.
 
 The ID belongs to the declaration rather than a singleton filename. Replica count, writer
 and replica Multi-AZ, Proxy, storage, engine and maintenance policy are optional settings
@@ -60,17 +60,49 @@ undo restores exact source. Referenced or custom modules receive a corrective re
 The map shows one **Application database** node for the declaration. It opens the
 inspector in either mode, as does **Database → Configure PostgreSQL**. Existing map
 links for the RDS stack, RDS writer and local PostgreSQL open the same inspector.
-Development shows Compose PostgreSQL and Production shows Amazon RDS. They share a
-schema and hold independent data. **Infrastructure → Inspect database stack** opens
-the owning RDS stack details, including its CloudFormation outputs. The inspector shows
-application writer/Proxy, direct migration and opt-in reader paths, declared consumers
-and per-process pool limits. Compose owns local persistence.
-Capacity, availability/backups, Proxy/connections, maintenance/logs and caller pool defaults
-have separate disclosures. Deployment override entries are linked by name without values;
-the policy preview is a declaration preview, not a live database or final synth result.
+Compact Development and Production rows name Compose PostgreSQL and Amazon RDS.
+**View schema** opens their shared schema. Data is independent in each environment,
+and **Local storage** lists the Compose service and volumes.
+**Production RDS** holds placement, data retention, capacity, availability, Proxy,
+and maintenance settings. **Proxy and connections** shows declared application writer,
+direct migration and opt-in reader paths. The inspector also lists declared consumers
+and per-process pool limits. For native RDS stacks, **Infrastructure → Inspect database
+stack** opens CloudFormation outputs. Configured deployment overrides link to their
+source by variable name. The production summary previews declaration values.
 
-**Database home → Change placement** offers registered VPCs and private/isolated subnets;
-there is no public or unplaced state. A VPC change stages one typed `databasePlacement`
+Edit literal settings in **Production RDS**. Open **Database parameters** from the
+map or that inspector to add and map public inputs. **Add parameter**
+opens the normal input creator with a source value in `inputs.database`.
+Enable **Link to .env file** in the creator or input inspector to use a development
+and production file value with an optional source default. Each mapped input shows
+its RDS setting and links to its source inspector. Linked inputs and configured
+legacy overrides link directly to their rows in `cdk-app/.env.prod`.
+**Deployment overrides** remains available when the file has no configured RDS
+entries. Choose a setting to open its `DATABASE_*` row. This inspector previews
+the conventional `cdk-app/.env.prod` file. Deployment review validates the named
+target with its selected input file and CDK context.
+
+For framework-provisioned RDS, **Input mappings** offers existing public inputs
+available in production. Removing a mapping restores the setting's literal
+fallback. The database declaration records the catalog reference.
+
+```ts
+settings: { instanceClass: "db.t3.micro" },
+settingsInputs: { instanceClass: inputs.database.instanceClass },
+```
+
+Synthesis resolves explicit CDK context and legacy `DATABASE_*` overrides
+first, then the mapped public input, then the literal setting and framework
+default. A blank or missing mapping falls through. An invalid winning source
+blocks review and synthesis with a setting and source diagnostic. Studio shows
+source names without exposing values read from private deployment inputs.
+Secret references and outputs produced by a deployed
+stack are outside this setting contract. A project that supplies its own native
+RDS stack can author the same reference in source when its CDK adapter forwards
+`definition.settingsInputs` as `databaseSettingInputs` to `resolveDeploymentInputs`.
+
+**Production RDS → Placement** offers registered VPCs and private or isolated subnets.
+A VPC change stages one typed `databasePlacement`
 operation, which updates the literal database declaration and every normalized framework
 database consumer across both mode graphs. Consumer subnet tiers, database bindings,
 construct IDs and native stack source stay intact. Computed/ambiguous declarations and

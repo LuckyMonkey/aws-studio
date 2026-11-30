@@ -5,7 +5,7 @@ import {
   hoverTooltip, keymap, lineNumbers, rectangularSelection,
   type DecorationSet,
 } from "@codemirror/view";
-import { readClientAccess, type AccessModules } from "aws-studio/database/client-access";
+import { readClientAccess, type AccessModules, type readEditorAccess } from "aws-studio/database/client-access";
 import type { ModelLens, Reach } from "./access-lens";
 import { accessDecorations, setAccessDecorationOptions } from "./access-decorations";
 import type { FieldAccessAnchor } from "./access-presentation";
@@ -57,6 +57,7 @@ export interface PrismaEditorProps {
   readonly onFieldAccess?: (position: number, anchor: FieldAccessAnchor) => void;
   readonly interactiveAccess?: boolean;
   readonly accessModules?: AccessModules;
+  readonly readAccess?: typeof readEditorAccess;
   /** Source bytes accepted by the workbench's latest Prisma validation. */
   readonly validatedSource?: string;
   /** "View as": what one persona may do, from the engine, drawn over the source. */
@@ -209,11 +210,11 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
     },
   }), [replaceDocument]);
 
-  const { interactiveAccess, accessModules, validatedSource } = props;
+  const { interactiveAccess, accessModules, readAccess, validatedSource } = props;
   const accessOptions = useMemo(() => ({
-    interactive: interactiveAccess !== false, modules: accessModules,
+    interactive: interactiveAccess !== false, modules: accessModules, readAccess,
     validatedSource: validatedSource?.replace(/\r\n?/g, "\n"), onApplySource: replaceDocument,
-  }), [interactiveAccess, accessModules, validatedSource, replaceDocument]);
+  }), [interactiveAccess, accessModules, readAccess, validatedSource, replaceDocument]);
 
   useLayoutEffect(() => {
     if (!host.current) return;

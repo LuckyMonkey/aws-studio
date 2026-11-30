@@ -212,7 +212,7 @@ test("database: true records the config's database, present or absent", () => {
 test("database: true needs the config to name a database, and is only ever true", () => {
   assert.throws(
     () => config({ database: undefined, http: [route("/orders", connected)] }),
-    /declares database: true, but the config names no database\. Import a defineDatabase\(\{ id, resource: stacks\.<stack>\.<construct>, vpc: importedVpc \}\) declaration as database in framework\.config\.ts/,
+    /declares database: true, but the config names no database\. Import a defineDatabase\(\{ id, vpc: importedVpc \}\) declaration as database in framework\.config\.ts/,
   );
   assert.throws(() => config({ http: [route("/orders", { database: "yes" })] }), /declares database "yes"\. It is true, a database access object, or left out/);
   assert.throws(() => config({ database: "rds" }), /database takes an imported defineDatabase/);

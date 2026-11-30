@@ -47,6 +47,8 @@ export interface DatabaseWorkbench {
   readonly emitted?: EmittedContractEvidence;
 }
 
+export type DatabaseWorkbenchSource = Omit<DatabaseWorkbench, "targets" | "authorization" | "emitted">;
+
 export interface DatabaseSourceReview {
   readonly reviewId: string;
   readonly file: string;

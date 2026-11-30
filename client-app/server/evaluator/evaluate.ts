@@ -5,7 +5,10 @@ import Module from "node:module";
 import ts from "typescript";
 import { performance } from "node:perf_hooks";
 import { listDeployConditions, deployKey, withDeferredInvocationAvailability, type DeployInputs, type FrameworkConfig } from "aws-studio/config";
+import * as databaseModule from "aws-studio/config/database";
 import type { Mode } from "../../shared/model";
+import type { DatabaseSettingsProjection } from "../../shared/managed-database";
+import type { DatabaseSettingsRequest } from "../database-settings-preview";
 import { failedModel, projectModel } from "../model/project";
 import { preflight, type PreflightRequest } from "../model/preflight";
 import { withImplementationHealth } from "../implementation";
@@ -33,7 +36,7 @@ const { checkedTranspile } = require("./checked-transpile.cjs") as {
 };
 
 type Outgoing =
-  | { readonly type: "conditions"; readonly conditions: ReturnType<typeof listDeployConditions> }
+  | { readonly type: "conditions"; readonly conditions: ReturnType<typeof listDeployConditions>; readonly database?: DatabaseSettingsRequest }
   | { readonly type: "model"; readonly model: unknown; readonly inputs: InputMetadata }
   | { readonly type: "preflight"; readonly id: number; readonly result: unknown };
 
@@ -96,7 +99,11 @@ process.once("message", (message: { type?: string; overrides?: Record<string, st
       inputs = projectInputMetadata(repositoryRoot, mode);
       const loaded = require(path.join(repositoryRoot, "framework.config.ts")) as Record<string, unknown>;
       config = frameworkFrom(loaded);
-      send({ type: "conditions", conditions: listDeployConditions(config) });
+      const database = config.database;
+      send({ type: "conditions", conditions: listDeployConditions(config),
+        ...(mode === "prod" && typeof databaseModule.inspectDatabaseSettings === "function"
+          && databaseModule.isFrameworkDatabase(database) && database.provisioning === "framework"
+          ? { database: { settings: database.settings, settingsInputs: database.settingsInputs } } : {}) });
     });
   } catch (error) {
     send({ type: "model", model: failedModel(mode, error, Math.round(performance.now() - started), repositoryRoot), inputs });
@@ -104,7 +111,7 @@ process.once("message", (message: { type?: string; overrides?: Record<string, st
 
 });
 
-process.on("message", (message: { readonly type?: string; readonly id?: number; readonly request?: PreflightRequest; readonly outcomes?: import("../model/project").ProjectionOptions["outcomes"]; readonly error?: string; readonly privateConditionsUnavailable?: boolean }) => {
+process.on("message", (message: { readonly type?: string; readonly id?: number; readonly request?: PreflightRequest; readonly outcomes?: import("../model/project").ProjectionOptions["outcomes"]; readonly databasePreview?: DatabaseSettingsProjection; readonly error?: string; readonly privateConditionsUnavailable?: boolean }) => {
   if (message.type === "conditions") {
     try { withDeferredInvocationAvailability(() => {
       if (message.error) throw new Error(message.error);
@@ -119,7 +126,9 @@ process.on("message", (message: { readonly type?: string; readonly id?: number; 
       } });
       projection = { mode, inputs: { dev: lane("dev"), prod: lane("prod") }, outcomes };
       const projected = projectModel(config!, projection, Math.round(performance.now() - started));
-      const model = withImplementationHealth(config!, projected, repositoryRoot, loadedOverrides);
+      const projectedDatabase = projected.managedDatabase && message.databasePreview
+        ? { ...projected, managedDatabase: { ...projected.managedDatabase, ...message.databasePreview } } : projected;
+      const model = withImplementationHealth(config!, projectedDatabase, repositoryRoot, loadedOverrides);
       send({ type: "model", inputs, model: privateConditionsUnavailable ? { ...model, diagnostics: [...model.diagnostics, { severity: "warning", stage: "load", message: "Private deployment conditions were not evaluated. Conditional lanes are unknown; source approval does not authorize private-input access or AWS actions." }] } : model });
     });
     } catch (error) { send({ type: "model", model: failedModel(mode, error, Math.round(performance.now() - started), repositoryRoot), inputs }); }

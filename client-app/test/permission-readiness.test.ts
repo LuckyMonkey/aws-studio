@@ -104,6 +104,17 @@ test("actual development AWS database callers still require an available databas
   assert.equal(after.edges[0]!.readinessIssues?.[0]?.blocksDeployment, true);
 });
 
+test("a production database link error is visible in production without marking the development map", () => {
+  const dev = { ...replayDatabase("dev"), edges: [] };
+  const prod = withPermissionReadiness(replayDatabase("prod"), linkedSource());
+  assert.equal(prod.edges[0]?.readinessIssues?.[0]?.code, "resource-not-linked");
+  const devConnection = aggregateConnections(dev, [dev, prod])[0]!;
+  const prodConnection = aggregateConnections(prod, [dev, prod])[0]!;
+  assert.equal(devConnection.members[0]?.models.prod?.readinessIssues?.length, 1, "other-environment inspection retains the underlying failure");
+  assert.equal(missingConnectionInput(devConnection), false);
+  assert.equal(missingConnectionInput(prodConnection), true);
+});
+
 test("event-to-task bindings remain editable source while strict development synthesis refuses missing task construction", () => {
   const network = defineNetwork({ id: "application", cidr: "10.0.0.0/16", zones: 2 });
   const config = defineFrameworkConfig({ networks: [network], defaults: { lambda: { runtime: "nodejs24", packaging: "zip", architecture: "arm64", memorySize: 128, timeoutSeconds: 10, bundling: {} } }, http: [], webSocket: [], services: [],

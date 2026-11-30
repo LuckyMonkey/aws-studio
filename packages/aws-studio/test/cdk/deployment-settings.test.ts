@@ -1,9 +1,14 @@
 import { testProjectRoot } from "./support/test-project";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { listResourceDeclarations } from "aws-studio/config";
+import { parseEnv } from "node:util";
+import { defineInputs, input, listResourceDeclarations } from "aws-studio/config";
 import { resolveDeploymentInputs, UNTARGETED_DEPLOYMENT } from "aws-studio/cdk/deployment";
 import { projectDeclarations } from "aws-studio/config/project-declarations";
+import { readCdkContext, resolveRepositoryTarget } from "aws-studio/deploy/node";
 
 const { deploymentInputs } = projectDeclarations(testProjectRoot).deploymentInputs();
 
@@ -19,6 +24,43 @@ test("deployment settings resolve like workload inputs: -c, then the inputs file
   assert.equal(resolve({ SKIP_EMAIL_VERIFICATION: "TRUE" }).requestedSkipEmailVerification, true, "choices match without regard to case");
   assert.throws(() => resolve({ USE_FRONTEND_CUSTOM_DOMAIN: "maybe" }), /USE_FRONTEND_CUSTOM_DOMAIN \(or -c useFrontendCustomDomain\) must be "true" or "false"\. Received: maybe/);
   assert.deepEqual(resolve({ GOOGLE_CLIENT_ID: "  client  ", GOOGLE_CLIENT_SECRET: "fixture" }).signInProviders, { google: { clientId: "client" } });
+});
+
+test("RDS validation uses the selected production target's inputs and redacts an invalid winning value", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "rds-deployment-settings-"));
+  try {
+    mkdirSync(path.join(root, "cdk-app"));
+    writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: {
+      "framework:app": "fixture",
+      "framework:appId": "482d7a8f-d75c-4476-8a4e-5f6b83ea8b4f",
+      "framework:targets": { release: { mode: "prod", account: platform.CDK_DEFAULT_ACCOUNT, inputs: "cdk-app/.env.release" } },
+    } }));
+    const file = path.join(root, "cdk-app/.env.release");
+    writeFileSync(path.join(root, "cdk-app/.env.prod"), "DATABASE_INSTANCE_CLASS=conventional-file-is-not-selected\n");
+    writeFileSync(file, "APP_DB_CLASS=db.t4g.micro\n");
+    const context = { ...readCdkContext(root), deployment: "fixture-release", prodDeployment: true } as Record<string, unknown>;
+    const getContext = (key: string) => context[key];
+    const { target, inputsFile } = resolveRepositoryTarget({ root, get: getContext, env: {} });
+    assert.equal(inputsFile, file);
+    const inputs = defineInputs({ databaseClass: input.fromEnv("APP_DB_CLASS") }, { mode: "prod" });
+    const resolveTarget = () => resolveDeploymentInputs({
+      getContext, target, env: { ...platform, ...parseEnv(readFileSync(inputsFile, "utf8")) },
+      databaseSettings: { instanceClass: "db.t3.micro" },
+      databaseSettingInputs: { instanceClass: inputs.databaseClass },
+    });
+    assert.equal(resolveTarget().database.instanceClass, "db.t4g.micro");
+    writeFileSync(file, "APP_DB_CLASS=\n");
+    assert.equal(resolveTarget().database.instanceClass, "db.t3.micro");
+    writeFileSync(file, "APP_DB_CLASS=db.t4g.micro\nDATABASE_INSTANCE_CLASS=invalid-private-fixture\n");
+    assert.throws(resolveTarget, error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /settings\.instanceClass from DATABASE_INSTANCE_CLASS/);
+      assert.doesNotMatch(error.message, /invalid-private-fixture|conventional-file-is-not-selected/);
+      return true;
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("older and differently cased context keys are still honored", () => {

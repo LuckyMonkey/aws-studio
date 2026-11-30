@@ -1173,7 +1173,11 @@ export interface SourceDirective extends GraphDirective {
 
 /** Every directive in `source`, parsed for what it governs. For editors: colour, hover, completion. */
 export function accessDirectives(source: string): SourceDirective[] {
-  return scanDirectives(source, scan(source), () => {}).map((directive) => {
+  return sourceDirectives(source, scan(source));
+}
+
+function sourceDirectives(source: string, scanned: Scanned): SourceDirective[] {
+  return scanDirectives(source, scanned, () => {}).map((directive) => {
     try {
       return { ...directive, rule: parseRule(directive.args, directive.target.kind) };
     } catch (error) {
@@ -1181,6 +1185,21 @@ export function accessDirectives(source: string): SourceDirective[] {
       return { ...directive, problem: { code: error.code, message: error.message, from: error.at.from, to: error.at.to } };
     }
   });
+}
+
+interface EditorAccessDocument {
+  readonly parsed: Read;
+  readonly directives: readonly SourceDirective[];
+  readonly protections: ReturnType<typeof fieldProtections>;
+}
+
+/** Analyze the policy, directive ranges and protected fields from the same scanned text. */
+export function readEditorAccess(source: string, modules = registered): EditorAccessDocument {
+  const scanned = scan(source);
+  const directives = sourceDirectives(source, scanned);
+  const parsed = read(scanned, source, modules);
+  let protections: EditorAccessDocument["protections"] | undefined;
+  return { parsed, directives, get protections() { return protections ??= protectionsFrom(scanned, parsed.policy); } };
 }
 
 // ─── Reasoning about a policy ────────────────────────────────────────────────
@@ -1234,6 +1253,10 @@ export function fieldProtections(source: string): readonly {
 }[] {
   const scanned = scan(source);
   const { policy } = read(scanned, source);
+  return protectionsFrom(scanned, policy);
+}
+
+function protectionsFrom(scanned: Scanned, policy: AccessPolicy) {
   return [...scanned.models.values()].flatMap((model) => [...model.fields.values()].flatMap((field) => {
     const reason: ProtectionReason | undefined = isImplied(model, field)
       ? field.id || model.key.includes(field.name) ? "primary-key" : "clock"

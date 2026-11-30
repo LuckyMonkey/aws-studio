@@ -69,6 +69,12 @@ AgentCore connections have two explicit hops: agent → gateway invocation and g
 
 Relations cover routing, authorization, environment/secret reads, native grants, database access, invocation bindings, workflow steps/integrations, event triggers, callbacks and failure destinations. Their meanings differ: a grant is permission; an invocation binding is capability; neither proves an actual runtime call. Schedule triggers may have no catalog resource endpoint.
 
+An HTTP gateway's Cognito authorization edge points from the configured user pool
+to the gateway. The map folds a public pool member into its stack and draws the
+red arrow from that stack. An inactive HTTP authorizer keeps its configured edge
+with Off availability. WebSocket authorization edges point from the Lambda to
+the `$connect` route, represented by its gateway on the map.
+
 The [permissions investigation](../../framework-studio/permissions-analysis.md)
 maps the grant-generation paths and source-evidence limits. `ModelEdge.permissionContext`
 records typed normalization/adapter facts; `withConnectionAuthorizations` derives
@@ -84,10 +90,15 @@ Database IAM is `rds-db:connect` for `app_user`; its local PostgreSQL derivative
 writer access. A development replay Lambda only captures events: its handler's database edge
 targets local PostgreSQL, while its native RDS edge and IAM grant belong to production.
 Readiness checks do not treat that development capture function as an RDS caller.
-The map draws one **Application database** node for a managed declaration in both modes.
+The map draws one **Application database** node for the primary declaration in both modes.
 Database access edges point to that node while retaining their mode-specific permissions
-and source evidence. The inspector's **Infrastructure** section links to the owning RDS
-stack details.
+and source evidence. For framework provisioning, the writer is linked by
+`createFrameworkDatabase` inside the installed framework. Studio indexes calls to that
+factory in the application's CDK source. Missing or unverified composition is a single
+production issue on the database, and synthesis verifies the actual link. Explicit native
+writers still use ordinary native construction and link checks. Production-only database
+errors remain inspectable in Development and highlight the map in Production.
+The inspector's **Infrastructure** section links to the owning stack for explicit native RDS.
 Typed secret ARN delivery grants the workload role; container startup injection
 uses the ECS execution role. Pull event arrows and IAM principal direction are independent.
 Target permission lists group enriched edges once per projection, in source edge order.
@@ -234,3 +245,12 @@ from source and per-environment outcomes; it never contains resolved input value
 The `deployWhen` relation points from the selecting input to its controlled workload.
 `Lanes.when` remains the authority for the comparison and per-mode outcome. Existing
 connection IDs and description keys retain their historical workload/input ordering.
+
+The `databaseSetting` relation points from a mapped public parameter or a configured
+production CDK input override to the application database. Map connections leave the
+**Database parameters** group (`framework:database`) and retain each input's canonical
+ID and setting name in their details. A configured `cdk-app/.env.prod` override takes
+precedence over the mapped parameter. The reference remains visible when both sources
+are configured. Blank override lines and inline defaults have no connection. Database
+parameters are inspectable in both environments. The connection is production-only
+and carries no environment file values.

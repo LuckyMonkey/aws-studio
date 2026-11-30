@@ -148,7 +148,9 @@ export function deploymentReadinessIssues(issues: readonly DeploymentReadinessIs
   return (["error", "warning"] as const).flatMap(severity => {
     const matching = issues.filter(issue => issue.severity === severity);
     if (!matching.length) return [];
-    const title = severity === "warning" ? "Construction not verified"
+    const title = matching.every(issue => issue.code === "database-factory-missing" || issue.code === "database-factory-unverified")
+      ? severity === "error" ? "Production database factory is missing" : "Production database factory not verified"
+      : severity === "warning" ? "Construction not verified"
       : matching.every(issue => issue.code === "invocation-deploy-mismatch") ? "Deploy settings don’t match"
       : "Declared access is not ready to deploy";
     return [{ severity, title, badge: severity, details: [...new Set(matching.map(issue => issue.message))] }];

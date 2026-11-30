@@ -1,7 +1,7 @@
 import { testProjectScratchRoot } from "../../../../scripts/test-project";
 import { testProjectRoot, testProjectModule } from "./support/test-project";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { discoverStatefulReference, inspectStatefulReference, type StatefulAwsReader } from "../../cli/stateful-references";
@@ -92,4 +92,33 @@ test("independent interrupted-teardown evidence cannot replace exact release pro
     const f = fixture(); f.state.sourceResources = []; f.state.sourceStatus = "DELETE_FAILED";
     assert.throws(() => discoverStatefulReference("database", reference.instanceIdentifier, reference.sourceDeployment, aws, destination, undefined, f.read, directory), /delet|release|managed|complete/i);
   } finally { assert.ok(directory.startsWith(scratch + path.sep)); rmSync(directory, { recursive: true }); }
+});
+
+test("recovery requires the immutable writer recorded by teardown and treats a final snapshot separately", () => {
+  const scratch = path.join(testProjectScratchRoot, ".cache"); mkdirSync(scratch, { recursive: true });
+  const directory = mkdtempSync(path.join(scratch, "db-writer-continuity-"));
+  try {
+    for (const policy of ["Retain", "Snapshot"] as const) {
+      const evidence = path.join(directory, policy);
+      mkdirSync(evidence);
+      recordRetainedResources(evidence, { account: reference.account, region: reference.region, deployment: reference.sourceDeployment, mode: "prod" }, {
+        reviewDigest: "writer-teardown", createdAt: new Date().toISOString(), phase: "teardown-completed", completedStackIds: [reference.sourceStackId],
+        resources: [{ stack: "original-RdsStack", stackId: reference.sourceStackId, logicalId: "PostgresDatabase1A2B3C4D",
+          type: "AWS::RDS::DBInstance", policy, physicalId: reference.instanceIdentifier, databaseResourceId: reference.instanceResourceId, templateDigest: "reviewed-template" }],
+      });
+      const f = fixture();
+      const inspect = () => discoverStatefulReference("database", reference.instanceIdentifier, reference.sourceDeployment, aws, destination, undefined, f.read, evidence);
+      if (policy === "Snapshot") assert.throws(inspect, /final snapshot/);
+      else {
+        assert.deepEqual(inspect().reference, reference);
+        f.state.db.DbiResourceId = "db-REPLACED1234";
+        assert.throws(inspect, /immutable RDS writer ID has changed/);
+      }
+    }
+  } finally {
+    const target = realpathSync(directory);
+    assert.equal(path.dirname(target), realpathSync(scratch));
+    assert.match(path.basename(target), /^db-writer-continuity-/);
+    rmSync(target, { recursive: true });
+  }
 });

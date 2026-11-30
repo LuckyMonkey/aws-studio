@@ -204,7 +204,7 @@ export function InputGroupUse({ group }: { readonly group: ModelResource }) {
           ))}
           {use.feeds.map((feed) => (
             <InspectorResourceRow
-              key={feed.id}
+              key={`${feed.relation}:${feed.id}`}
               data-slot="input-group-feed"
               icon={<EntityIcon size={26} icon={accessDestination(feed.id, model, index).icon} />}
               title={
@@ -216,6 +216,7 @@ export function InputGroupUse({ group }: { readonly group: ModelResource }) {
               <span>
                 {feed.relation === "maps"
                   ? `Maps ${nameList(feed.entries.map(name))}`
+                  : feed.relation === "databaseSetting" ? "Configures production RDS"
                   : `Deploys when ${nameList(feed.entries.map(name))} matches`}
               </span>
             </InspectorResourceRow>

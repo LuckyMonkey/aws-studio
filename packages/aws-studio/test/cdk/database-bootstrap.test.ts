@@ -7,12 +7,14 @@ import * as rds from "aws-cdk-lib/aws-rds";
 import { Template } from "aws-cdk-lib/assertions";
 import {
   DATABASE_LOGIN, defineDatabase, defineFrameworkConfig, defineNetwork, defineInputs, defineStacks,
-  input as authoredInput, stack as nativeStack, cdk as nativeResource, resolveDatabaseSettings, type FrameworkNetwork,
+  getFrameworkTargets, input as authoredInput, stack as nativeStack, cdk as nativeResource, resolveDatabaseSettings, type CloudMode, type FrameworkNetwork,
 } from "aws-studio/config";
 import { defaults } from "./support/declarations";
-import { bindPostgresDatabase } from "aws-studio/cdk/framework-database";
-import { frameworkVpc } from "aws-studio/cdk/framework-network";
+import { bindPostgresDatabase, connectDatabase } from "aws-studio/cdk/framework-database";
+import { frameworkVpc, isPlacedInNetwork } from "aws-studio/cdk/framework-network";
 import { finalizeFrameworkResources, initializeFrameworkResources, linkResource } from "aws-studio/cdk/framework-resources";
+import { createFrameworkDatabase, RdsStack } from "aws-studio/cdk/rds-stack";
+import { resolveStatefulResources } from "aws-studio/deploy/stateful-resources";
 
 const env = { account: "111122223333", region: "eu-west-2" };
 const sealed = defineNetwork({ id: "sealed", cidr: "10.10.0.0/16", zones: 2, egressOnlyInternetGateway: false });
@@ -68,4 +70,58 @@ test("Proxy bootstrap uses its database VPC's own endpoint or declared private e
     Template.fromStack(stack).resourceCountIs("Custom::DatabaseLogin", 1);
     assert.equal(app.node.tryFindChild("example-SiblingNetworkStack"), undefined);
   }
+});
+
+const reachable = defineNetwork({ id: "application", cidr: "10.20.0.0/16", zones: 2, egressOnlyInternetGateway: true });
+
+test("the application database factory preserves native stack, writer, network and retained dependency templates", () => {
+  for (const retain of [false, true]) {
+    function capture(provisioned: boolean) {
+      const stacks = defineStacks({ rds: nativeStack<RdsStack>({ tags: { area: "database" } }) });
+      const database = defineDatabase({
+        id: "application", vpc: reachable, tags: { area: "database" },
+        ...(provisioned ? {} : { resource: stacks.rds.database }),
+      });
+      const config = defineFrameworkConfig({ networks: [reachable], ...(provisioned ? {} : { stacks }), database, defaults, http: [], webSocket: [], events: [], services: [] });
+      const app = new cdk.App({ context: { "aws:cdk:bundling-stacks": [] } });
+      initializeFrameworkResources(app, { config, mode: "prod", deployment: "example", env });
+      const settings = resolveDatabaseSettings({ getContext: () => undefined, env: {} });
+      const stack = provisioned ? createFrameworkDatabase(app, {
+        env, mode: "prod", stackId: role => `example-${role}`, database,
+        deployment: { database: settings, databaseBackupRetentionDays: settings.backupRetentionDays, databaseRetention: retain,
+          stateful: resolveStatefulResources(undefined, "prod", retain) },
+      }) : new RdsStack(app, "example-RdsStack", { env, definition: database, catalog: stacks.rds, retainStatefulResources: retain });
+      assert.ok(stack);
+      finalizeFrameworkResources(app);
+      const template = Template.fromStack(stack);
+      template.hasResourceProperties("AWS::RDS::DBInstance", { DBName: "app_db", DeletionProtection: retain, EnableIAMDatabaseAuthentication: true });
+      template.hasOutput("RdsDatabaseEndpoint", { Export: { Name: "example-RdsStack:RdsDatabaseEndpoint" } });
+      return app.node.children.filter(cdk.Stack.isStack).map(item => [item.stackName, Template.fromStack(item).toJSON()]);
+    }
+    assert.deepEqual(capture(true), capture(false));
+  }
+});
+
+test("a declared database needs a production factory hook and contributes no AWS database connection in development", () => {
+  const database = defineDatabase({ id: "application", vpc: reachable });
+  const config = defineFrameworkConfig({
+    database, networks: [reachable], defaults, webSocket: [], events: [], services: [],
+    http: [{ "/database": { methods: ["GET"], directory: "compute/http/database", vpc: reachable, database: true } }],
+  });
+  function appFor(mode: CloudMode) {
+    const app = new cdk.App();
+    initializeFrameworkResources(app, { config, mode, deployment: "example", env });
+    return app;
+  }
+  assert.throws(() => finalizeFrameworkResources(appFor("prod")), /Call createFrameworkDatabase/);
+  const development = appFor("dev");
+  const stack = new cdk.Stack(development, "Example", { env });
+  const role = new iam.Role(stack, "Caller", { assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com") });
+  const [target] = getFrameworkTargets(config);
+  assert.ok(target);
+  assert.equal(isPlacedInNetwork(stack, target), false);
+  assert.deepEqual(connectDatabase(stack, role, target), {});
+  finalizeFrameworkResources(development);
+  assert.equal(development.node.tryFindChild("example-RdsStack"), undefined);
+  assert.equal(development.node.tryFindChild("example-NetworkStack"), undefined);
 });

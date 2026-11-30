@@ -1,5 +1,6 @@
 import { failureLocation } from "./failure-location";
 import { apiGatewayId, apiGatewayStack, gatewayModels, type ModelApiGateway } from "../../shared/gateways";
+import { databaseSettingInputResource } from "../../shared/managed-database";
 import {
   isFrameworkDatabase, databaseSettings, deployKey, deployLanes, DEPLOY_SETTINGS, apiGatewayDeclaration, apiGatewayEnabled, getWebSocketRoutesIn, type DeployInputs,
   WORKFLOW_REFERENCE,
@@ -292,16 +293,22 @@ function workflowModel(target: NormalizedTarget): ModelWorkflow | undefined {
 }
 
 /** The catalog as declared, one entry per declaration and one per stack member anything reads. */
-function catalogModel(config: FrameworkConfig, readPaths: readonly (readonly string[])[]): ModelResource[] {
+function catalogModel(config: FrameworkConfig, readPaths: readonly (readonly string[])[], mode: Mode): ModelResource[] {
   const resources: ModelResource[] = [];
   const stacks = new Map<string, boolean>();
+  const databaseStack = isFrameworkDatabase(config.database) && config.database.provisioning === "framework"
+    ? resourceId(config.database.resource.path.slice(0, -1)) : undefined;
   const visit = (group: Record<string, unknown>, prefix: readonly string[]): void => {
     for (const [name, entry] of Object.entries(group)) {
       const path = [...prefix, name];
       const parent = prefix.length ? { parent: resourceId(prefix) } : {};
       if (isCdkResourceGroup(entry)) {
-        stacks.set(name, entry.absent === true);
-        resources.push({ id: resourceId(path), path, kind: "stack", absent: entry.absent === true, ...parent });
+        const id = resourceId(path);
+        const provisionedDatabase = id === databaseStack;
+        const absent = entry.absent === true || (provisionedDatabase && mode === "dev");
+        stacks.set(name, absent);
+        resources.push({ id, path, kind: "stack", absent, ...parent,
+          ...(provisionedDatabase ? { stackClass: "RdsStack", stackFile: "node_modules/aws-studio/cdk/rds-stack.ts", frameworkStack: true } : {}) });
       } else if (isCdkResource(entry)) {
         resources.push({ id: resourceId(path), path, kind: "construct", absent: entry.absent === true, ...parent });
       } else if (isResourceReference(entry)) {
@@ -737,7 +744,11 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
   const linkedCallbacks = new Set(targets.flatMap(target => target.kind === "workflow" ? target.workflow.integrations.filter(use => use.reference.resource).map(use => integrationKey(use.reference)) : []));
   const projectedTargets = targets.map(target => targetModel(config, target, options, availability, normalized.triggers, linkedCallbacks));
   const apiGateways = gatewayModels(routes, projectedTargets).filter(gateway =>
-    gateway.protocol !== "agentcore" && config.apiGateways?.[gateway.protocol] === undefined);
+    gateway.protocol !== "agentcore" && config.apiGateways?.[gateway.protocol] === undefined).map(gateway =>
+    gateway.protocol === "http" && config.userPool ? {
+      ...gateway, authorizerResource: resourceId(config.userPool.userPoolId.path),
+      authorizerClient: resourceId(config.userPool.userPoolClientId.path), authorizationEnabled: true,
+    } : gateway);
   const explicitGateways: ModelApiGateway[] = [];
   for (const [key, declaration] of Object.entries(config.apiGateways ?? {})) {
     if (declaration === false) continue;
@@ -754,6 +765,7 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
         && (key !== "websocket" || Object.keys(getWebSocketRoutesIn(config, "cloud", inputs, key)).length > 0);
     };
     const authorizerResource = declaration.protocol === "http" ? resourceId(declaration.authorizer.userPoolId.path) : undefined;
+    const authorizerClient = declaration.protocol === "http" ? resourceId(declaration.authorizer.userPoolClientId.path) : undefined;
     const authorizer = protocol === "websocket"
       ? normalized.webSocket.find(route => (route.gateway ?? "websocket") === key && route.routeKey === "$connect")?.authorizer
       : undefined;
@@ -774,9 +786,29 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
         ...(condition ? { when: { resource: resourceId(condition.resource.path), equals: condition.equals, ...(options.outcomes?.[deployKey(deploy)] ?? { dev: "unset" as const, prod: "unset" as const }) } } : {}),
       },
       routes: selected.map(route => route.id),
-      authorizer, authorizerResource,
-      ...(authorizer || authorizerResource ? { authorizationEnabled: declaration.authorization !== false } : {}),
+      authorizer, authorizerResource, authorizerClient,
+      ...(authorizer || authorizerResource || declaration.authorization === false ? { authorizationEnabled: declaration.authorization !== false } : {}),
     });
+  }
+  for (const gateway of [...apiGateways, ...explicitGateways]) {
+    if (gateway.protocol !== "http" || !gateway.authorizerResource) continue;
+    edges.push({ id: `authorizes:${gateway.authorizerResource}->${gateway.id}`, from: gateway.authorizerResource,
+      to: gateway.id, relation: "authorizes", label: "Cognito authorizer", provenance: gateway.origin ? "declared" : "derived",
+      detail: gateway.authorizationEnabled === false ? "Authorizer off. Protected HTTP routes are unavailable." : "Cognito checks tokens for authenticated routes on this gateway.",
+    });
+  }
+  const resources = catalogModel(config, readPaths, options.mode);
+  if (options.mode === "prod" && isFrameworkDatabase(config.database) && config.database.provisioning === "framework") {
+    const to = `database:${config.database.id}`;
+    const byId = new Map(resources.map(resource => [resource.id, resource]));
+    for (const [field, input] of Object.entries(config.database.settingsInputs ?? {})) {
+      const from = resourceId(input.path);
+      const parameter = byId.get(from);
+      if (parameter && databaseSettingInputResource(parameter)) edges.push({
+        id: `databaseSetting:${from}->${to}:${field}`, relation: "databaseSetting", from, to,
+        provenance: "declared", label: field, detail: `Production RDS maps this parameter to settings.${field}.`,
+      });
+    }
   }
   return {
     mode: options.mode,
@@ -814,7 +846,7 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
     status: diagnostics.some((diagnostic) => diagnostic.severity === "error") ? "error" : "ok",
     targets: projectedTargets,
     routes,
-    resources: catalogModel(config, readPaths),
+    resources,
     edges,
     workflows: targets.map(workflowModel).filter((workflow): workflow is ModelWorkflow => workflow !== undefined),
     defaults: defaults.groups,
@@ -832,7 +864,11 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
     ...(isFrameworkDatabase(config.database) ? { managedDatabase: {
       id: config.database.id, resource: resourceId(config.database.resource.path), networkId: config.database.vpc.id,
       subnet: config.database.subnet, engine: config.database.engine, databaseName: config.database.databaseName,
+      provisioning: config.database.provisioning ?? "native",
       settings: databaseSettings(config.database), authored: config.database.settings,
+      ...(config.database.settingsInputs === undefined ? {} : {
+        settingsInputs: Object.fromEntries(Object.entries(config.database.settingsInputs).map(([field, input]) => [field, resourceId(input.path)])),
+      }),
       consumers: targets.flatMap(target => target.cloud.bindings.flatMap(binding => binding.capability === "connectsTo" && resourceId(binding.resource.path) === resourceId(config.database!.resource.path) ? [{ target: target.reference, title: title(target), connection: binding.connection ?? "application", readers: !!binding.readers, maxConnections: binding.pool?.maxConnections ?? DEFAULT_DATABASE_POOL.maxConnections }] : [])),
     } } : {}),
     fields: { ...Object.fromEntries(targets.map((target) => [target.reference, fieldFacts(config, target)])), ...defaults.fields },

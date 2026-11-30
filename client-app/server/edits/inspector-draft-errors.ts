@@ -119,11 +119,13 @@ function editScope(edit: DraftEdit, native: readonly ModelEdge[]): readonly (str
     case "resourceConfig": return [edit.intent.resource, ...Object.keys(edit.intent.requirements)];
     case "network": case "removeNetwork": return [vpc(edit.network)];
     case "placement": return [edit.target, vpc(edit.vpc)];
-    case "database": return [database(edit.database)];
+    case "database": case "removeDatabase": return [database(edit.database)];
     case "databasePlacement": return [database(edit.database), vpc(edit.vpc)];
     case "connection": return [edit.target, edit.destination];
     case "agentGateways": return [edit.target, ...edit.gateways.map(value => `gateway:agentcore:${value}`)];
     case "gatewayTools": return [edit.gateway, ...edit.tools.map(value => `lambda:${value}`)];
+    case "gatewayCognito": return [edit.gateway, edit.selection.userPoolId, edit.selection.userPoolClientId];
+    case "gatewayLambdaAuthorizer": return [edit.gateway, edit.authorizer];
     case "removeGatewayRoute": return [edit.gateway, edit.route];
     case "privateZone": return [zone(edit.id), ...(edit.operation === "remove" ? [] : edit.settings.vpcIds.map(vpc))];
     case "triggers": return [`lambda:${edit.event}`, ...edit.bindings.map(binding => binding.resource)];

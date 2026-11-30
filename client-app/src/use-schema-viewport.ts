@@ -12,7 +12,7 @@ function zoomAt(camera: Camera, zoom: number, x: number, y: number, overview: nu
 }
 
 /** One camera for pointer, touch, wheel and keyboard navigation of the diagram. */
-export function useSchemaViewport(bounds: Bounds, onAspectRatio: (ratio: number) => void) {
+export function useSchemaViewport(bounds: Bounds, onAspectRatio: (ratio: number) => void, active: boolean) {
   const viewport = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [overview, setOverview] = useState(1);
@@ -51,7 +51,7 @@ export function useSchemaViewport(bounds: Bounds, onAspectRatio: (ratio: number)
 
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (!element) return;
+    if (!element || !active) return;
     const measure = () => {
       if (!element.clientWidth || !element.clientHeight) return;
       const next = Math.max(Number.EPSILON, Math.min(1,
@@ -65,11 +65,11 @@ export function useSchemaViewport(bounds: Bounds, onAspectRatio: (ratio: number)
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [bounds.width, bounds.height, fit, onAspectRatio]);
+  }, [active, bounds.width, bounds.height, fit, onAspectRatio]);
 
   useEffect(() => {
     const element = viewport.current;
-    if (!element) return;
+    if (!element || !active) return;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
@@ -89,7 +89,7 @@ export function useSchemaViewport(bounds: Bounds, onAspectRatio: (ratio: number)
     // React's wheel listener is passive; this local listener keeps gestures inside the canvas.
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, []);
+  }, [active]);
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onPointerDown(event) {

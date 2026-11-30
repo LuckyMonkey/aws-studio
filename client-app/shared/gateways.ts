@@ -1,4 +1,5 @@
-import type { Lanes, ModelRoute, ModelTarget, ModeModel } from "./model";
+import { isDeveloperOwned } from "./framework-management";
+import type { Lanes, ModelRoute, ModelTarget, ModeModel, Snapshot } from "./model";
 
 export interface ModelApiGateway {
   readonly id: `gateway:${"http" | "websocket"}` | `gateway:${"http" | "websocket"}:${string}`;
@@ -12,6 +13,7 @@ export interface ModelApiGateway {
   readonly authorizer?: string;
   /** HTTP API's Cognito user pool catalog resource. */
   readonly authorizerResource?: string;
+  readonly authorizerClient?: string;
   /** Gateway validation state. An absent WebSocket authorizer has no toggle. */
   readonly authorizationEnabled?: boolean;
   readonly stackResource: string;
@@ -56,3 +58,31 @@ export function gatewayModels(routes: readonly ModelRoute[], targets: readonly M
   });
 }
 export const gatewaysOf = (model: ModeModel): readonly ModelGateway[] => model.gateways ?? (model.status === "error" && !model.stale ? [] : gatewayModels(model.routes, model.targets));
+
+export const COGNITO_AUTHORIZER_FIELDS = ["userPoolId", "userPoolClientId"] as const;
+export type CognitoAuthorizerField = typeof COGNITO_AUTHORIZER_FIELDS[number];
+export type CognitoAuthorizerSelection = Readonly<Record<CognitoAuthorizerField, string>>;
+
+export function cognitoAuthorizerOptions(snapshot: Pick<Snapshot, "models" | "source">, field: CognitoAuthorizerField) {
+  const types = field === "userPoolId" ? ["aws-cognito:IUserPool", "aws-cognito:UserPool"] : ["aws-cognito:IUserPoolClient", "aws-cognito:UserPoolClient"];
+  const capabilities = new Set((snapshot.source.permissionCapabilities ?? []).filter(item => !item.reason
+    && item.canonicalTypes.some(type => types.includes(type))).map(item => item.resource));
+  const { dev, prod } = snapshot.models;
+  const available = new Set(prod.resources.filter(item => !item.absent).map(item => item.id));
+  return dev.resources.filter(item => item.id.startsWith("resource:") && !item.absent && available.has(item.id) && capabilities.has(item.id));
+}
+
+export function webSocketConnect(model: ModeModel, gateway: ModelApiGateway) {
+  return model.routes.find(route => route.path === "$connect" && gateway.routes.includes(route.id));
+}
+
+export function webSocketAuthorizerOptions(snapshot: Pick<Snapshot, "models" | "source">, gateway: ModelApiGateway) {
+  const { dev, prod } = snapshot.models;
+  const connect = webSocketConnect(dev, gateway);
+  const file = connect && snapshot.source.entities[connect.id]?.value?.file;
+  if (!file) return [];
+  return dev.targets.filter(target => target.role === "webSocketAuthorizer"
+    && snapshot.source.entities[target.ref]?.value?.file === file
+    && prod.targets.some(other => other.ref === target.ref && other.role === target.role && other.origins[0] === target.origins[0])
+    && [dev, prod].every(model => isDeveloperOwned(model, target.ref)));
+}

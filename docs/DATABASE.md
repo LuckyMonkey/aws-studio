@@ -10,6 +10,29 @@ interface over this same contract and migration history.
 `packages/database` owns storage, migrations, connections, and the persistence API.
 For agent-driven changes through GraphQL and React, start with [Data features](DATA-FEATURES.md).
 
+## Configure PostgreSQL
+
+Declare the application's primary database in `framework-config/databases/<id>.ts`
+with `defineDatabase({ id, vpc })` and register it under `database` in
+`framework.config.ts`. The declaration owns placement, database name, settings and
+tags. The framework supplies the production RDS stack and local Compose supplies
+PostgreSQL in development. Workloads request access by declaring
+`database: true`.
+
+The CDK composition calls `createFrameworkDatabase` from `aws-studio/cdk/rds-stack`
+with the declaration and resolved deployment settings before building consuming
+workloads. It uses the existing `RdsStack` deployment identity. A declaration with
+an explicit `resource` still uses the application's own native CDK. Changing a
+retained checkout to use the factory requires a reviewed source and framework
+advance and a comparison of the old and new synths. Preserve custom native wiring
+and consumers when choosing which approach to use.
+
+The production retention policy is in
+`framework-config/deployment/stateful-resources.ts`. [Retaining and referencing
+PostgreSQL](#retaining-and-referencing-postgresql) covers protecting deployed
+resources before teardown and selecting the retained physical database for a
+later deployment.
+
 ## Source and generated artifacts
 
 | File | Responsibility |
@@ -307,6 +330,20 @@ destination and use the existing read-only Database workbench inspection to veri
 connectivity and schema. Separately authorize a targeted query of known retained
 records. Do not run migrations, initialization, seed SQL or login repairs as part
 of reconnection. Those writes need their own review.
+
+The teardown review records the primary writer's immutable RDS resource ID while
+its stack still owns it. Keep the teardown ledger. Recovery compares that ID
+with live RDS evidence when the ledger recorded it. Older ledgers and existing
+reviewed references remain readable under the existing identity checks.
+
+Before creating a primary writer, deployment checks the teardown ledger and
+reads RDS inventory in the selected account and region. A matching writer or
+unreadable evidence blocks creation and points to **Database recovery**.
+Snapshot-only history with verified live absence permits a fresh writer with
+independent data. Deployments that update the stack owning an existing primary
+writer require a reviewed CloudFormation change set for resource changes.
+Removing or replacing the writer requires a separate database lifecycle review.
+
 CloudFormation import, snapshot restoration, permanent retained-resource deletion,
 cluster/Aurora recovery and cross-account/cross-VPC moves are separate operations;
 the reference path does not perform them.

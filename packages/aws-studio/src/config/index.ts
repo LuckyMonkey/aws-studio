@@ -59,7 +59,7 @@ import {
 import { isInvocationBinding } from "./resources";
 import { assertFrameworkUserPool, USER_POOL_DECLARATION_EXAMPLE, USER_POOL_ENVIRONMENT, userPoolDelivery, type FrameworkUserPool } from "./user-pool";
 import { resolveDatabasePool, type DatabasePoolSettings } from "../database-pool";
-import { assertDatabaseReference, type DatabaseReference } from "./database";
+import { APPLICATION_DATABASE_GROUP, applicationDatabaseGroup, assertDatabaseReference, assertDatabaseSettingInputs, isFrameworkDatabase, type DatabaseReference } from "./database";
 import type { CloudRequirement, ResolvedCloudRequirement } from "./requirements";
 import { assertJsonArguments, isCdkResource, isGroupMember, resourceAttributeKey, type CdkResource, type NativeGrantBinding } from "./cdk-resources";
 import { resourceAccess, type ResourceAccessBinding } from "./resource-access";
@@ -1677,7 +1677,7 @@ export function resolveTargetSettings(
     }
     if (!database) {
       throw new Error(
-        `${origin} declares database: true, but the config names no database. Import a defineDatabase({ id, resource: stacks.<stack>.<construct>, vpc: importedVpc }) declaration as database in framework.config.ts.`,
+        `${origin} declares database: true, but the config names no database. Import a defineDatabase({ id, vpc: importedVpc }) declaration as database in framework.config.ts.`,
       );
     }
     bindings.push({
@@ -2582,9 +2582,14 @@ export function defineFrameworkConfig<const Input extends FrameworkConfigInput>(
   }
   if (input.userPool !== undefined) assertFrameworkUserPool(input.userPool);
   if (input.stackTags !== undefined) assertFrameworkStackTags(input.stackTags);
+  const resources = composeResourceCatalogs(input.inputs, input.stacks);
+  const database = isFrameworkDatabase(input.database) && input.database.provisioning === "framework" ? input.database : undefined;
+  if (database && Object.prototype.hasOwnProperty.call(resources, APPLICATION_DATABASE_GROUP)) {
+    throw new Error(`The application database owns the catalog path "${APPLICATION_DATABASE_GROUP}". Give the existing declaration a different name or keep the explicit native database resource.`);
+  }
   const config: FrameworkConfig = {
     ...input,
-    resources: composeResourceCatalogs(input.inputs, input.stacks),
+    resources: database ? { ...resources, [APPLICATION_DATABASE_GROUP]: applicationDatabaseGroup(database.tags) } : resources,
     http: mergeSection("http", input.http),
     webSocket: mergeSection("webSocket", input.webSocket),
     events: mergeSection("events", input.events),
@@ -3899,6 +3904,15 @@ function assertReferencesAreDeclared(
     }
   };
 
+  if (isFrameworkDatabase(config.database)) {
+    assertDatabaseSettingInputs(config.database.settingsInputs);
+    for (const [field, reference] of Object.entries(config.database.settingsInputs ?? {})) {
+      const key = reference.path.join(".");
+      if (declared.get(key) !== reference) {
+        throw new Error(`Database settingsInputs.${field} must reference the public input registered at inputs.${key}.`);
+      }
+    }
+  }
   for (const gateway of getGateways(config)) {
     if (typeof gateway.deploy !== "string") check(gateway.deploy.when.resource as ResourceReference, "string", `gateways["${gateway.id}"]`, "deploy.when");
   }

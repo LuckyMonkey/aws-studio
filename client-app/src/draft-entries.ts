@@ -4,8 +4,7 @@ import { inputChoicesError, inputModeIntents, requirementPolicy, type ResourceIn
 import type { DeploymentInputEdit } from "../shared/deployment-inputs";
 import type { FailureDestinationSettings, TriggerBinding } from "../shared/triggers";
 import type { ClientEnvironmentMappings } from "../shared/client-environment";
-import type { DatabasePlacementEdit } from "../shared/managed-database";
-import type { DatabaseSettingsInput } from "aws-studio/config/database";
+import type { DatabaseEdit, DatabasePlacementEdit } from "../shared/managed-database";
 import type { CreationKind, CreationRequest } from "../shared/creation";
 import type { GatewayOperation } from "../shared/gateway-operations";
 import type { NetworkSettings, PlacementEdit } from "../shared/networks";
@@ -55,14 +54,15 @@ export interface CreationEntry {
 export interface PlacementEntry { readonly kind: "placement"; readonly key: string; readonly edit: PlacementEdit; readonly error?: string }
 export interface NetworkEntry { readonly kind: "network"; readonly key: string; readonly network: string; readonly settings: NetworkSettings; readonly error?: string }
 export interface NetworkRemovalEntry { readonly kind: "removeNetwork"; readonly key: string; readonly network: string; readonly error?: string }
-export interface DatabaseEntry { readonly kind: "database"; readonly key: string; readonly database: string; readonly settings: DatabaseSettingsInput; readonly error?: string }
+export interface DatabaseEntry extends DatabaseEdit { readonly key: string; readonly error?: string }
+export interface DatabaseRemovalEntry { readonly kind: "removeDatabase"; readonly key: string; readonly database: string; readonly error?: string }
 export interface DatabasePlacementEntry { readonly kind: "databasePlacement"; readonly key: string; readonly edit: DatabasePlacementEdit; readonly error?: string }
 export interface GatewayConfigurationEntry { readonly kind: "gatewayConfiguration"; readonly key: string; readonly operation: GatewayOperation; readonly error?: string }
 export interface OperationEntry { readonly kind: "operation"; readonly key: string; readonly operation: Extract<DraftEdit, { kind: "deploy" | "implementation" | "connection" | "removeWorkload" | "identityPolicy" | "iamPolicy" }>; readonly error?: string }
 export type DraftEntry =
   | { readonly kind: "frameworkUpgrade"; readonly key: "frameworkUpgrade"; readonly error?: string }
   | PrivateZoneEntry
-  | NameEntry | GatewayConfigurationEntry | OperationEntry | TagsEntry | OwnershipEntry | DatabasePlacementEntry | DatabaseEntry
+  | NameEntry | GatewayConfigurationEntry | OperationEntry | TagsEntry | OwnershipEntry | DatabasePlacementEntry | DatabaseEntry | DatabaseRemovalEntry
   | NetworkRemovalEntry | PlacementEntry | NetworkEntry | CreationEntry | FieldEntry
   | RouteEntry | DescriptionEntry | ResourceEntry | EnvironmentEntry | TriggerEntry
   | NativeEntry | FailureEntry | ClientMappingEntry;
@@ -124,7 +124,8 @@ export function toDraftEdit(entry: DraftEntry): DraftEdit {
   if (entry.kind === "resource") return { kind: "resourceConfig", intent: entry.intent };
   if (entry.kind === "operation" || entry.kind === "gatewayConfiguration") return entry.operation;
   if (entry.kind === "removeNetwork") return { kind: "removeNetwork", network: entry.network };
-  if (entry.kind === "database") return { kind: "database", database: entry.database, settings: entry.settings };
+  if (entry.kind === "database") return { kind: "database", database: entry.database, settings: entry.settings, ...(entry.settingsInputs ? { settingsInputs: entry.settingsInputs } : {}) };
+  if (entry.kind === "removeDatabase") return { kind: "removeDatabase", database: entry.database };
   if (entry.kind === "databasePlacement") return entry.edit;
   if (entry.kind === "placement") return { kind: "placement", ...entry.edit };
   if (entry.kind === "network") return { kind: "network", network: entry.network, settings: entry.settings };

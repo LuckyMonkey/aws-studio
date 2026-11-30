@@ -27,6 +27,7 @@ import { RECORD_PATH, stackImporters } from "./deployment-review";
 import { writeDeploymentRecordAtomic } from "./deployment-artifact";
 import { acquireDeploymentLock } from "./deployment-workspace";
 import { statefulTeardownConsequences } from "./stateful-teardown";
+import { primaryDatabaseWriter, readPrimaryDatabaseResourceId } from "./database-deployment-guard";
 import { recordRetainedResources, type RetainedResourceEvidence } from "./retained-resources";
 
 const root = frameworkRepositoryRoot();
@@ -139,7 +140,14 @@ function teardownPlan(aws: AwsTarget, account: string, region: string, name: str
       const template = typeof raw === "string" ? JSON.parse(raw) : raw;
       deployedTemplates.set(stackName, template);
       templates.set(stackName, digest(template));
-      const candidates = Object.entries<any>(template?.Resources ?? {}).filter(([, resource]) => ["Retain", "RetainExceptOnCreate", "Snapshot"].includes(resource.DeletionPolicy));
+      const stackIdentity = owned.find(stack => stack.name === stackName)!.identity;
+      const writer = mode === "prod" ? primaryDatabaseWriter(stackName, template) : undefined;
+      const effectivePolicy = (logicalId: string, resource: any) => resource.DeletionPolicy ?? (logicalId === writer ? "Snapshot" : undefined);
+      const candidates = Object.entries<any>(template?.Resources ?? {}).filter(([logicalId, resource]) =>
+        ["Retain", "RetainExceptOnCreate", "Snapshot"].includes(effectivePolicy(logicalId, resource)));
+      if (writer && !candidates.some(([logicalId]) => logicalId === writer)) {
+        throw new Error("The deployed primary writer has neither retention nor a final snapshot policy. Deploy a reviewed data protection policy before teardown.");
+      }
       const physicalIds = new Map<string, string>();
       if (candidates.length) {
         let token: string | undefined;
@@ -152,22 +160,29 @@ function teardownPlan(aws: AwsTarget, account: string, region: string, name: str
           if (token) seen.add(token);
         } while (token);
       }
-      for (const [logicalId, resource] of Object.entries<any>(template?.Resources ?? {})) {
-        if (["Retain", "RetainExceptOnCreate", "Snapshot"].includes(resource.DeletionPolicy)) {
-          const physicalId = physicalIds.get(logicalId);
-          const dependencyPhysicalIds = new Set<string>();
-          const scan = (value: any): void => {
-            if (!value || typeof value !== "object") return;
-            const ref = value.Ref ?? (typeof value["Fn::GetAtt"] === "string" ? value["Fn::GetAtt"].split(".")[0] : value["Fn::GetAtt"]?.[0]);
-            if (typeof ref === "string" && physicalIds.has(ref)) dependencyPhysicalIds.add(physicalIds.get(ref)!);
-            const sub = typeof value["Fn::Sub"] === "string" ? value["Fn::Sub"] : value["Fn::Sub"]?.[0];
-            if (typeof sub === "string") for (const match of sub.matchAll(/\$\{([^!}][^}.]*)(?:\.[^}]*)?\}/g)) if (physicalIds.has(match[1]!)) dependencyPhysicalIds.add(physicalIds.get(match[1]!)!);
-            Object.values(value).forEach(scan);
+      for (const [logicalId, resource] of candidates) {
+        const physicalId = physicalIds.get(logicalId);
+        const dependencyPhysicalIds = new Set<string>();
+        const scan = (value: any): void => {
+          if (!value || typeof value !== "object") return;
+          const ref = value.Ref ?? (typeof value["Fn::GetAtt"] === "string" ? value["Fn::GetAtt"].split(".")[0] : value["Fn::GetAtt"]?.[0]);
+          if (typeof ref === "string" && physicalIds.has(ref)) dependencyPhysicalIds.add(physicalIds.get(ref)!);
+          const sub = typeof value["Fn::Sub"] === "string" ? value["Fn::Sub"] : value["Fn::Sub"]?.[0];
+          if (typeof sub === "string") for (const match of sub.matchAll(/\$\{([^!}][^}.]*)(?:\.[^}]*)?\}/g)) if (physicalIds.has(match[1]!)) dependencyPhysicalIds.add(physicalIds.get(match[1]!)!);
+          Object.values(value).forEach(scan);
+        };
+        scan(resource.Properties);
+        let writerEvidence: Pick<RetainedResourceEvidence, "databaseResourceId" | "appId" | "stage"> = {};
+        if (logicalId === writer) {
+          if (!physicalId) throw new Error("Cannot locate the primary writer's physical instance in the deployed stack.");
+          writerEvidence = {
+            databaseResourceId: readPrimaryDatabaseResourceId(physicalId, stackIdentity, aws),
+            ...(stackIdentity.appId ? { appId: stackIdentity.appId } : {}),
+            ...(stackIdentity.stage ? { stage: stackIdentity.stage } : {}),
           };
-          scan(resource.Properties);
-          remains.push({ stack: stackName, stackId: described.get(stackName)!.StackId!, logicalId, type: resource.Type, policy: resource.DeletionPolicy, ...(physicalId ? { physicalId } : {}), templateDigest: digest(template), ...(dependencyPhysicalIds.size ? { dependencyPhysicalIds: [...dependencyPhysicalIds].sort() } : {}) });
-          if (!physicalId) warnings.push(`Retained resource ${stackName}/${logicalId} has no physical identity in the deployed inventory. Its availability/recovery will remain uncertain.`);
         }
+        remains.push({ stack: stackName, stackId: described.get(stackName)!.StackId!, logicalId, type: resource.Type, policy: effectivePolicy(logicalId, resource), ...(physicalId ? { physicalId } : {}), templateDigest: digest(template), ...writerEvidence, ...(dependencyPhysicalIds.size ? { dependencyPhysicalIds: [...dependencyPhysicalIds].sort() } : {}) });
+        if (!physicalId) warnings.push(`Retained resource ${stackName}/${logicalId} has no physical identity in the deployed inventory. Its availability/recovery will remain uncertain.`);
       }
     } catch (error) { blockers.push("Cannot read deletion policies for " + stackName + ": " + (error instanceof Error ? error.message : String(error))); }
     if (described.get(stackName)?.StackStatus === "DELETE_FAILED") {

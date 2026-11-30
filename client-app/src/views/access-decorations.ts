@@ -15,7 +15,7 @@
 import { EditorSelection, StateEffect, StateField, type EditorState, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, hoverTooltip, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { categorize, commentStart } from "aws-studio/database/access-syntax";
-import { accessDirectives, readClientAccess, type AccessModules, type SourceDirective } from "aws-studio/database/client-access";
+import { readEditorAccess, type AccessModules, type SourceDirective } from "aws-studio/database/client-access";
 import { InlineRoleMatrix } from "./inline-role-matrix";
 import { accessTokens, directiveKind, explainAccessAt, modelScopes, type ModelScope, type ScopeKind } from "./prisma-access-language";
 
@@ -152,6 +152,7 @@ export interface AccessDecorationOptions {
   /** Exact draft that passed Studio's Prisma validation. */
   readonly validatedSource?: string;
   readonly modules?: AccessModules;
+  readonly readAccess?: typeof readEditorAccess;
   readonly onApplySource: (source: string) => void;
 }
 export const setAccessDecorationOptions = StateEffect.define<AccessDecorationOptions>();
@@ -256,8 +257,8 @@ function permissionBlocks(doc: Text, directives: readonly SourceDirective[]): So
 function sourceDecorations(state: EditorState) {
   const { doc } = state;
   const source = doc.toString();
-  const directives = accessDirectives(source);
-  const parsed = readClientAccess(source, state.field(optionsField).modules);
+  const { modules, readAccess = readEditorAccess } = state.field(optionsField);
+  const { directives, parsed } = readAccess(source, modules);
   const invalid = new Set(parsed.problems.map(problem => problem.line));
   const trailing = new Map(directives.filter(rule => rule.inline).map(rule => [rule.line, rule.commentFrom]));
   const highlights: Range<Decoration>[] = [];
@@ -357,7 +358,8 @@ const sourceField = StateField.define<ReturnType<typeof sourceDecorations>>({
   update(value, transaction) {
     const before = transaction.startState.field(optionsField);
     const after = transaction.state.field(optionsField);
-    return transaction.docChanged || before.modules !== after.modules ? sourceDecorations(transaction.state) : value;
+    return transaction.docChanged || before.modules !== after.modules || before.readAccess !== after.readAccess
+      ? sourceDecorations(transaction.state) : value;
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.highlights),
 });

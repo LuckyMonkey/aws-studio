@@ -6,6 +6,7 @@ import {
   formatMonthlyCost,
   getConnectsToBindings,
   interfaceEndpointsMonthlyCost,
+  isFrameworkDatabase,
   isResourceAbsent,
   NETWORK_PRICES,
   NETWORK_SUBNET_LAYOUT,
@@ -321,7 +322,9 @@ function databaseClientGroups(scope: IConstruct, binding: ConnectsToBinding, ori
 }
 
 /** The database a target uses, when this deployment builds it. */
-export function presentConnections(target: NormalizedTarget): readonly ConnectsToBinding[] {
+export function presentConnections(target: NormalizedTarget, scope?: IConstruct): readonly ConnectsToBinding[] {
+  const options = scope && frameworkResourceOptions(scope);
+  if (options?.mode === "dev" && isFrameworkDatabase(options.config.database) && options.config.database.provisioning === "framework") return [];
   return getConnectsToBindings(target.cloud.bindings).filter((binding) => !isResourceAbsent(binding.resource));
 }
 
@@ -332,7 +335,7 @@ export function presentConnections(target: NormalizedTarget): readonly ConnectsT
  */
 export function isPlacedInNetwork(scope: IConstruct, target: NormalizedTarget): boolean {
   if (target.kind !== "lambda") return false;
-  if (presentConnections(target).length > 0) return true;
+  if (presentConnections(target, scope).length > 0) return true;
   const options = frameworkResourceOptions(scope);
   return options !== undefined && options.mode !== "dev" && resolveLambdaTarget(options.config, target.id).subnet !== "none";
 }
@@ -419,7 +422,7 @@ export function lambdaPlacement(scope: IConstruct, target: NormalizedTarget): La
   state(scope, target.vpc!).placed.push(target.reference);
   const origin = target.origins[0] ?? target.reference;
   const subnet = placedLambdaSubnet(scope, target);
-  const [binding] = presentConnections(target);
+  const [binding] = presentConnections(target, scope);
   if (binding) {
     const placement = databaseClientPlacement(scope, binding, origin, subnet, target.vpc!);
     return { ...placement, securityGroups: [...placement.securityGroups, ...privateDnsCallerGroups(scope, target)] };
@@ -449,7 +452,7 @@ export function containerPlacement(scope: IConstruct, target: NormalizedTarget, 
     vpc: networkStack(scope, `${origin} is a container`, target.vpc!).vpc,
     subnets: networkSubnets(subnet),
     assignPublicIp: subnet === "public",
-    connectionGroups: presentConnections(target).flatMap((binding) => databaseClientGroups(scope, binding, origin, target.vpc!)),
+    connectionGroups: presentConnections(target, scope).flatMap((binding) => databaseClientGroups(scope, binding, origin, target.vpc!)),
     ...(identityGroups.length ? { identityGroups } : {}),
   };
   state(scope, target.vpc!).placed.push(target.reference);

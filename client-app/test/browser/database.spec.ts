@@ -1,10 +1,12 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { workbench } from "./support/scenarios";
+import { workbenchSource } from "./support/scenarios";
+
+const sourcePath = "/api/database/workbench/source";
 
 /** Give the shared Note fixture real source ranges so diagram navigation selects its field. */
 function navigableWorkbench() {
-  const saved = workbench(), schema = saved.validation.schema!;
+  const saved = workbenchSource(), schema = saved.validation.schema!;
   return {
     ...saved,
     validation: {
@@ -98,12 +100,12 @@ for (const width of [1440, 375]) {
     await expect(page).toHaveURL(/\/graphql\/schema$/);
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
-    studio.reply("GET", "/api/database/workbench", async route => { await pending; await route.fulfill({ json: workbench() }); });
-    const reads = studio.requests.filter(request => request.path === "/api/database/workbench").length;
+    studio.reply("GET", sourcePath, async route => { await pending; await route.fulfill({ json: workbenchSource() }); });
+    const reads = studio.requests.filter(request => request.path === sourcePath).length;
     try {
       await page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "Database", exact: true }).click();
       await expect(editor).toContainText("model Note");
-      await expect.poll(() => studio.requests.filter(request => request.path === "/api/database/workbench").length).toBeGreaterThan(reads);
+      await expect.poll(() => studio.requests.filter(request => request.path === sourcePath).length).toBeGreaterThan(reads);
       await studio.settle();
       const returned = await schemaFrames(page);
       expect(returned.some(frame => frame.gutterGap !== undefined)).toBe(true);
@@ -116,13 +118,144 @@ for (const width of [1440, 375]) {
   });
 }
 
+test("opening Schema defers diagram, Access inventory and target evidence until requested", async ({ page, studio }) => {
+  await studio.goto("/database/schema");
+  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
+  await expect(editor).toContainText("model Note");
+  await studio.settle();
+  const stage = page.locator('[data-ui="schema-stage"]');
+  await expect(stage).toHaveCount(0);
+  const graphqlReads = () => studio.requests.filter(request => request.path === "/api/graphql/workspace");
+  const targetReads = () => studio.requests.filter(request => request.path === "/api/database/workbench");
+  expect(graphqlReads()).toHaveLength(0);
+  expect(targetReads()).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
+  await expect(stage).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select table Note", exact: true })).toBeVisible();
+  expect(graphqlReads()).toHaveLength(0);
+  await page.getByRole("button", { name: "Access", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect.poll(() => graphqlReads().length).toBe(1);
+  expect(targetReads()).toHaveLength(0);
+});
+
+test("a direct Schema reload starts the source read while the snapshot is pending", async ({ page, studio }) => {
+  await studio.goto("/database/schema");
+  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
+  await expect(editor).toContainText("model Note");
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", "/api/snapshot", async route => { await pending; await route.fulfill({ json: studio.response }); });
+  const saved = workbenchSource();
+  studio.reply("GET", sourcePath, route => route.fulfill({ json: {
+    ...saved, source: saved.source + "// Saved while the page was open\n", revision: "reloaded-source",
+  } }));
+  const reads = studio.requests.length;
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect.poll(() => studio.requests.slice(reads).map(request => request.path)).toEqual(expect.arrayContaining(["/api/snapshot", sourcePath]));
+  } finally { release(); }
+  await expect(editor).toContainText("Saved while the page was open");
+  expect(studio.requests.slice(reads).filter(request => request.path === sourcePath)).toHaveLength(1);
+});
+
+test("direct Schema load rechecks speculative source that predates the snapshot", async ({ page, studio }) => {
+  const saved = workbenchSource();
+  let reads = 0;
+  studio.reply("GET", sourcePath, route => route.fulfill({ json: ++reads === 1 ? {
+    ...saved, source: saved.source.replace("model Note", "model OlderNote"), revision: "older-source",
+    validation: { ...saved.validation, sourceHash: "older-source" },
+  } : saved }));
+  await studio.goto("/database/schema");
+  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
+  await expect(editor).toContainText("model Note");
+  expect(reads).toBe(2);
+});
+
+test("focus refreshes reuse one request and leaving Schema cancels the pending read", async ({ page, studio }) => {
+  await studio.goto("/database/schema");
+  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
+  await expect(editor).toContainText("model Note");
+  await studio.settle();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", sourcePath, async route => { await pending; await route.fulfill({ json: workbenchSource() }); });
+  const reads = () => studio.requests.filter(request => request.path === sourcePath).length;
+  const initial = reads();
+  const focus = () => page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  try {
+    await focus();
+    await expect.poll(reads).toBe(initial + 1);
+    await focus();
+    await focus();
+    await studio.settle();
+    await expect(editor).toContainText("model Note");
+    expect(reads()).toBe(initial + 1);
+
+    const otherView = page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "GraphQL", exact: true });
+    const [cancelled] = await Promise.all([
+      page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === sourcePath),
+      otherView.click(),
+    ]);
+    await expect(page).toHaveURL(/\/graphql\/schema$/);
+    await expect(editor).toHaveCount(0);
+    expect(cancelled.failure()).toBeTruthy();
+  } finally { release(); }
+});
+
+test("a source publication queues one fresh read behind an in-flight refresh", async ({ page, studio }) => {
+  await studio.goto("/database/schema");
+  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
+  await expect(editor).toContainText("model Note");
+  await studio.settle();
+
+  const oldSource = workbenchSource();
+  const freshSource = { ...oldSource, revision: "published-contract", source: oldSource.source + "// Published source edit\n" };
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0, cancelled = 0;
+  page.on("requestfailed", request => { if (new URL(request.url()).pathname === sourcePath) cancelled++; });
+  studio.reply("GET", sourcePath, async route => {
+    if (++reads === 1) {
+      await pending;
+      await route.fulfill({ json: oldSource });
+    } else {
+      await route.fulfill({ json: freshSource });
+    }
+  });
+  const published = {
+    ...studio.response.snapshot,
+    revision: "published-schema-snapshot",
+    application: { ...studio.response.snapshot.application!, name: "schema-publication-fixture" },
+  };
+  studio.reply("GET", "/api/snapshot", route => route.fulfill({ json: { ...studio.response, snapshot: published } }));
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => reads).toBe(1);
+    await studio.emit("snapshot", { revision: published.revision, external: [] });
+    await expect(page.getByRole("button", { name: /^App name: schema-publication-fixture\./ })).toBeVisible();
+    await studio.settle();
+    expect(reads).toBe(1);
+    expect(cancelled).toBe(0);
+  } finally { release(); }
+
+  await expect(editor).toContainText("Published source edit");
+  await studio.settle();
+  expect(reads).toBe(2);
+  expect(cancelled).toBe(0);
+});
+
 test("a failed cached-source refresh preserves the editor and retry protects a modified draft", async ({ page, studio }) => {
   await studio.goto("/database/schema");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   const views = page.getByRole("navigation", { name: "Views", exact: true });
   await views.getByRole("link", { name: "GraphQL", exact: true }).click();
-  studio.reply("GET", "/api/database/workbench", route => route.fulfill({ status: 503, json: { error: "Fixture source refresh unavailable" } }));
+  studio.reply("GET", sourcePath, route => route.fulfill({ status: 503, json: { error: "Fixture source refresh unavailable" } }));
   await views.getByRole("link", { name: "Database", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Fixture source refresh unavailable");
   await expect(editor).toContainText("model Note");
@@ -130,8 +263,8 @@ test("a failed cached-source refresh preserves the editor and retry protects a m
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n// Retained cached draft\n");
-  const saved = workbench();
-  studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: { ...saved, revision: "external-source", source: saved.source + "\n// External source edit\n" } }));
+  const saved = workbenchSource();
+  studio.reply("GET", sourcePath, route => route.fulfill({ json: { ...saved, revision: "external-source", source: saved.source + "\n// External source edit\n" } }));
   await page.getByRole("button", { name: "Retry loading source", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Saved source changed outside this session.");
   await expect(editor).toContainText("Retained cached draft");
@@ -211,12 +344,13 @@ test("native fullscreen preserves the mounted editor and restores the previous l
 
 test("schema status bars stay aligned through field navigation and a validated modified draft", async ({ page, studio }) => {
   const saved = navigableWorkbench();
-  studio.reply("GET", "/api/database/workbench", async route => { await route.fulfill({ json: saved }); });
+  studio.reply("GET", sourcePath, async route => { await route.fulfill({ json: saved }); });
   studio.reply("POST", "/api/database/workbench/validate", async route => { await route.fulfill({ json: saved.validation }); });
   await studio.goto("/database");
   await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
+  await expect(page.locator('[data-ui="workbench-diagram-caption"]')).toBeVisible();
   const initial = await paneGeometry(page);
   expect(initial.sourceFooter.height).toBe(32);
   expect(initial.diagramFooter.height).toBe(initial.sourceFooter.height);
@@ -242,7 +376,7 @@ test("schema status bars stay aligned through field navigation and a validated m
 
 test("diagram source selection uses the Studio accent while the editor is focused and unfocused", async ({ page, studio }) => {
   const saved = navigableWorkbench();
-  studio.reply("GET", "/api/database/workbench", async route => { await route.fulfill({ json: saved }); });
+  studio.reply("GET", sourcePath, async route => { await route.fulfill({ json: saved }); });
   await studio.goto("/database");
   await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });

@@ -8,10 +8,12 @@ import {
   type LocatedSectionEntry,
 } from "aws-studio/source-index";
 import type { CdkLinkIndex, Editability, EntitySource, FieldFact, ModeModel, SourceIndex, SourceLocation } from "../../shared/model";
+import { COGNITO_AUTHORIZER_FIELDS, webSocketConnect } from "../../shared/gateways";
 import { fieldById } from "../edits/fields";
 import { parseOrigin, type ParsedOrigin } from "../model/origin";
 import { readConfiguredCatalog, readResourceLinks, type CatalogEntrySource } from "./catalog";
 import { descriptorFactory } from "./factories";
+import { cognitoReference, webSocketAuthorizerEditability } from "./gateway-authorizers";
 import { readConstructorSites, readStackUsage } from "./stack-usage";
 import { matchesExportStack, readExportStacks, type ExportStackSource } from "./export-stacks";
 import { scanCdkLinks } from "./cdk-links";
@@ -228,6 +230,18 @@ export function buildSourceIndex(
             ? { tools: literalListEditability(declaration.object, "tools", gateway.tools) }
             : { authorization: propertyAt(declaration.object, ["authorization"]).editability }),
         };
+        if (gateway.protocol === "http") {
+          for (const field of COGNITO_AUTHORIZER_FIELDS) editability[gateway.id]![field] = cognitoReference(declaration.object, field)
+            ? { kind: "literal", text: field } : { kind: "unsupported", reason: "Edit the Cognito reference in source." };
+        } else if (gateway.protocol === "websocket") {
+          const connect = webSocketConnect(model, gateway);
+          const parsedConnect = connect && parseOrigin(connect.origin);
+          const entry = parsedConnect && findEntry(located, parsedConnect);
+          const expression = entry && entryValue(files, entry);
+          const connectDeclaration = parsedConnect && expression && declarationObject(expression, parsedConnect.section, parsedConnect.chain);
+          editability[gateway.id]!.authorizer = connectDeclaration && !("unsupported" in connectDeclaration)
+            ? webSocketAuthorizerEditability(connectDeclaration.object) : { kind: "unsupported", reason: "A literal $connect route is required." };
+        }
       }
     }
     for (const route of model.routes) {
@@ -340,7 +354,7 @@ export function buildSourceIndex(
   if (located) try { policyRules = discoverPolicyRules(repositoryRoot, model, located, file => files.text(file)); }
   catch (error) { problems.push(`IAM policy declarations could not be read: ${error instanceof Error ? error.message : String(error)}`); }
   return {
-    index: { entities, editability, links, linkAnalysis, catalog: catalogFacts, problems, cdkLinks, triggerCapabilities, permissionCapabilities, capabilityFiles, policyRules },
+    index: { entities, editability, links, linkAnalysis, applicationDatabaseFactory: sites.applicationDatabaseFactory, catalog: catalogFacts, problems, cdkLinks, triggerCapabilities, permissionCapabilities, capabilityFiles, policyRules },
     catalog,
     exportStacks,
     ...(located ? { located } : {}),

@@ -15,6 +15,7 @@ import {
 import type { SceneEdge, SceneNode } from "./types";
 import { isEventConnection, type EdgeCategory } from "../lookup";
 import { missingConnectionInput } from "../connections";
+import { withinGroup } from "../input-groups";
 
 /**
  * How a connection is coloured and dashed. Direction follows the model: reads point toward their
@@ -47,6 +48,7 @@ export function connectionVisible(
     edge.id === selected ||
     edge.from === selected ||
     edge.to === selected ||
+    (!!selected && !!edge.members?.some(({ edge }) => edge.relation === "databaseSetting" && withinGroup(selected, edge.from))) ||
     !categories ||
     edge.categories.some((category) => categories.has(category)) ||
     (errors &&
@@ -77,9 +79,8 @@ export function connectionStyle(
     return { color: ICON_TINT.agent, dashed: false };
   if (category === "interactions" || isEventConnection(edge))
     return { color: ICON_TINT[source?.icon ?? "construct"], dashed: false };
-  if (relation === "deployWhen")
+  if (relation === "deployWhen" || relation === "maps" || relation === "databaseSetting")
     return { color: READ_EDGE_COLOR, dashed: true };
-  if (relation === "maps") return { color: READ_EDGE_COLOR, dashed: true };
   // An authorizer guards its route.
   if (relation === "authorizes")
     return { color: GUARD_EDGE_COLOR, dashed: false };

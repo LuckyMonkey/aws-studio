@@ -62,6 +62,10 @@ or separately reconcile those dependencies before teardown.
 The existing teardown CLI binds immutable StackIds, deployed-template digests,
 account/region/mode, policies and an expiring review. It captures physical resource
 IDs before the first deletion and records completed, failed or interrupted evidence.
+For the primary PostgreSQL writer it also captures the immutable RDS resource ID
+and available app/stage identity. Apply recomputes that evidence before writing
+the ledger or starting deletion. Snapshot policy records the final-snapshot
+pathway separately from the retained live-writer pathway.
 Partial commands can leave real cloud effects; inspect before retrying. Rollback
 cannot reconstruct deleted stateful records.
 
@@ -107,6 +111,14 @@ checkouts: concurrent recovery requires coordination and live reinspection.
 Within this checkout, sorted locks by physical resource identity serialize
 deployment preparation/application across different destination names. Conflicting
 live references report the exact other deployment and StackId.
+
+Deploy planning and saved-plan apply both check live RDS inventory before a
+primary writer can be created. They block when the selected deployment already
+has a matching writer or its status cannot be verified. This check needs
+`rds:DescribeDBInstances` and uses `rds:ListTagsForResource` when tags are absent
+from the inventory response. The deploy review for an existing primary writer
+uses CloudFormation's change set to establish an in-place update. A removal,
+replacement, or uncertain replacement blocks ordinary deployment.
 
 ## Database reconnection
 

@@ -33,6 +33,7 @@ import { OwnershipStatus } from "./ResourceStatus";
 import { Ownership } from "./Ownership";
 import { InputAllowedValues } from "./InputAllowedValues";
 import { InputBehaviorFields } from "./InputBehaviorFields";
+import { DatabaseParameters } from "./DatabaseParameters";
 
 const MODES = ["dev", "prod"] as const;
 const file = (mode: Mode) => `cdk-app/.env.${mode}`;
@@ -75,6 +76,7 @@ export function FrameworkInputGroupView({
   readonly resource: ModelResource;
 }) {
   const { model } = useStudio();
+  if (resource.frameworkInput === "database") return <DatabaseParameters resource={resource} />;
   const group = FRAMEWORK_INPUT_GROUPS[resource.frameworkInput!];
   return (
     <>

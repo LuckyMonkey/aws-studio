@@ -11,6 +11,7 @@ import { diffOf } from "./edits/plan";
 import { sha256 } from "./files";
 import { domainSettingsProblems } from "../shared/domain-settings";
 import { writePrivateFileSync } from "aws-studio/cli/private-files";
+import { databaseInputReviewIssue, type PreviewDatabaseInputs } from "./database-settings-preview";
 
 export function inputMode(value: unknown): Mode {
   if (value !== "dev" && value !== "prod") throw new EditError(400, "Choose development or production inputs.");
@@ -82,7 +83,13 @@ export function updateInputText(before: string, edits: readonly DeploymentInputE
 }
 
 interface PrivatePlan { readonly revision: string; readonly files: readonly { readonly mode: Mode; readonly hash: string; readonly after: string }[] }
-interface InputState { readonly current?: { readonly snapshot: Pick<Snapshot, "revision" | "models"> }; refresh(): Promise<{ readonly snapshot: { readonly revision: string } }> }
+interface InputState {
+  readonly current?: {
+    readonly snapshot: Pick<Snapshot, "revision" | "models">;
+    readonly evaluation?: { readonly previewDatabaseInputs?: PreviewDatabaseInputs };
+  };
+  refresh(): Promise<{ readonly snapshot: { readonly revision: string } }>;
+}
 
 /** Only the two mode-specific files are writable. Values and private plans remain
  * in memory; no config allowlist expansion, disk journal, evaluator or value log. */
@@ -100,6 +107,11 @@ export class DeploymentInputService {
   private sensitive(mode: Mode, name: string): boolean {
     const catalog = this.builder.current?.snapshot.models[mode].resources ?? [];
     return sensitiveName(name) || catalog.some((resource) => resource.kind === "secret" && resource.fromEnv === name);
+  }
+  private validateDatabase(mode: Mode, before: string, after: string): void {
+    const preview = mode === "prod" ? this.builder.current?.evaluation?.previewDatabaseInputs : undefined;
+    const issue = preview && databaseInputReviewIssue(preview, before, after);
+    if (issue) throw new EditError(422, issue);
   }
   /** Every line, with a sensitive value withheld: the browser learns only that it is set. */
   details(mode: Mode): DeploymentInputDetails {
@@ -131,6 +143,7 @@ export class DeploymentInputService {
         if (edit.name === "PROD_DEPLOYMENT" && edit.value !== String(mode === "prod")) throw new EditError(422, "PROD_DEPLOYMENT must match the environment file's mode.");
       }
       const after = updateInputText(before, edits);
+      this.validateDatabase(mode, before, after);
       const domainProblems = domainSettingsProblems(mode, parseEnv(after), edits.map(edit => edit.name));
       if (domainProblems.length) throw new EditError(422, domainProblems.join(" "));
       return { mode, hash, edits, after, file: deploymentInputPath(mode) };
@@ -152,6 +165,7 @@ export class DeploymentInputService {
     if (!plan) throw new EditError(410, "This inputs review expired. Review the draft again.");
     const unchanged = () => plan.files.every((file) => sha256(this.text(file.mode)) === file.hash);
     if (this.builder.current?.snapshot.revision !== plan.revision || !unchanged()) throw new EditError(409, "The inputs file or configuration changed since review. Nothing was written.");
+    for (const file of plan.files) this.validateDatabase(file.mode, this.text(file.mode), file.after);
     // Private siblings on the same filesystem, each atomically renamed into place once every file is staged.
     const staged = plan.files.map((file) => ({ ...file, path: deploymentInputPath(file.mode), temporary: path.join(this.root, "cdk-app", `.env.studio-${randomUUID()}.tmp`) }));
     const saved: string[] = [];

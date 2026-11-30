@@ -396,6 +396,28 @@ test("aborted validation publishes no result and does not write source", async (
   assert.equal(readFileSync(file, "utf8"), source);
 });
 
+test("identical validation callers share compilation and cancel independently", async () => {
+  const { service } = fixture();
+  const controller = new AbortController();
+  const cancelled = assert.rejects(service.validate(source, controller.signal), { name: "AbortError" });
+  const first = service.validate(source);
+  const second = service.validate(source);
+  controller.abort();
+  await cancelled;
+  assert.equal(await first, await second);
+  assert.equal((await first).valid, true);
+});
+
+test("an abandoned compilation does not cancel a new caller for the same source", async () => {
+  const { service } = fixture();
+  const controller = new AbortController();
+  const cancelled = assert.rejects(service.validate(source, controller.signal), { name: "AbortError" });
+  controller.abort();
+  const next = service.validate(source);
+  await cancelled;
+  assert.equal((await next).valid, true);
+});
+
 test("transitive config edits invalidate public identity, canonical configuration and reviewed source", async () => {
   const { root, service } = fixture();
   const config = path.join(root, "packages/database/prisma.config.ts");
@@ -479,7 +501,12 @@ test("operational PostgreSQL overrides preserve inspection and effective Compose
   const previous = process.env.FRAMEWORK_DOCKER_CLI;
   process.env.FRAMEWORK_DOCKER_CLI = simulator;
   try {
+    const editor = await service.loadSource();
+    assert.equal(editor.source, source);
+    assert.equal(editor.validation.valid, true);
+    assert.equal("targets" in editor || "emitted" in editor || "authorization" in editor, false);
     const loaded = await service.load();
+    assert.equal(loaded.validation, editor.validation);
     const target = loaded.targets.find(target => target.id === "local:postgres")!;
     assert.equal(target.available, true);
     assert.match(target.detail, /5544/);

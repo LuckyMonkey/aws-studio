@@ -1,16 +1,12 @@
-import { inspectorHeaderClasses } from "../inspector-ui";
-import {
-  databaseCardClasses,
-  databaseCardIdentityClasses,
-  databaseCardTitleClasses,
-  databaseCardReferenceClasses,
-} from "./inspector/database-styles";
+import { inspectorHeaderClasses, inspectorNoteClasses } from "../inspector-ui";
 import { EntityName } from "./EntityName";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { APPLICATION_DATABASE_TITLE, databaseConsumers, managedDatabaseTopology, type ManagedDatabaseTopology } from "../../shared/managed-database";
+import { ownershipOf } from "../../shared/framework-management";
+import { sourceEditBlocked } from "../editing-state";
 import { useStudio } from "../studio";
-import { InspectorDisclosure, InspectorKind, InspectorSection } from "./InspectorUI";
+import { InspectorDisclosure, InspectorKind, InspectorSection, InspectorSummary } from "./InspectorUI";
 import { EntityIcon } from "./EntityIcon";
 import { Description } from "./Description";
 import { Written } from "./Written";
@@ -22,6 +18,10 @@ import { DeploymentOwnership, useHoverEnvironments } from "./Deployment";
 import { OwnershipStatus } from "./ResourceStatus";
 import { Ownership } from "./Ownership";
 import { ResourceLogs } from "./ResourceLogs";
+import { ResourceRemoval } from "./ResourceRemoval";
+import { DataRetention } from "./DataRetention";
+import { deploymentReadinessIssues } from "../issues";
+import { IssueNotice } from "./IssueNotice";
 
 /** One application database, presented through its local and AWS implementations. */
 export function ManagedDatabaseInspector({
@@ -29,24 +29,31 @@ export function ManagedDatabaseInspector({
 }: {
   readonly topology: ManagedDatabaseTopology;
 }) {
-  const { snapshot, model, select, mode } = useStudio();
+  const { snapshot, model, select, mode, draft, draftState, live } = useStudio();
   const { declaration: database, id: declaration } = topology;
   const developmentTopology = managedDatabaseTopology(snapshot.models.dev);
   const productionTopology = managedDatabaseTopology(snapshot.models.prod);
   const postgres = developmentTopology?.id === declaration ? developmentTopology.local : undefined;
   const rds = productionTopology?.id === declaration ? productionTopology.writer : undefined;
-  const owner = topology.collapseStack ? topology.stackSelection : topology.stack?.id;
+  const nativeStack = database.provisioning !== "framework"
+    ? topology.collapseStack ? topology.stackSelection : topology.stack?.id
+    : undefined;
   const consumers = databaseConsumers(Object.values(snapshot.models), database.id);
+  const productionIssues = snapshot.models.prod.readinessIssues?.filter(issue => issue.entity === declaration
+    && (issue.code === "database-factory-missing" || issue.code === "database-factory-unverified"));
+  const compositionSource = productionIssues?.find(issue => issue.source)?.source;
   const source = snapshot.source.entities[declaration]?.value;
+  const ownership = ownershipOf(model, declaration);
   const environments = useHoverEnvironments("database", declaration);
+  const pendingRemoval = draftState.entries.some(entry => entry.kind === "removeDatabase" && entry.database === database.id);
   return (
     <>
       <header className={inspectorHeaderClasses}>
         <InspectorKind
           environments={{
             ...environments,
-            note: "The local database follows Compose; production RDS follows its owning stack. Consumer Deploy controls do not delete database storage.",
-            details: owner ? <DeploymentOwnership owners={[{ id: owner, title: "database stack" }]} /> : undefined,
+            note: nativeStack ? "Local PostgreSQL follows Compose. Production RDS follows its owning stack." : undefined,
+            details: nativeStack ? <DeploymentOwnership owners={[{ id: nativeStack, title: "database stack" }]} /> : undefined,
           }}
         >
           PostgreSQL database
@@ -59,70 +66,48 @@ export function ManagedDatabaseInspector({
         />
         <OwnershipStatus entity={declaration} />
         <Written placement="header" location={source} label="Declared in" />
+        <IssueNotice issues={deploymentReadinessIssues(productionIssues)} />
+        {compositionSource ? <Written placement="header" location={compositionSource} label="CDK composition" /> : null}
       </header>
       <Description entity={declaration} />
-      <Tags entity={declaration} />
-      <ResourceLogs selected={mode === "dev" && postgres ? postgres.id : database.resource} />
-      <Ownership entity={declaration} title="Database declaration ownership" />
       <InspectorSection
         title="Environments"
-        description="One application schema. Independent data in development and production."
+        description="Independent data in development and production, with a shared schema."
+        actions={<SchemaLink />}
       >
-        <div className="grid gap-2" data-slot="database-environments">
-          <div
-            className={cx(
-              databaseCardClasses,
-              mode === "dev"
-                ? "border-[color-mix(in_srgb,var(--dev)_65%,var(--rule-strong))]"
-                : "border-rule-strong",
-            )}
-            data-slot="database-environment"
-          >
-            <EntityIcon icon="postgres" size={32} />
-            <span className={databaseCardIdentityClasses}>
-              <strong className={databaseCardTitleClasses}>Development</strong>
-              <span>Local PostgreSQL</span>
-              <code className={databaseCardReferenceClasses}>
-                {postgres?.image ?? "Not configured"}
-              </code>
-            </span>
-            <span className="flex-none text-caption text-graphite">Compose</span>
+        <dl className="m-0 divide-y divide-rule text-caption" data-slot="database-environments">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-2 py-2 first:pt-0" data-slot="database-environment">
+            <dt><strong className="font-medium">Development</strong></dt>
+            <dd className="m-0 min-w-0 text-right text-graphite wrap-anywhere">
+              Local PostgreSQL{postgres ? <> · <code>{postgres.image}</code></> : " · Not configured"}
+            </dd>
           </div>
-          <div
-            className={cx(
-              databaseCardClasses,
-              mode === "prod"
-                ? "border-[color-mix(in_srgb,var(--prod)_65%,var(--rule-strong))]"
-                : "border-rule-strong",
-            )}
-            data-slot="database-environment"
-          >
-            <EntityIcon icon="database" size={32} />
-            <span className={databaseCardIdentityClasses}>
-              <strong className={databaseCardTitleClasses}>Production</strong>
-              <span>Amazon RDS</span>
-              <span className="text-caption text-graphite">
-                Private network · IAM authentication
-              </span>
-            </span>
-            <span className="flex-none text-caption text-graphite">
-              {rds && !rds.absent ? "Declared" : "Not declared"}
-            </span>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-2 py-2 last:pb-0" data-slot="database-environment">
+            <dt><strong className="font-medium">Production</strong></dt>
+            <dd className="m-0 text-right text-graphite">
+              Amazon RDS{rds && !rds.absent ? "" : " · Not configured"}
+            </dd>
           </div>
-        </div>
-        <p className="mb-2 mt-2 text-caption text-graphite">
-          Writer and reader calls share the local instance during development. Replicas and Proxy
-          are production features; data is not synchronized between environments.
-        </p>
-        <SchemaLink />
+        </dl>
+        {postgres ? (
+          <details className="mt-2 text-caption" data-slot="database-local-storage">
+            <InspectorSummary className="cursor-pointer font-medium">Local storage</InspectorSummary>
+            <div className="grid gap-1 pt-1">
+              <Written location={postgres.source} label="Compose service" />
+              {snapshot.descriptions.values[postgres.id] ? (
+                <p className={inspectorNoteClasses}>{snapshot.descriptions.values[postgres.id]}</p>
+              ) : null}
+              {postgres.volumes.map((volume) => <code className="wrap-anywhere" key={volume}>{volume}</code>)}
+            </div>
+          </details>
+        ) : null}
       </InspectorSection>
-      <DatabasePlacement />
-      <ManagedDatabaseControls />
+      <ManagedDatabaseControls>
+        <DatabasePlacement />
+        <DataRetention kind="database" productionInspector />
+      </ManagedDatabaseControls>
       <InspectorDisclosure title="Connected workloads" count={consumers.length}>
-        <p className="mt-0 mb-2 text-caption text-graphite">
-          Declared database consumers, including workloads disabled in the selected environment.
-          Access is granted only through their database declarations.
-        </p>
+        {consumers.length === 0 ? <p className={inspectorNoteClasses}>No database consumers declared.</p> : null}
         <ul className="m-0 list-none p-0" data-slot="database-consumers">
           {consumers.map((consumer) => {
             const target =
@@ -159,51 +144,35 @@ export function ManagedDatabaseInspector({
           })}
         </ul>
       </InspectorDisclosure>
-      <InspectorDisclosure title="Local persistence">
-        <p className="mt-0 mb-2 text-caption text-graphite">
-          Configured by Docker Compose; local passwords and connection values stay outside the map.
-        </p>
-        {postgres ? (
-          <>
-            <Written location={postgres.source} label="Compose service" />
-            {snapshot.descriptions.values[postgres.id] ? (
-              <p className="mt-0 mb-2 text-caption text-graphite">{snapshot.descriptions.values[postgres.id]}</p>
-            ) : null}
-            <p className="mt-0 mb-2 text-caption">
-              <code>{postgres.service}</code> · <code>{postgres.image}</code>
-            </p>
-            {postgres.volumes.map((volume) => (
-              <p className="mt-0 mb-2 text-caption" key={volume}>
-                <code>{volume}</code>
-              </p>
-            ))}
-          </>
-        ) : (
-          <p className="mt-0 mb-2 text-caption text-graphite">
-            No local PostgreSQL service was discovered in Compose.
-          </p>
-        )}
-      </InspectorDisclosure>
-      <InspectorDisclosure title="Infrastructure">
-        <p className="mt-0 mb-2 text-caption text-graphite">
-          {snapshot.descriptions.values[database.resource] ?? "The database stack defines the RDS resources and bootstraps the IAM login."}
-        </p>
-        <code className="block text-graphite text-meta wrap-anywhere" data-slot="ref">
-          {database.resource.replace(/^resource:/, "stacks.")}
-        </code>
-        {owner ? (
+      <Tags entity={declaration} />
+      <ResourceLogs selected={mode === "dev" && postgres ? postgres.id : database.resource} />
+      {nativeStack ? (
+        <InspectorDisclosure title="Infrastructure">
           <button
-            className={cx(buttonClasses({ variant: "quiet" }), "text-caption")}
-            onClick={() => select(owner)}
+            type="button"
+            className={buttonClasses({ variant: "quiet", size: "compact" })}
+            onClick={() => select(nativeStack)}
           >
             Inspect database stack
           </button>
-        ) : null}
-        <Written
-          location={snapshot.source.entities[database.resource]?.key}
-          label="Native resource"
+          <Written
+            location={snapshot.source.entities[database.resource]?.key}
+            label="Native resource"
+          />
+        </InspectorDisclosure>
+      ) : null}
+      {ownership.managedBy !== "developer" ? <Ownership entity={declaration} title="Database declaration ownership" /> : null}
+      {database.provisioning === "framework" && ownership.managedBy === "developer" ? (
+        <ResourceRemoval
+          description="Apply removes the database declaration. Production storage has a separate lifecycle."
+          disabled={sourceEditBlocked({ draftState, draft, model, live }) || draft.dirty}
+          status={pendingRemoval ? "modified" : undefined}
+          onReview={() => {
+            draft.removeDatabase(database.id);
+            void draft.review();
+          }}
         />
-      </InspectorDisclosure>
+      ) : null}
     </>
   );
 }

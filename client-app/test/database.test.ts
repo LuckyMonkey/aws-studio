@@ -1,12 +1,13 @@
 import { createSnapshotFixture } from "./support/source-fixture";
 import assert from "./support/assert";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { parseDeclaredSchema, readDeclaredSchema, readLocalDatabases, withLocalDatabases } from "../server/database";
 import { SnapshotBuilder } from "../server/snapshot";
 import { watchRepository } from "../server/watch";
 import { buildScene } from "../src/scene/build";
+import { missingConnectionInput } from "../src/connections";
 import { schemaLayout, TABLE_WIDTH } from "../src/schema-layout";
 import type { Snapshot } from "../shared/model";
 
@@ -308,6 +309,74 @@ test("a workload executing both locally and in development AWS retains both data
   const projected = withLocalDatabases(model, snapshot.models.dev.localServices!);
   const destinations = projected.edges.filter((edge) => edge.from === "lambda:graphql-api" && edge.relation === "database").map((edge) => edge.to);
   assert.deepEqual(destinations.sort(), ["local:postgres", "resource:rds.database"]);
+});
+
+test("installed native and framework writers use their own production composition evidence", async () => {
+  const native = "cdk-app/lib/app/rds-stack.ts";
+  const composition = "cdk-app/lib/application.ts";
+  const declaration = "framework-config/databases/application.ts";
+  const stacks = "framework-config/stacks/index.ts";
+  const originals = new Map([native, composition, declaration, stacks].map(file => [file, readFileSync(path.join(root, file), "utf8")]));
+  const write = (file: string, text: string) => writeFileSync(path.join(root, file), text);
+  const cloudBindings = (state: Snapshot) => state.models.prod.edges.filter(edge => edge.relation === "database" && edge.to === "resource:rds.database");
+  const current = async () => {
+    const { snapshot } = await builder.refresh();
+    for (const model of Object.values(snapshot.models)) assert.equal(model.status, "ok");
+    return snapshot;
+  };
+  const healthyNative = cloudBindings(snapshot);
+  assert.ok(healthyNative.length > 1);
+  assert.ok(healthyNative.every(edge => !edge.readinessIssues?.length));
+  assert.ok(snapshot.source.linkAnalysis?.groups.includes("rds"));
+  try {
+    const unlinked = originals.get(native)!
+      .replaceAll("linkResources(this, stacks.rds);", "")
+      .replace(/^\s*bindPostgresDatabase\(this, definition\.resource, \{ instance: database, proxy, readReplicas \}\);\r?\n/m, "");
+    assert.notEqual(unlinked, originals.get(native));
+    write(native, unlinked);
+    const failedNative = await current();
+    const nativeReadiness = [...new Set(cloudBindings(failedNative).map(edge => edge.readinessIssues?.[0]?.code))];
+    assert.deepEqual(nativeReadiness, ["resource-not-linked"]);
+    unlinkSync(path.join(root, native));
+
+    const call = `buildDatabase(app, {
+    ...composition,
+    database: isFrameworkDatabase(framework.database) ? framework.database : undefined,
+    deployment,
+  })`;
+    const app = originals.get(composition)!
+      .replace('import { RdsStack } from "./app/rds-stack";', 'import { createFrameworkDatabase as buildDatabase } from "aws-studio/cdk/rds-stack";')
+      .replace(/const rdsStack = mode === "prod"[\s\S]*?\n\s*: undefined;/, `const rdsStack = ${call};`);
+    assert.ok(app.includes(call));
+    write(composition, app);
+    write(declaration, originals.get(declaration)!.replace(/^import \{ stacks \} from "\.\.\/stacks";\r?\n/m, "").replace(/^\s*resource: stacks\.rds\.database,\r?\n/m, ""));
+    write(stacks, originals.get(stacks)!.replace(/^import \{ rds \} from "\.\/rds";\r?\n/m, "").replace(", rds }", " }"));
+
+    const provisioned = await current();
+    assert.equal(provisioned.source.applicationDatabaseFactory?.status, "referenced");
+    assert.equal(provisioned.source.applicationDatabaseFactory?.source?.file, composition);
+    assert.equal(provisioned.models.prod.managedDatabase?.provisioning, "framework");
+    assert.ok(!provisioned.source.linkAnalysis?.groups.includes("rds"));
+    assert.deepEqual(cloudBindings(provisioned).map(edge => edge.id), healthyNative.map(edge => edge.id));
+    assert.ok(cloudBindings(provisioned).every(edge => !edge.readinessIssues?.length));
+    for (const model of Object.values(provisioned.models)) {
+      const scene = buildScene(model, { layoutModels: Object.values(provisioned.models) });
+      const connections = scene.edges.filter(edge => edge.to === "database:application" && edge.edge.relation === "database");
+      assert.ok(connections.length > 1);
+      assert.ok(connections.every(edge => !missingConnectionInput(edge)));
+    }
+
+    // Keep the official import. A package being available is not app composition.
+    write(composition, app.replace(call, "undefined"));
+    const missing = await current();
+    assert.equal(missing.source.applicationDatabaseFactory?.status, "missing");
+    assert.ok(cloudBindings(missing).every(edge => !edge.readinessIssues?.length));
+    const issues = missing.models.prod.readinessIssues?.filter(issue => issue.entity === "database:application");
+    assert.deepEqual(issues?.map(issue => [issue.code, issue.severity]), [["database-factory-missing", "error"]]);
+    assert.equal(missing.models.dev.readinessIssues?.some(issue => issue.entity === "database:application"), false);
+  } finally {
+    for (const [file, text] of originals) write(file, text);
+  }
 });
 
 test("schema reading follows contract edits without generation, and the watcher sees atomic replacements", async () => {

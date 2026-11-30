@@ -4,7 +4,8 @@ import { locateConfigSource } from "aws-studio/source-index";
 import { readGatewayOperation, type GatewayOperation } from "../../shared/gateway-operations";
 import type { StudioState } from "../snapshot";
 import { SourceFiles, entryValue, findEntry } from "../source";
-import { declarationObject, findProperty, hasComments, propertyAt, unwrap } from "../source/syntax";
+import { declarationObject, findProperty, hasComments, parse, propertyAt, unwrap } from "../source/syntax";
+import { cognitoReference, webSocketAuthorizerEditability } from "../source/gateway-authorizers";
 import { parseOrigin } from "../model/origin";
 import { assertWritable, toRelative } from "../files";
 import { insertExpression } from "../resources-source";
@@ -13,8 +14,9 @@ import { pruneImports, removeElement } from "./source-cleanup";
 import { planDeploy } from "./deploy";
 import { EditError } from "aws-studio/source/io";
 import { isDeveloperOwned } from "../../shared/framework-management";
-import { gatewaysOf } from "../../shared/gateways";
+import { COGNITO_AUTHORIZER_FIELDS, cognitoAuthorizerOptions, gatewaysOf, webSocketAuthorizerOptions, webSocketConnect, type ModelApiGateway } from "../../shared/gateways";
 import { objectCall } from "./creation";
+import { resourceAlias, addResourceImport } from "./resource-alias";
 
 export function attachGatewayTool(root: string, state: StudioState, gateway: string, tool: string, overrides: Map<string, string>): void {
   const { dev, prod } = state.snapshot.models;
@@ -59,7 +61,85 @@ function declarationSite(root: string, origin: string, overrides: Map<string, st
   const file = assertWritable(root, toRelative(root, entry.file));
   const source = files.get(file);
   const text = files.text(file);
-  return { file, source, text, expression, object: declaration.object };
+  return { file, source, text, expression, object: declaration.object, located };
+}
+
+function planCognitoAuthorizer(root: string, state: StudioState, gateways: readonly ModelApiGateway[], edit: Extract<GatewayOperation, { kind: "gatewayCognito" }>, overrides: Map<string, string>): void {
+  if (gateways.some(gateway => gateway.protocol !== "http")) throw new EditError(422, "Choose an HTTP gateway.");
+  const fields = COGNITO_AUTHORIZER_FIELDS.filter(field => {
+    const current = gateways.map(gateway => field === "userPoolId" ? gateway.authorizerResource : gateway.authorizerClient);
+    if (current.some(resource => resource !== current[0])) throw new EditError(422, "The Cognito authorizer uses different references in development and production. Edit it in source.");
+    return current[0] !== edit.selection[field];
+  });
+  for (const field of fields) {
+    const resource = cognitoAuthorizerOptions(state.snapshot, field).find(item => item.id === edit.selection[field]);
+    if (!resource) throw new EditError(422, "Choose a declared Cognito user pool and app client available in both modes.");
+    const { file, source, text, object, located } = declarationSite(root, gateways[0]!.origin!, overrides);
+    const reference = cognitoReference(object, field);
+    if (!reference) throw new EditError(422, "Edit the computed or commented Cognito reference in source.");
+    const { alias, imported } = resourceAlias(root, file, source, text, "stacks", located);
+    const expression = `${alias}${resource.path.map(part => /^[A-Za-z_$][\w$]*$/.test(part) ? `.${part}` : `[${JSON.stringify(part)}]`).join("")}.${field}`;
+    const next = text.slice(0, reference.getStart(source)) + expression + text.slice(reference.end);
+    overrides.set(file, imported ? next : addResourceImport(root, file, next, alias, "stacks", located));
+  }
+}
+
+function planLambdaAuthorizer(root: string, state: StudioState, gateways: readonly ModelApiGateway[], edit: Extract<GatewayOperation, { kind: "gatewayLambdaAuthorizer" }>, overrides: Map<string, string>): void {
+  const [gateway] = gateways;
+  if (!gateway || gateways.some(item => item.protocol !== "websocket" || item.authorizer !== gateway.authorizer)) {
+    throw new EditError(422, "Choose a WebSocket gateway with one authorizer configuration in both modes.");
+  }
+  if (gateway.authorizer === edit.authorizer) return;
+  const models = Object.values(state.snapshot.models);
+  const connects = models.map((model, index) => webSocketConnect(model, gateways[index]!));
+  const connect = connects[0];
+  if (!connect || connects.some((item, index) => item?.origin !== connect.origin || !isDeveloperOwned(models[index]!, item.id))) {
+    throw new EditError(422, "Declare one developer-owned $connect route in both modes before choosing an authorizer.");
+  }
+  const target = webSocketAuthorizerOptions(state.snapshot, gateway).find(item => item.ref === edit.authorizer);
+  if (!target) throw new EditError(422, "Choose a developer-owned WebSocket authorizer declared in the same source file as $connect.");
+  const candidate = declarationSite(root, target.origins[0]!.replace(/\.authorizer$/, ""), overrides);
+  const selected = propertyAt(candidate.object, ["authorizer"]).property?.initializer;
+  const site = declarationSite(root, connect.origin, overrides);
+  const { file, source, text, object } = site;
+  const section = site.expression.parent.parent;
+  const position = propertyAt(object, ["authorizer"]);
+  if (file !== candidate.file || !selected || webSocketAuthorizerEditability(candidate.object).kind !== "literal"
+    || !ts.isPropertyAssignment(site.expression.parent) || !ts.isObjectLiteralExpression(section)
+    || !["absent", "literal"].includes(webSocketAuthorizerEditability(object).kind)) {
+    throw new EditError(422, "Use literal $connect and authorizer declarations in the same source file.");
+  }
+  const next = selected.getText(candidate.source);
+  const previous = position.property?.initializer;
+  if (!previous) {
+    overrides.set(file, insertExpression(text, source, object, ["authorizer"], next));
+    return;
+  }
+  const prior = models.map(model => model.targets.find(item => item.ref === gateway.authorizer));
+  if (prior.some((item, index) => !item || !isDeveloperOwned(models[index]!, item.ref))) throw new EditError(422, "The current authorizer's declaration is protected.");
+  let updated = text;
+  if (prior.some(item => item?.origins.length === 1)) {
+    // A detached binding keeps the previous Lambda and its settings available for reselection.
+    if (section.properties.some(ts.isSpreadAssignment)) throw new EditError(422, "Use a literal WebSocket section before moving the previous authorizer to a detached binding.");
+    const keys = new Set(site.located.sections.webSocket.map(entry => entry.key));
+    const base = `detached-${prior[0]!.id}`;
+    let key = base;
+    for (let suffix = 2; keys.has(key); suffix++) key = `${base}-${suffix}`;
+    const copy = parse(file, `const entry = ${object.getText(source)};`);
+    const declaration = (copy.statements[0] as ts.VariableStatement).declarationList.declarations[0]!;
+    const copyObject = declaration.initializer as ts.ObjectLiteralExpression;
+    const route = propertyAt(copyObject, ["route"]);
+    if (route.editability.kind !== "absent" && (route.editability.kind !== "literal" || !route.property || hasComments(route.property.initializer.getText(copy)))) {
+      throw new EditError(422, "Use a literal $connect route before replacing its authorizer.");
+    }
+    const detached = route.property
+      ? copy.text.slice(declaration.initializer!.getStart(copy), route.property.initializer.getStart(copy)) + "false" + copy.text.slice(route.property.initializer.end, copyObject.end)
+      : insertExpression(copy.text, copy, copyObject, ["route"], "false").slice("const entry = ".length, -1);
+    updated = insertExpression(text, source, section, [key], detached);
+  } else if (hasComments(previous.getText(source))) {
+    throw new EditError(422, "This authorizer contains authored comments. Change the attachment in source to preserve them.");
+  }
+  overrides.set(file, updated.slice(0, previous.getStart(source)) + next + updated.slice(previous.end));
 }
 
 function detachRoute(root: string, origin: string, overrides: Map<string, string>): void {
@@ -200,17 +280,19 @@ export function planGatewayOperation(root: string, state: StudioState, raw: Gate
   const edit = readGatewayOperation(raw);
   if (edit.kind === "removeGatewayRoute") return removeGatewayRoute(root, state, edit, overrides);
   if (edit.kind === "removeGateway") return removeGateway(root, state, edit.gateway, overrides);
-  if (edit.kind === "gatewayDeploy" || edit.kind === "gatewayAuthorization") {
-    const gateways = Object.values(state.snapshot.models).map(model => gatewaysOf(model).find(gateway => gateway.id === edit.gateway));
+  if (edit.kind === "gatewayDeploy" || edit.kind === "gatewayAuthorization" || edit.kind === "gatewayCognito" || edit.kind === "gatewayLambdaAuthorizer") {
+    const models = Object.values(state.snapshot.models);
+    const gateways = models.map(model => gatewaysOf(model).find(gateway => gateway.id === edit.gateway));
     const origin = gateways[0]?.origin;
     if (!origin || gateways.some(gateway => gateway?.origin !== origin)) throw new EditError(422, "Declare the gateway in both modes before changing its settings.");
     if (edit.kind === "gatewayDeploy") {
       planDeploy(root, state, { kind: "deploy", target: edit.gateway, value: edit.value }, overrides);
       return;
     }
-    if (gateways.some(gateway => !gateway || gateway.protocol === "agentcore" || !(gateway.authorizer || gateway.authorizerResource))) {
-      throw new EditError(422, "Configure an authorizer on the gateway before toggling it.");
-    }
+    const apis = gateways.filter((gateway): gateway is ModelApiGateway => !!gateway && gateway.protocol !== "agentcore");
+    if (apis.length !== models.length || models.some(model => !isDeveloperOwned(model, edit.gateway))) throw new EditError(422, "Choose a developer-owned API gateway declared in both modes.");
+    if (edit.kind === "gatewayCognito") return planCognitoAuthorizer(root, state, apis, edit, overrides);
+    if (edit.kind === "gatewayLambdaAuthorizer") return planLambdaAuthorizer(root, state, apis, edit, overrides);
     return writeSwitch(declarationSite(root, origin, overrides), "authorization", edit.enabled, overrides);
   }
   writeGatewayOperation(root, state, edit, overrides);

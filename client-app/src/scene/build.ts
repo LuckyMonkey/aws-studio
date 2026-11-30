@@ -408,8 +408,9 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
     const entries = groupEntries(group, model.resources);
     const graph = mode === "dev" ? "development" : "production";
     const absent = entries.filter((entry) => entry.absent).length;
-    return { ...catalogItem(group), kindLabel: `Input group, ${entryCount(entries)}`,
-      presenceText: group.absent ? `Absent in the ${graph} graph: every entry is declared undefined here.`
+    return { ...catalogItem(group), kindLabel: group.frameworkInput === "database" ? "Production RDS parameters" : `Input group, ${entryCount(entries)}`,
+      presenceText: group.frameworkInput === "database" ? "Settings for production RDS."
+        : group.absent ? `Absent in the ${graph} graph: every entry is declared undefined here.`
         : absent ? `Holds ${entryCount(entries)}; ${absent} absent in the ${graph} graph.` : `Holds ${entryCount(entries)}, all held by the ${graph} graph.` };
   };
   const catalog: IslandSpec[] = [];

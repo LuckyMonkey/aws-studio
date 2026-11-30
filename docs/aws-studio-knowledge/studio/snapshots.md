@@ -204,11 +204,15 @@ validation responses also carry that draft's source hash and request generation.
 drafts retain a labeled last-valid diagram, while semantic errors stay distinct from
 unsupported diagram projections. Compilation caches source plus an opaque per-server
 config identity that covers imported local modules, relevant manifests and private inputs,
-and validates through installed Prisma without publishing generated files. Config changes
-invalidate same-text validation and diagrams; framework generations also expire/reload
-history comparisons, preserving dirty source.
+and validates through installed Prisma without publishing generated files. Concurrent
+consumers of the same source and config share compilation. A disconnected consumer
+releases its request, and the compiler stops at cancellation checkpoints after the last
+consumer leaves. Config changes invalidate same-text validation and diagrams. Framework
+generations also expire and reload history comparisons, preserving dirty source.
 
-`DatabaseWorkbench.emitted` is a separate metadata-only observation of the generated JSON
+The authored-source endpoint supplies the editor and diagram. Status loads the full
+workbench and accepts evidence with the matching source and config revisions.
+`DatabaseWorkbench.emitted` is a metadata-only observation of the generated JSON
 named by the actual Prisma config. The configured serializer and canonical storage/execution
 hashes verify its integrity on loading before saved-source comparison. Only status, safe
 file label, content revision, semantic hashes and time reach the browser; raw generated

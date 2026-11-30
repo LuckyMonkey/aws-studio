@@ -2,7 +2,8 @@ import assert from "./support/assert";
 import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { defineFrameworkConfig, defineInputs, input, stack, cdk, type FrameworkConfigInput } from "aws-studio/config";
+import type { IUserPool, IUserPoolClient } from "aws-cdk-lib/aws-cognito";
+import { defineFrameworkConfig, defineInputs, defineStacks, input, stack, cdk, normalizeFrameworkConfig, type FrameworkConfigInput } from "aws-studio/config";
 import { readDraftEdits } from "../server/server";
 import { planGatewayOperation } from "../server/edits/gateways";
 import { projectModel } from "../server/model/project";
@@ -13,6 +14,8 @@ import { creationCapability, planCreation } from "../server/edits/creation";
 import { readCreationRequest } from "../shared/creation";
 import { readGatewayOperation } from "../shared/gateway-operations";
 import type { StudioState } from "../server/snapshot";
+import { buildScene } from "../src/scene/build";
+import { GUARD_EDGE_COLOR } from "../src/scene/look";
 
 const repository = path.resolve(__dirname, "../..");
 const defaults = { lambda: { runtime: "nodejs24", packaging: "zip", architecture: "arm64", memorySize: 128, timeoutSeconds: 10, bundling: {} } } as const;
@@ -212,5 +215,85 @@ test("Application APIs scope Lambda route review and detachment to one gateway",
     const replacement = planCreation(current.root, afterState, readCreationRequest({ kind: "gateway", protocol: "http", id: "http", authorizerResource: "resource:pool" }));
     assert.match(replacement.overrides.get(apiFile)!, /http: \{ protocol: "http", authorizer:/);
     assert.ok(!replacement.overrides.has(httpFile), "recreating the default does not reinstate pruned routes");
+  } finally { current.dispose(); }
+});
+
+test("Cognito selection writes only gateway references and folds into a red stack-to-gateway wire", () => {
+  const current = fixture();
+  try {
+    const apiFile = "framework-config/workloads/api-gateways.ts";
+    current.write("framework-config/stacks.ts", 'import { defineStacks, stack } from "aws-studio/config";\nexport const registry = defineStacks({ cognito: stack(), alternate: stack() });\n');
+    current.write(apiFile, `import { registry as catalogs } from "../stacks";
+export const apiGateways = { http: { protocol: "http", authorizer: {
+  userPoolId: catalogs.cognito.pool.userPoolId,
+  // Keep the client reference comment.
+  userPoolClientId: catalogs.cognito.client.userPoolClientId,
+} } };`);
+    const rootConfig = path.join(current.root, "framework.config.ts");
+    current.write("framework.config.ts", 'import { registry } from "./framework-config/stacks";\nimport { apiGateways } from "./framework-config/workloads/api-gateways";\n' + readFileSync(rootConfig, "utf8").replace("http: []", 'stacks: registry, apiGateways: [apiGateways], http: [{ "/private": { directory: "compute/http/private", methods: ["GET"], auth: true } }]'));
+    type Cognito = { readonly pool: IUserPool; readonly client: IUserPoolClient };
+    const stacks = defineStacks({ cognito: stack<Cognito>(), alternate: stack<Cognito>() });
+    const config = (which: "cognito" | "alternate", enabled: boolean) => fixtureConfig({ stacks,
+      apiGateways: { http: { protocol: "http", authorizer: { userPoolId: stacks[which].pool.userPoolId, userPoolClientId: stacks[which].client.userPoolClientId }, authorization: enabled } },
+      http: { "/private": { directory: "compute/http/private", methods: ["GET"], auth: true } },
+    });
+    const project = (which: "cognito" | "alternate", enabled: boolean) => ({ dev: withOwnership(projectModel(config(which, enabled), { mode: "dev" })), prod: withOwnership(projectModel(config(which, enabled), { mode: "prod" })) });
+    const models = project("cognito", true);
+    const built = buildSourceIndex(current.root, models.dev);
+    const capabilities = [
+      { resource: "resource:alternate.pool", canonicalTypes: ["aws-cognito:IUserPool"], category: "resource" as const },
+      { resource: "resource:alternate.client", canonicalTypes: ["aws-cognito:IUserPoolClient"], category: "resource" as const },
+    ];
+    // Discovery normally lists public members of native stack classes, including unused members.
+    for (const model of Object.values(models)) Object.assign(model, { resources: [...model.resources,
+      ...[["pool", "IUserPool"], ["client", "IUserPoolClient"]].map(([id, typeText]) => ({ id: `resource:alternate.${id}`, kind: "member", parent: "resource:alternate", path: ["alternate", id], typeText, absent: false })),
+    ] });
+    const state = { ...current.state, built, snapshot: { ...current.state.snapshot, models, source: { ...built.index, permissionCapabilities: capabilities } } };
+    const gateway = "gateway:http";
+    const wire = buildScene(models.dev).edges.find(edge => edge.edge.relation === "authorizes" && edge.to === gateway);
+    assert.deepEqual([wire?.from, wire?.edge.from, wire?.style.color, wire?.enabledInLens], ["resource:cognito", "resource:cognito.pool", GUARD_EDGE_COLOR, true]);
+    const edit = { kind: "gatewayCognito", gateway, selection: { userPoolId: "resource:alternate.pool", userPoolClientId: "resource:alternate.client" } } as const;
+    assert.deepEqual(readDraftEdits([edit]), [edit]);
+    assert.throws(() => planGatewayOperation(current.root, state, { ...edit, selection: { ...edit.selection, userPoolId: "resource:alternate.client" } }, new Map()), /Cognito user pool and app client/);
+    const changes = new Map<string, string>();
+    planGatewayOperation(current.root, state, edit, changes);
+    planGatewayOperation(current.root, state, { kind: "gatewayAuthorization", gateway, enabled: false }, changes);
+    assert.equal(changes.size, 1);
+    const after = changes.get(path.join(current.root, apiFile))!;
+    assert.match(after, /userPoolId: catalogs\.alternate\.pool\.userPoolId,\s*\/\/ Keep the client reference comment\.\s*userPoolClientId: catalogs\.alternate\.client\.userPoolClientId/);
+    const next = project("alternate", false).dev;
+    const disabled = buildScene(next).edges.find(edge => edge.edge.relation === "authorizes" && edge.to === gateway);
+    assert.deepEqual([disabled?.from, disabled?.style.color, disabled?.badge], ["resource:alternate", GUARD_EDGE_COLOR, "off"]);
+    assert.equal(next.routes.find(route => route.path === "/private")?.auth, true);
+  } finally { current.dispose(); }
+});
+
+test("WebSocket authorizer selection keeps the previous Lambda on a detached binding", async () => {
+  const current = fixture();
+  try {
+    const file = "framework-config/workloads/websocket.ts";
+    const declaration = `export const webSocket = {
+  $connect: { directory: "compute/websocket/connect", authorizer: { directory: "compute/websocket/original", cloud: { constructId: "OriginalFunction" } } },
+  candidate: { directory: "compute/websocket/detached", route: false, authorizer: { directory: "compute/websocket/alternate" } },
+};\n`;
+    current.write(file, declaration);
+    const rootConfig = path.join(current.root, "framework.config.ts");
+    current.write("framework.config.ts", 'import { webSocket } from "./framework-config/workloads/websocket";\n' + readFileSync(rootConfig, "utf8").replace("webSocket: []", 'webSocket: [webSocket], apiGateways: { websocket: { protocol: "websocket" } }'));
+    const webSocket = (await import(`data:text/javascript,${encodeURIComponent(declaration)}`)).webSocket;
+    const config = fixtureConfig({ webSocket, apiGateways: { websocket: { protocol: "websocket" } } });
+    const models = { dev: withOwnership(projectModel(config, { mode: "dev" })), prod: withOwnership(projectModel(config, { mode: "prod" })) };
+    const built = buildSourceIndex(current.root, models.dev);
+    const state = { ...current.state, built, snapshot: { ...current.state.snapshot, models, source: built.index } };
+    const edit = { kind: "gatewayLambdaAuthorizer", gateway: "gateway:websocket", authorizer: "lambda:alternate" } as const;
+    assert.deepEqual(readDraftEdits([edit]), [edit]);
+    assert.throws(() => planGatewayOperation(current.root, state, { ...edit, authorizer: "lambda:detached" }, new Map()), /WebSocket authorizer/);
+    const changes = new Map<string, string>();
+    planGatewayOperation(current.root, state, edit, changes);
+    const after = changes.get(path.join(current.root, file))!;
+    const evaluated = (await import(`data:text/javascript,${encodeURIComponent(after)}`)).webSocket;
+    const normalized = normalizeFrameworkConfig(fixtureConfig({ webSocket: evaluated, apiGateways: { websocket: { protocol: "websocket" } } }));
+    assert.deepEqual(normalized.webSocket.map(route => [route.routeKey, route.authorizer]), [["$connect", "lambda:alternate"]]);
+    assert.equal(projectModel(fixtureConfig({ webSocket: evaluated }), { mode: "dev" }).targets.find(target => target.ref === "lambda:original")?.constructId, "OriginalFunction");
+    assert.match(after, /detached-original/);
   } finally { current.dispose(); }
 });

@@ -92,8 +92,11 @@ one writer, no Proxy, no replicas and no log exports.
 
 For an application that must survive an AZ outage, enable `DATABASE_MULTI_AZ` and choose
 an instance sized for its measured load; the small default is not a capacity recommendation.
-Set `RETAIN_STATEFUL_RESOURCES=true` when data must survive stack removal. Multi-AZ provides
-a standby for failover, not read capacity. Add `DATABASE_READ_REPLICA_COUNT` (0–15) to scale
+Choose **Keep database** in Studio or set `prod.database.retention` to `"retain"` in
+`framework-config/deployment/stateful-resources.ts` to keep the writer after stack removal.
+Deploy that policy before teardown. The reference starter selects a final snapshot by default.
+`RETAIN_STATEFUL_RESOURCES` supplies the fallback when the source has no explicit policy.
+Multi-AZ provides a standby for failover. Add `DATABASE_READ_REPLICA_COUNT` (0–15) to scale
 explicit replica reads; backup retention must be positive. Replicas inherit writer storage
 and encryption and can override class and Multi-AZ independently. Initial allocation inherits
 the writer's actual size, including previous autoscaling; subsequent storage autoscaling is

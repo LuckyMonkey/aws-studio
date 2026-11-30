@@ -18,17 +18,18 @@ import { assertWorkspaceDirectory } from "./workspace";
 import type { ScaffoldParameters, ScaffoldSnapshot, ScaffoldTemplateId } from "aws-studio/scaffolding";
 import { renderStarter } from "./scaffolding";
 import { resourceAlias, addResourceImport } from "./resource-alias";
-import { frameworkExport } from "../source/factories";
+import { applicationDatabaseFactoryCall, frameworkExport } from "../source/factories";
 import { SourceFiles } from "../source";
 import { apiGatewayId, gatewaysOf } from "../../shared/gateways";
 import { attachGatewayTool } from "./gateways";
 
-export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly gatewayTool?: { readonly gateway: string; readonly tool: string }; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] } }
+export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly gatewayTool?: { readonly gateway: string; readonly tool: string }; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] }; readonly database?: { readonly id: string; readonly networkId: string; readonly subnet: "private" | "isolated"; readonly databaseName: string } }
 export interface CreationSource { readonly overrides: ReadonlyMap<string, string>; readonly before: ReadonlyMap<string, string | null>; readonly expected: CreationExpectation; readonly impact: readonly string[]; readonly templates: readonly ScaffoldSnapshot[] }
 const q = JSON.stringify;
 function refuse(field: string, message: string): never { throw new CreationValidationError(field, message); }
 
 export function creationCapability(request: CreationRequest): { readonly feature: string; readonly field: string; readonly label: string } | undefined {
+  if (request.kind === "database") return { feature: "application-database", field: "vpc", label: "Application-owned PostgreSQL" };
   if (request.kind === "gateway" && request.protocol && request.protocol !== "agentcore") {
     return { feature: "application-api-gateways", field: "protocol", label: "Application-owned HTTP and WebSocket gateways" };
   }
@@ -226,7 +227,7 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
   };
   const models = Object.values(state.snapshot.models);
   const targetExists = (id: string) => models.some((model) => model.targets.some((target) => target.id === id));
-  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; gatewayTool?: CreationExpectation["gatewayTool"]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
+  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; gatewayTool?: CreationExpectation["gatewayTool"]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"]; database?: CreationExpectation["database"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
   const impact = ["Creates the reviewed source as one reviewed operation. AWS deployment and secret provisioning remain separate actions."];
   const selectedVpc = "vpc" in request && request.vpc ? state.built.located?.networks.find(network => network.id === request.vpc) : undefined;
   if ("vpc" in request && request.vpc && !selectedVpc) return refuse("vpc", "Select a registered VPC with a source declaration.");
@@ -643,6 +644,29 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     expected.select = `resource:${request.id}`; expected.resources.push(expected.select);
     impact.push(`Instantiates ${request.className} in ${request.scope} deployment graphs, before orchestration, and exposes its typed ${identityPool ? "identity pool and authenticated role" : member} through linkResources. The stack identity is deployment-prefixed.`);
     if (identityPool) impact.push(`Connects the application's user pool/client. Guest and classic auth flows are disabled. Web-identity trust is constrained to this pool's aud and authenticated amr. Token role mapping denies ambiguity; the ${request.id}-reader group has precedence 10. Group membership is a separate authorized operation.`, request.readBucketArn ? `The default authenticated role remains permissionless. The reader-group role grants s3:GetObject only on ${request.readBucketArn}/${request.readPrefix ?? ""}*. No writes or listing are granted.` : "No AWS API permissions are granted to the role by default. Author narrow policies in this native source before using AWS resources.", "These source declarations do not prove successful credential issuance, group claims or effective IAM behavior; synth/diff and authorized runtime tests are separate.");
+  } else if (request.kind === "database") {
+    if (models.some(model => model.managedDatabase || model.databaseNetworkId)) return refuse("id", "The application already declares a primary database.");
+    if (!selectedVpc || models.some(model => !model.networks?.some(network => network.id === request.vpc))) return refuse("vpc", "Select a VPC registered in development and production.");
+    const compositionFile = "cdk-app/lib/application.ts";
+    if (!existsSync(path.join(root, compositionFile))) throw new EditError(422, "Connect the framework database factory in the application's CDK composition before adding RDS.");
+    const composition = parse(compositionFile, read(compositionFile));
+    if (!applicationDatabaseFactoryCall(composition)) throw new EditError(422, "Connect createFrameworkDatabase in cdk-app/lib/application.ts before adding RDS.");
+    const file = `framework-config/databases/${request.id}.ts`;
+    const existing = existsSync(path.join(root, file)) ? read(file) : undefined;
+    if (existing !== undefined && parse(file, existing).statements.some(statement => !ts.isEmptyStatement(statement))) return refuse("id", `${file} is already present. Choose a different identifier or register the saved declaration in framework.config.ts.`);
+    const specifier = path.relative(path.dirname(path.join(root, file)), selectedVpc.file).replaceAll("\\", "/").replace(/\.ts$/, "");
+    const symbol = "applicationDatabase";
+    const declaration = formatNewModule(file, `import { defineDatabase } from "aws-studio/config";\nimport { ${selectedVpc.exportName} as databaseVpc } from ${q(specifier.startsWith(".") ? specifier : `./${specifier}`)};\nexport const ${symbol} = defineDatabase({ id: ${q(request.id)}, vpc: databaseVpc, subnet: ${q(request.subnet)}, databaseName: ${q(request.databaseName)}, tags: ${q(request.tags ?? {})} });\n`);
+    put(file, existing?.trim() ? `${existing.trimEnd()}\n\n${declaration}` : declaration);
+    const text = read("framework.config.ts");
+    const { source, object } = objectCall("framework.config.ts", text, "defineFrameworkConfig");
+    const property = findProperty(object, "database");
+    if (property.property || property.spread) throw new EditError(422, "The database selection in framework.config.ts needs to be resolved in source before adding RDS.");
+    const registration = insertExpression(text, source, object, ["database"], symbol);
+    put("framework.config.ts", addImport(registration, `import { ${symbol} } from ${q(`./framework-config/databases/${request.id}`)};`, symbol));
+    expected.select = `database:${request.id}`;
+    expected.database = { id: request.id, networkId: request.vpc, subnet: request.subnet, databaseName: request.databaseName };
+    impact.push("Registers the primary PostgreSQL declaration. Review production deployment and database initialization separately.");
   } else {
     const problem = networkCreationProblem(request, models.flatMap(model => model.networks ?? []));
     if (problem) throw problem;

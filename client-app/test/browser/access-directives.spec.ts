@@ -4,7 +4,7 @@ import type { Locator, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { test, expect, type StudioFixture } from "./support/test";
-import { workbench } from "./support/scenarios";
+import { workbenchSource } from "./support/scenarios";
 import { parseDeclaredSchema } from "../../server/database";
 import { accessFixture } from "../support/access-fixture";
 const modules = undefined;
@@ -18,9 +18,9 @@ const evidence = path.resolve(__dirname, "../../../output/playwright/access-edit
 test.use({ fixedClock: false });
 
 function serve(studio: StudioFixture, initial = contract) {
-  const saved = workbench(), schema = parseDeclaredSchema(initial);
+  const saved = workbenchSource(), schema = parseDeclaredSchema(initial);
   let draft = initial;
-  studio.reply("GET", "/api/database/workbench", (route) => route.fulfill({ json: { ...saved, source: initial, accessModules: modules, revision: schema.hash, validation: { ...saved.validation, sourceHash: schema.hash, schema } } }));
+  studio.reply("GET", "/api/database/workbench/source", (route) => route.fulfill({ json: { ...saved, source: initial, accessModules: modules, revision: schema.hash, validation: { ...saved.validation, sourceHash: schema.hash, schema } } }));
   studio.reply("POST", "/api/database/workbench/validate", (route) => {
     draft = route.request().postDataJSON().source as string;
     const valid = parse(draft, "contract.prisma").diagnostics.length === 0 && readClientAccess(draft, modules).problems.length === 0;
