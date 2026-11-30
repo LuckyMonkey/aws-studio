@@ -308,20 +308,20 @@ VPC island inspectors configure only the selected network and list its entries. 
 deployment summary uses whether production builds the VPC; local workloads never enable
 a development VPC. Global Lambda and container defaults belong to Serverless compute's
 Service type selector; agent tool defaults also appear in the Agents inspector. The APIs
-inspector lists gateways without workload defaults. Connection pool defaults appear in
-Application PostgreSQL's Connection pool defaults. These defaults apply across VPCs; they are
+inspector lists gateways without workload defaults. Connection pool defaults appear in the
+Application database inspector. These defaults apply across VPCs; they are
 never scoped by which network is selected. Select an individual entry to change its
 deployment scope. Client mapping Dev/Prod pills
 continue to control file generation rather than workload deployment.
 
-The managed application database has a dedicated inspector shared by the RDS resource and
-local Postgres node. Identity and description lead into Development/Production implementations, the required
-VPC home and connection paths. Group production capacity, availability, connections and
-maintenance into disclosures, followed by caller pool defaults, deployment overrides and
-supporting ownership details. Explain independent data and shared schema without implying
-local replication or live health. Placement uses a separate coordinated source review for
-the database and its consumers, with no public or unplaced option. Existing RDS moves need
-migration/cutover planning and separate deployment; routine policy toggles never perform it.
+The **Application database** node opens the managed database inspector. Identity and
+description lead into Development and Production implementations, the required VPC home
+and connection paths. Group production capacity, availability, connections and maintenance
+into disclosures, followed by caller pool defaults, deployment overrides and ownership
+details. **Infrastructure → Inspect database stack** opens the RDS stack inspector.
+Explain independent data and shared schema without implying local replication or live health.
+Placement uses a coordinated source review for the database and its consumers, with no
+public or unplaced option. Existing RDS moves require cutover planning and a separate deployment.
 
 For workloads, Implementation stays in the header. One **Settings** disclosure begins
 with Deploy, its condition and required-input controls, followed by **HTTP routing and access**,

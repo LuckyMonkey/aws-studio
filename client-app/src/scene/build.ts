@@ -1,5 +1,6 @@
 import { displayName } from "../naming";
 import { gatewaysOf } from "../../shared/gateways";
+import { APPLICATION_DATABASE_TITLE, managedDatabaseTopology } from "../../shared/managed-database";
 import { drawnAs } from "../drawn-as";
 import type { Diagnostic, Lanes, Mode, ModeModel, ModelResource, ModelTarget, NetworkModel, TargetKind } from "../../shared/model";
 import { edgeCategory, ROLE_LABEL } from "../lookup";
@@ -245,9 +246,10 @@ function networkCaptions(network: NetworkModel | undefined) {
   };
 }
 
-function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSpec[]; compute: IslandSpec[]; catalog: IslandSpec[] } {
+function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
   const mode = model.mode;
   const standIns = drawnAs(model);
+  const database = managedDatabaseTopology(model);
   const resourceIndex = new Map(model.resources.map(resource => [resource.id, resource]));
   const managed = (id: string) => isFrameworkManaged(model, id);
   const catalogItem = (resource: ModelResource) => resourceItem(resource, mode, managed(resource.id), options.resourceAvailability?.[resource.id], resourceIndex);
@@ -265,12 +267,34 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
   const agents: Item[] = [];
   const workflows: Item[] = [];
   for (const resource of model.resources) {
-    if (resource.kind === "member" && resource.networkId && resource.networkPlacement) {
+    if (resource.kind === "member" && resource.networkId && resource.networkPlacement && resource.id !== database?.declaration.resource) {
       byVpc.get(resource.networkId!)?.[resource.networkPlacement].push({ ...catalogItem(resource), ...(resource.frameworkManaged === "database" ? { label: "RDS database", kindLabel: `${managed(resource.id) ? "Framework-managed " : ""}Amazon RDS, stacks.${resource.path.join(".")}` } : {}) });
     }
   }
-  // The local database stands beside RDS, as its development counterpart: workloads bind to one or the other.
-  const localServices = model.localServices ?? [];
+  if (database) {
+    const { id, declaration, local, writer, stack, collapseStack } = database;
+    const otherModel = options.layoutModels?.find(item => item.mode !== mode);
+    const otherDatabase = otherModel && managedDatabaseTopology(otherModel);
+    const matchingDatabase = otherDatabase?.id === id ? otherDatabase : undefined;
+    const prodWriter = otherModel?.mode === "prod" ? matchingDatabase?.writer : writer;
+    const devLocal = otherModel?.mode === "dev" ? matchingDatabase?.local : local;
+    const availability = {
+      dev: !!devLocal && (devLocal.enabled || !otherModel && mode === "prod"),
+      prod: (otherModel?.mode !== "prod" || !!matchingDatabase) &&
+        (options.resourceAvailability?.[declaration.resource]?.prod ?? (!!prodWriter && !prodWriter.absent)),
+    };
+    const issues = [writer, collapseStack ? stack : undefined].flatMap(resource => resource ? resourceIssues(resource, resourceIndex.values()) : []);
+    byVpc.get(declaration.networkId)?.[declaration.subnet].push({
+      id, entity: "database", icon: "database", label: APPLICATION_DATABASE_TITLE, kindLabel: "PostgreSQL database",
+      ...(managed(id) ? { roleIcon: "managed", frameworkManaged: true } : {}),
+      ...(issues.length ? { issues } : {}), badge: availabilityBadge(availability),
+      presence: availability[mode] ? "built" : availability[mode === "dev" ? "prod" : "dev"] ? "other" : "nowhere",
+      presenceText: mode === "dev"
+        ? availability.dev ? "Development uses local PostgreSQL in Docker Compose." : "Local PostgreSQL is unavailable in Development."
+        : availability.prod ? `Production uses Amazon RDS in the ${declaration.subnet} subnet.` : "Amazon RDS is unavailable in Production.",
+    });
+  }
+  const localServices = (model.localServices ?? []).filter(service => service.id !== database?.local?.id);
   byVpc.get(model.databaseNetworkId ?? "")?.isolated.push(...localServices.map((service): Item => ({
     id: service.id, entity: "local", icon: "postgres", label: service.title,
     kindLabel: "Compose database", ...(managed(service.id) ? { roleIcon: "managed" as const, frameworkManaged: true as const } : {}), badge: "dev", presence: service.enabled ? "built" : "other",
@@ -286,7 +310,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
     else if (target.role === "webSocket" || target.role === "webSocketAuthorizer") lambdaGroups[1]!.push(item);
     else lambdaGroups[0]!.push(item);
   }
-  const computeIslands: IslandSpec[] = [
+  const compute: IslandSpec[] = [
     {
       id: "island:lambda", title: "Serverless compute", region: "compute",
       caption: ["HTTP, WebSocket, event and AgentCore tool functions. VPC-attached functions remain on their subnet terraces.", "A tool inherits the deployment lanes of the gateways that expose it."],
@@ -356,7 +380,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
         {
           id: `band:vpc:${network.id}:isolated`,
           title: "Isolated subnet",
-          caption: [...captions.isolated, ...(network.id === model.databaseNetworkId && localServices.length ? ["Local PostgreSQL stands beside RDS as its development counterpart. It runs in Compose on your machine, not in AWS."] : [])],
+          caption: [...captions.isolated, ...(network.id === model.databaseNetworkId && localServices.length ? ["Local PostgreSQL runs in Compose on your machine during development."] : [])],
           h: VPC_HEIGHT,
           groups: [vpc.isolated],
         },
@@ -378,8 +402,6 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
       bands: [{ id: "band:orchestration", title: "Workflows", caption: [], h: 4, groups: [workflows] }],
     },
   ];
-  const compute = computeIslands.filter((island) => island.region === "network" || island.bands.some((band) => band.groups.some((group) => group.length > 0)));
-
   // Catalog stacks share an island; their public fields stay in the inspector.
   // An input group is one building too: its entries fold into it, and its connections leave from it.
   const groupItem = (group: ModelResource): Item => {
@@ -396,7 +418,8 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
   const deploymentFiles: Item[] = [];
   const clientEnvironment: Item[] = [];
   for (const resource of model.resources) {
-    if (resource.parent || standIns[resource.id]?.startsWith("gateway:") || resource.deploymentFile && standIns[resource.id]) continue;
+    const representative = standIns[resource.id];
+    if (resource.parent || representative && (representative === database?.id || representative.startsWith("gateway:") || resource.deploymentFile)) continue;
     if (resource.clientEnvironment) {
       clientEnvironment.push({ ...catalogItem(resource), presenceText: "Application environment file. Variables mapped from input parameters and stack outputs. Select to inspect the mappings." });
     } else if (resource.deploymentFiles) {
@@ -435,7 +458,8 @@ function islandSpecs(model: ModeModel, options: SceneOptions): { entry: IslandSp
   if (clientEnvironment.length) catalog.push({ id: CLIENT_ENVIRONMENT_ISLAND, title: "Client environment files", region: "catalog", group: "configuration",
     caption: ["The client app's variables, generated into client-app/.env.development.local and .env.production.local from input parameters and public stack outputs. Select an entry to inspect the mappings."],
     bands: [{ id: "band:client-environment", title: "Client environment files", caption: [], h: 1, groups: [clientEnvironment] }] });
-  return { entry, compute, catalog };
+  return [...entry, ...compute, ...catalog].filter((island) =>
+    island.bands.some((band) => (band.props?.length ?? 0) > 0 || band.groups.some((group) => group.length > 0)));
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +543,8 @@ export function packSubnets(counts: readonly { readonly items: number; readonly 
 /**
  * A VPC's subnets stand side by side at one shared depth (`packSubnets`). In each,
  * workloads fill rows from the back and fixtures fill rows from the front, gateways
- * first; a short row is centred in its subnet.
+ * first. A short row is centred by whole columns, so every workload and fixture
+ * stays on the subnet's column lines rather than staggering between them.
  */
 function measureSubnets(spec: IslandSpec): Footprint {
   const bands = spec.bands.map((band) => ({ items: band.groups.flat(), props: band.props ?? [] }));
@@ -532,7 +557,7 @@ function measureSubnets(spec: IslandSpec): Footprint {
     const width = columns[bandIndex]!;
     const across = (index: number, count: number) => {
       const short = Math.min(width, count - Math.floor(index / width) * width);
-      return x + 1 + Math.floor((width - short) * STEP / 2) + (index % width) * STEP;
+      return x + 1 + (Math.floor((width - short) / 2) + index % width) * STEP;
     };
     band.items.forEach((item, index) => placed.push({ item, band: bandIndex,
       lx: across(index, band.items.length), ly: 1 + Math.floor(index / width) * STEP }));
@@ -566,10 +591,9 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
 
   // The row packer places measured islands in the screen-aligned frame
   // (sx = gx - gy, sy = gx + gy); only this final step maps them to grid cells.
-  const all = [...specs.entry, ...specs.compute, ...specs.catalog];
-  const specsById = new Map(all.map((spec) => [spec.id, spec]));
-  const measuredSpecs = new Map(all.map((spec) => [spec.id, measure(spec)]));
-  const footprints = all.map((spec) => {
+  const specsById = new Map(specs.map((spec) => [spec.id, spec]));
+  const measuredSpecs = new Map(specs.map((spec) => [spec.id, measure(spec)]));
+  const footprints = specs.map((spec) => {
     const measured = measuredSpecs.get(spec.id)!;
     const width = measured.width + 2, length = measured.length + 2;
     let inset = 0;
@@ -591,7 +615,7 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
       ground: { width, length, inset, top, base, ...(spec.region === "network" ? { frame: 1 } : {}) } };
   });
   const insets = new Map(footprints.map((footprint) => [footprint.id, footprint.inset]));
-  const anchors: LayoutAnchor[] = all.flatMap((spec) => {
+  const anchors: LayoutAnchor[] = specs.flatMap((spec) => {
     const footprint = measuredSpecs.get(spec.id)!, length = footprint.length + 2, inset = insets.get(spec.id)!;
     return footprint.placed.map(({ item, lx, ly, band }) => {
       const p = project({ x: length / 2 + inset + 1 + lx, y: -length / 2 + 1 + ly, h: spec.bands[band]!.h });
@@ -600,7 +624,12 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
     });
   });
   const members = drawnAs(model);
-  const graph = extractLayoutGraph(anchors, topologyEdges(options.layoutModels ?? [model]), members);
+  const connections = aggregateConnections(model, options.layoutModels);
+  // Local and AWS versions are one map relationship and exert one layout weight.
+  const duplicateDatabaseBindings = new Set(connections.flatMap(connection => connection.edge.relation === "database"
+    ? connection.members.flatMap(member => member.sourceIds?.slice(1) ?? []) : []));
+  const layoutEdges = topologyEdges(options.layoutModels ?? [model]).filter(edge => !duplicateDatabaseBindings.has(edge.id));
+  const graph = extractLayoutGraph(anchors, layoutEdges, members);
   const layout = optimizeLayout(footprints, graph, options.layoutSettings);
   const { positions } = layout;
   for (const position of positions) {
@@ -617,8 +646,6 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
 
   function placeIsland(footprint: Footprint, gx0: number, gy0: number): void {
     const spec = footprint.spec;
-    const allDisabled = footprint.placed.length > 0 && footprint.placed.every(({ item }) => item.presence !== "built" && item.presence !== "present");
-    const ghost = spec.region === "network" ? spec.ghost : spec.ghost ?? (allDisabled ? "disabled" : undefined);
     // The lattice, with a one-cell rim around it.
     const islandWidth = footprint.width + 2;
     const islandLength = footprint.length + 2;
@@ -668,7 +695,7 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
       const owned = isFrameworkManaged(model, prop.id);
       const roleIcon = prop.roleIcon ?? (owned ? "managed" as const : undefined);
       const ownership = { ...(roleIcon ? { roleIcon } : {}), ...(owned ? { frameworkManaged: true as const } : {}) };
-      props.push({ ...prop, ...ownership, presence: spec.propPresence ?? (ghost ? "other" : "built"), gx, gy, h, geometry: iconShape(anchor.x, anchor.y, ownership) });
+      props.push({ ...prop, ...ownership, presence: spec.propPresence ?? "built", gx, gy, h, geometry: iconShape(anchor.x, anchor.y, ownership) });
     }
     const heights = spec.bands.map((band) => band.h);
     islands.push({
@@ -676,7 +703,7 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
       title: spec.title,
       region: spec.region,
       caption: spec.caption,
-      ...(ghost ? { ghost } : {}),
+      ...(spec.ghost ? { ghost: spec.ghost } : {}),
       gx0,
       gy0,
       gx1: gx0 + islandWidth - 1,
@@ -704,7 +731,7 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
   const representatives = drawnAs(model);
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const resourceById = new Map(model.resources.map((resource) => [resource.id, resource]));
-  const edges = aggregateConnections(model, options.layoutModels)
+  const edges = connections
     .filter((edge) => ids.has(edge.from) && ids.has(edge.to))
     .map((edge) => ({ ...edge, category: edgeCategory(edge.edge) }))
     .map((edge): SceneEdge => ({ ...edge, style: connectionStyle(edge.edge, edge.category, nodeById.get(edge.from), resourceById.get(edge.edge.to)) }));

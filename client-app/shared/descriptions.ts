@@ -24,6 +24,7 @@ export function connectionDescriptionId(edge: ModelEdge): string {
 export function descriptionEntityIds(models: readonly ModeModel[]): ReadonlySet<string> {
   return new Set([...ISLAND_IDS, "gateway:http", "gateway:websocket", ...models.flatMap((model) => [
     ...(model.gateways ?? []).map(gateway => gateway.id),
+    ...(model.managedDatabase ? [`database:${model.managedDatabase.id}`] : []),
     ...model.targets.map((target) => target.ref), ...model.routes.map((route) => route.id),
     ...model.resources.map((resource) => resource.id), ...(model.localServices ?? []).map((service) => service.id),
     ...model.edges.map(connectionDescriptionId),

@@ -1,5 +1,6 @@
 import type { ModeModel } from "../shared/model";
 import { gatewaysOf } from "../shared/gateways";
+import { managedDatabaseTopology } from "../shared/managed-database";
 import { inputGroupOf } from "./input-groups";
 
 /** The one mapping shared by layout, links, selection, search and filtering. */
@@ -21,6 +22,15 @@ export function drawnAs(model: ModeModel): Readonly<Record<string, string>> {
     const group = inputGroupOf(resource, resources);
     if (group) representatives[resource.id] = group.id;
   }
+  const database = managedDatabaseTopology(model);
+  if (database?.collapseStack && database.stack && database.stackSelection) {
+    representatives[database.stack.id] = database.id;
+    representatives[database.stackSelection] = database.id;
+  }
   for (const resource of model.resources) if (resource.kind === "member" && resource.parent && !(resource.networkId && resource.networkPlacement)) representatives[resource.id] = representatives[resource.parent] ?? resource.parent;
+  if (database) {
+    representatives[database.declaration.resource] = database.id;
+    if (database.local) representatives[database.local.id] = database.id;
+  }
   return representatives;
 }

@@ -592,6 +592,25 @@ function resolve(
       ),
     };
   }
+  const database = index.managedDatabase;
+  if (database?.id === id) {
+    const development = model.mode === "dev";
+    const backend = development ? database.local?.id : database.writer?.id;
+    return {
+      kind: "resource",
+      name: titleOf(index, id),
+      present: development ? !!database.local?.enabled : !!database.writer && !database.writer.absent,
+      declared: {
+        kind: "application-database",
+        engine: database.declaration.engine,
+        backend,
+        runtime: development ? "compose" : "rds",
+        networkId: database.declaration.networkId,
+        subnet: database.declaration.subnet,
+      },
+      edges: backend ? index.edges.get(backend) : undefined,
+    };
+  }
   const local = index.localServices.get(id);
   if (local)
     return {

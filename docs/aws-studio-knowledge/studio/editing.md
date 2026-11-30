@@ -343,9 +343,8 @@ policies and creation forms; toggling stages the owning draft and never applies 
 VPC inspectors contain only network settings and membership, not global workload defaults.
 `SharedDefaults.tsx` presents Lambda and container family defaults in Serverless compute's
 Service type selector, with tool defaults also in Agents. APIs lists gateways without
-workload defaults. Database caller
-pool defaults live in Application PostgreSQL's Connection pool defaults and still edit `defaults.database`,
-independently of the server policy declaration. See the
+workload defaults. The Application database inspector's Connection pool defaults edit
+`defaults.database` independently of the server policy declaration. See the
 [inspector conventions](../../framework-studio/inspector-design.md).
 
 Resource-inspector disclosures start closed on a fresh visit. Workload Permissions

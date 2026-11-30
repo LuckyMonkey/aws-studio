@@ -182,10 +182,17 @@ test("permission connections show generated principal and scope while local data
   ui.cleanup();
   const local = response.snapshot.models.dev.edges.find(edge => edge.relation === "database" && edge.to === "local:postgres")!;
   await mount(true, local.id);
-  assert.ok(ui.screen.getByRole("heading", { name: "Connects to database" }), "the To row names Local PostgreSQL");
-  ui.fireEvent.click(ui.screen.getByText("Permissions", { selector: "[data-slot=\"connection-authorization\"] > summary" }));
-  assert.ok(ui.screen.getAllByText("Local connection").length, "an exception keeps its label");
-  assert.equal(ui.screen.queryByText("rds-db:connect"), null);
+  assert.ok(ui.screen.getByRole("heading", { name: "Connects to: Application database" }));
+  const header = document.querySelector<HTMLElement>("[data-slot=connection-header]")!;
+  assert.ok(ui.within(header).getByRole("button", { name: "Database: Application database" }));
+  const member = document.querySelector<HTMLElement>("[data-slot=connection-map-member]")!;
+  ui.fireEvent.click(member.querySelector("summary")!);
+  const evidence = [...member.querySelectorAll<HTMLElement>("[data-slot=connection-source-environment]")];
+  assert.deepEqual(evidence.map(section => section.querySelector("h3")?.textContent), ["Development", "Production"]);
+  const development = ui.within(evidence[0]!);
+  ui.fireEvent.click(development.getByText("Permissions", { selector: "[data-slot=\"connection-authorization\"] > summary" }));
+  assert.ok(development.getAllByText("Local connection").length, "an exception keeps its label");
+  assert.equal(development.queryByText("rds-db:connect"), null);
   ui.cleanup();
   const agent = response.snapshot.models.dev.targets.find(target => target.kind === "agent")!;
   await mount(true, agent.ref);
@@ -1165,18 +1172,13 @@ test("connection filter pills hide background wires and preserve selected resour
   assert.ok(pickablePoint(), "toggling a category back on restores its wires");
 });
 
-test("resource structure is available during inspection and hidden again when selection clears", async () => {
+test("the former RDS stack selection opens the database without an implementation wire", async () => {
   await mount(true, "resource:rds"); await draw();
   assert.equal(ui.screen.queryByRole("button", { name: "Resource structure" }), null);
+  assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
   const scene = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models) });
-  const edge = scene.edges.find(edge => edge.edge.relation === "contains" && edge.from === "resource:rds")!;
-  assert.ok(edge);
-  const state = (dom.window as unknown as { __studioLandscape: { camera(): Camera; viewport(): Viewport; pickAt(x: number, y: number): { id: string } | undefined } }).__studioLandscape;
-  const pickable = () => scene.routes[edge.id]!.points.map(point => worldToScreen(state.camera(), state.viewport(), point)).some(point => state.pickAt(point.x, point.y)?.id === edge.id);
-  assert.ok(pickable(), "selecting the stack reveals its database relationship");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Close panel" })); await draw();
-  await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Selection").textContent, "none"));
-  assert.equal(pickable(), false, "structural links do not clutter or intercept the overview");
+  assert.equal(scene.representatives["resource:rds"], "database:application");
+  assert.ok(scene.edges.every(edge => edge.from !== "resource:rds" && edge.to !== "resource:rds"));
 });
 
 test("the real renderer filters background categories without hiding inspected connections", () => {
@@ -1860,8 +1862,8 @@ test("an environment that does not deploy the item keeps its pill, dark", async 
 
 test("hovering a framework-managed resource labels it, and an undescribed node asks for a description", async () => {
   await mount();
-  const card = await hoverOver("resource:rds");
-  assert.deepEqual(visibleTags(card), [["off", "Dev"], ["prod", "Prod"]]);
+  const card = await hoverOver("database:application");
+  assert.deepEqual(visibleTags(card), [["dev", "Dev"], ["prod", "Prod"]]);
   assert.equal(card.querySelector("[data-resource-status=\"managed\"]")?.textContent, "Framework managed");
   const unused = await hoverOver("resource:referenceExamples");
   assert.deepEqual(visibleTags(unused), [["off", "Dev"], ["off", "Prod"]], "both go dark");
@@ -2161,8 +2163,14 @@ test("distant captions and deployment tags fade together, reverse continuously a
 
 test("every connection shares opacity and thickness across provenance, relationship types, environments and zoom", () => {
   const provenance = new Set<string>(), categories = new Set<string>(), relations = new Set<string>();
-  for (const mode of ["dev", "prod"] as const) {
-    const source = buildScene(response.snapshot.models[mode], { layoutModels: Object.values(response.snapshot.models) });
+  // A developer-owned database stack retains its structural connection on the map.
+  const modes = ["dev", "prod"] as const;
+  const layoutModels = modes.map(mode => ({ ...response.snapshot.models[mode], ownership: {
+    ...response.snapshot.models[mode].ownership, "resource:rds": { managedBy: "developer", basis: "declared" } as const,
+  } }));
+  for (const model of layoutModels) {
+    const { mode } = model;
+    const source = buildScene(model, { layoutModels });
     const nodes = new Map(source.nodes.map(node => [node.id, node]));
     const renderer = new SceneRenderer(document.createElement("canvas"));
     for (const edge of source.edges) {

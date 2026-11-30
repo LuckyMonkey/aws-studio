@@ -244,6 +244,15 @@ function entityHoverFacts(node: Pick<SceneNode, "entity" | "id">, indexes: Model
       }), managed);
     case "resource":
       return combine(eachMode((mode) => resourceWhere(indexes[mode].resources.get(node.id), indexes[mode], mode)), managed);
+    case "database":
+      return combine(eachMode((mode) => {
+        const database = indexes[mode].managedDatabase;
+        if (database?.id !== node.id) return { reason: NOT_DEPLOYED };
+        if (mode === "prod") return database.writer && !database.writer.absent
+          ? { where: `Amazon RDS · ${database.declaration.subnet} subnet` }
+          : { reason: NOT_DEPLOYED };
+        return database.local?.enabled ? { where: "Your machine · Docker Compose" } : { reason: "Local PostgreSQL is unavailable" };
+      }), managed);
     case "local":
       return combine(eachMode((mode) => {
         const service = indexes[mode].localServices.get(node.id);

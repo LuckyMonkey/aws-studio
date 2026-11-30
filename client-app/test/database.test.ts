@@ -295,7 +295,8 @@ test("local execution connects to PostgreSQL; production retains its RDS binding
   assert.ok(!prod.edges.some((edge) => edge.to === "local:postgres"));
   for (const model of [dev, prod]) {
     const scene = buildScene(model);
-    assert.equal(scene.nodes.find((node) => node.id === "local:postgres")?.presence, model.mode === "dev" ? "built" : "other");
+    assert.equal(scene.nodes.find((node) => node.id === "database:application")?.presence, "built");
+    assert.equal(scene.representatives["local:postgres"], "database:application");
     assert.equal(scene.islands.some((island) => island.id === "island:local"), false, "the local database has no island of its own");
   }
   assert.deepEqual(withLocalDatabases(dev, dev.localServices!).edges, dev.edges, "stale model reprojection keeps stable edge ids");

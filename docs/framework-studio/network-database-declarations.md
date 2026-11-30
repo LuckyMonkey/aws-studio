@@ -57,11 +57,14 @@ The VPC Inspector reviews settings and removal. Removal requires no workload, da
 or native source references and removes the module, registry import and descriptions;
 undo restores exact source. Referenced or custom modules receive a corrective refusal.
 
-The RDS building and local PostgreSQL node open the dedicated **Application PostgreSQL**
-inspector. The owning stack and **Database → Configure PostgreSQL** link there too.
-Development and production cards explain the shared schema and independent data. The
-inspector shows application writer/Proxy, direct migration and opt-in reader paths,
-declared consumers and per-process pool limits. Local persistence remains owned by Compose.
+The map shows one **Application database** node for the declaration. It opens the
+inspector in either mode, as does **Database → Configure PostgreSQL**. Existing map
+links for the RDS stack, RDS writer and local PostgreSQL open the same inspector.
+Development shows Compose PostgreSQL and Production shows Amazon RDS. They share a
+schema and hold independent data. **Infrastructure → Inspect database stack** opens
+the owning RDS stack details, including its CloudFormation outputs. The inspector shows
+application writer/Proxy, direct migration and opt-in reader paths, declared consumers
+and per-process pool limits. Compose owns local persistence.
 Capacity, availability/backups, Proxy/connections, maintenance/logs and caller pool defaults
 have separate disclosures. Deployment override entries are linked by name without values;
 the policy preview is a declaration preview, not a live database or final synth result.

@@ -84,6 +84,10 @@ Database IAM is `rds-db:connect` for `app_user`; its local PostgreSQL derivative
 writer access. A development replay Lambda only captures events: its handler's database edge
 targets local PostgreSQL, while its native RDS edge and IAM grant belong to production.
 Readiness checks do not treat that development capture function as an RDS caller.
+The map draws one **Application database** node for a managed declaration in both modes.
+Database access edges point to that node while retaining their mode-specific permissions
+and source evidence. The inspector's **Infrastructure** section links to the owning RDS
+stack details.
 Typed secret ARN delivery grants the workload role; container startup injection
 uses the ECS execution role. Pull event arrows and IAM principal direction are independent.
 Target permission lists group enriched edges once per projection, in source edge order.

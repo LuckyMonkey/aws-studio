@@ -1,5 +1,29 @@
 import { databaseSettingsProblem, resolveDatabaseSettings, type DatabaseSettings, type DatabaseSettingsInput } from "aws-studio/config/database";
+import { isFrameworkManaged } from "./framework-management";
 import type { ModeModel } from "./model";
+
+export const APPLICATION_DATABASE_TITLE = "Application database";
+
+/** The declaration and its physical implementations, under their original inspection identities. */
+export function managedDatabaseTopology(model: ModeModel) {
+  const declaration = model.managedDatabase;
+  if (!declaration) return undefined;
+  const writer = model.resources.find(resource => resource.id === declaration.resource);
+  const parent = writer?.parent ?? declaration.resource.slice(0, declaration.resource.lastIndexOf("."));
+  const stack = model.resources.find(resource => resource.kind === "stack" && resource.id === parent);
+  const local = model.localServices?.find(service => service.id === "local:postgres");
+  return {
+    id: `database:${declaration.id}`,
+    declaration,
+    writer,
+    stack,
+    stackSelection: stack && `infrastructure:${stack.id.slice("resource:".length)}`,
+    local,
+    collapseStack: !!stack && isFrameworkManaged(model, stack.id),
+  };
+}
+
+export type ManagedDatabaseTopology = NonNullable<ReturnType<typeof managedDatabaseTopology>>;
 
 export interface DatabaseConsumer {
   readonly target: string;

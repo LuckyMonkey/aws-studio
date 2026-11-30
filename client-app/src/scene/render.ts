@@ -593,7 +593,7 @@ export class SceneRenderer {
       this.opacity = searchOpacity(state.focus, "islands", slab.island.id);
       context.fillStyle = this.look.shadow.color;
       shadow.forEach((layer, index) => {
-        context.globalAlpha = this.opacity * this.look.shadow.strength * (GRAPHITE.shadow.layers[index]!.alpha * (slab.island.ghost === "blueprint" ? DECK.shadow : slab.island.ghost ? 0.3 : 1));
+        context.globalAlpha = this.opacity * this.look.shadow.strength * GRAPHITE.shadow.layers[index]!.alpha * (slab.island.ghost === "blueprint" ? DECK.shadow : 1);
         context.fill(layer);
       });
     }
@@ -664,17 +664,15 @@ export class SceneRenderer {
     const context = this.context;
     context.globalAlpha = this.opacity;
     const pixel = this.pixel;
-    const ghost = island.slab.island.ghost;
     const trim = band.line;
     const { slab } = this.look;
     context.lineJoin = "round";
     context.lineCap = "round";
     context.lineWidth = pixel;
-    if (ghost === "blueprint") {
+    if (island.slab.island.ghost === "blueprint") {
       this.drawDeckBand(island, band, focus);
       return;
     }
-    context.globalAlpha = this.opacity * (ghost ? 0.3 : 1);
     context.fillStyle = band.topFill;
     context.fill(band.top);
     context.save();
@@ -703,21 +701,13 @@ export class SceneRenderer {
     context.strokeStyle = rgba(trim, slab.feet * focus);
     context.stroke(band.feet);
     if (band.front) {
-      if (ghost) {
-        context.setLineDash([4 * pixel, 4 * pixel]);
-        context.strokeStyle = rgba(trim, 0.5);
+      for (const pass of slab.glow) {
+        context.strokeStyle = rgba(trim, pass.alpha * focus);
+        context.lineWidth = pass.width * pixel;
         context.stroke(band.front);
-        context.setLineDash([]);
-      } else {
-        for (const pass of slab.glow) {
-          context.strokeStyle = rgba(trim, pass.alpha * focus);
-          context.lineWidth = pass.width * pixel;
-          context.stroke(band.front);
-        }
       }
     }
     context.globalCompositeOperation = "source-over";
-    context.globalAlpha = this.opacity;
     context.lineWidth = pixel;
   }
 

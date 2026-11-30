@@ -68,6 +68,7 @@ export function ResourceHoverContent({ resource, onInspect }: {
       showLocations={
         node?.entity === "target" ||
         node?.entity === "route" ||
+        node?.entity === "database" ||
         node?.entity === "local" ||
         node?.entity === "gateway"
       }

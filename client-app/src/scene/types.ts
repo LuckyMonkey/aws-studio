@@ -51,8 +51,8 @@ export interface Island {
   readonly title: string;
   readonly region: Region;
   readonly caption: readonly string[];
-  /** Drawn faded: an unbuilt network, or an island with no enabled nodes. */
-  readonly ghost?: "absent" | "blueprint" | "disabled";
+  /** A development VPC uses an opaque deck with dashed edges. */
+  readonly ghost?: "blueprint";
   readonly gx0: number;
   readonly gy0: number;
   readonly gx1: number;
@@ -72,7 +72,7 @@ export interface SceneNode {
   readonly icon: IconKey;
   readonly roleIcon?: IconKey;
   readonly id: string;
-  readonly entity: "gateway" | "route" | "target" | "resource" | "local";
+  readonly entity: "gateway" | "route" | "target" | "resource" | "local" | "database";
   readonly gx: number;
   readonly gy: number;
   readonly h: number;

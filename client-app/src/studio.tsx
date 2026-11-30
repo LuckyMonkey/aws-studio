@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
 import { sourceHeld, type SnapshotResponse } from "../shared/api";
+import { managedDatabaseTopology } from "../shared/managed-database";
 import type { Mode, ModeModel, Snapshot } from "../shared/model";
 import { api } from "./api";
 import { useLiveUpdates, snapshotQueryKey, type LiveState } from "./snapshot";
@@ -61,9 +62,27 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
   const query = useQueryClient();
   const [created, setCreated] = useState<{ id: string; revision: string }>();
   const [mode, setMode] = useState<Mode>("dev");
+  const databaseAliases = useMemo(() => {
+    const aliases = new Map<string, string>();
+    const models = response.snapshot.models;
+    const current = managedDatabaseTopology(models[mode]);
+    if (!current) return aliases;
+    const other = managedDatabaseTopology(models[mode === "dev" ? "prod" : "dev"]);
+    for (const database of [other, current]) {
+      if (database?.id !== current.id) continue;
+      aliases.set(database.declaration.resource, database.id);
+      if (database.local) aliases.set(database.local.id, database.id);
+      if (database.stack) {
+        if (database.collapseStack) aliases.set(database.stack.id, database.id);
+        else aliases.delete(database.stack.id);
+      }
+    }
+    return aliases;
+  }, [mode, response.snapshot.models]);
+  const resolveSelection = (id: string | undefined) => id === undefined ? id : databaseAliases.get(id) ?? id;
   const aws = useAwsProfileSelection(response.snapshot.repositoryRoot);
   const { toasts, toast, dismissToast } = useToasts();
-  const [draft] = useState(() => new InspectorDraft(response.snapshot, props.selected, mode, {
+  const [draft] = useState(() => new InspectorDraft(response.snapshot, resolveSelection(props.selected), mode, {
     planBatch: api.planBatch, applyBatch: api.applyBatch,
     inputPlan: api.inputPlan, inputApply: api.inputApply,
     snapshot: async () => { const next = await api.snapshot(); query.setQueryData(snapshotQueryKey, next); return next.snapshot; },
@@ -80,7 +99,7 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
   }
   const entityAliases = lastRemap.current;
   const namingRevision = draftState.applied?.names ? draftState.applied.revision : undefined;
-  const selected = historySelections.current.selection(historyKey, routedSelection);
+  const selected = resolveSelection(historySelections.current.selection(historyKey, routedSelection));
   useLayoutEffect(() => {
     if (selected !== routedSelection) void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, select: selected }), replace: true });
   }, [selected, routedSelection, navigate]);
@@ -139,7 +158,8 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
       if (next !== draftState.mode) draft.requestNavigation(() => { setMode(next); onAccepted?.(); });
       else onAccepted?.();
     },
-    model, index, selected: draftState.selected, select: inspection.select, inspect: inspection.inspect,
+    model, index, selected: draftState.selected,
+    select: id => inspection.select(resolveSelection(id)), inspect: (id, focus) => inspection.inspect(databaseAliases.get(id) ?? id, focus),
     inspectorNavigation: inspection.navigation, live, toast, toasts, dismissToast, draft, draftState, applyDraft, created: draftState.applied?.names ? undefined : created, entityAliases, namingRevision,
   }}>{props.children}</StudioContext.Provider>;
 }

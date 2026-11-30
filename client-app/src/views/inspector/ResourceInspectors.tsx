@@ -243,7 +243,7 @@ export function ResourceView(props: { readonly resource: ModelResource }) {
         <InspectorSection title="Application database">
           <button
             className={buttonClasses({ variant: "neutral" })}
-            onClick={() => select(model.managedDatabase!.resource)}
+            onClick={() => select(`database:${model.managedDatabase!.id}`)}
           >
             Configure application PostgreSQL
           </button>

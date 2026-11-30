@@ -30,6 +30,7 @@ export function searchScene(scene: Scene, model: ModeModel, query: string): Sear
   const targets = new Map(model.targets.map((target) => [target.ref, target]));
   const routes = new Map(model.routes.map((route) => [route.id, route]));
   const resources = new Map(model.resources.map((resource) => [resource.id, resource]));
+  const localServices = new Map((model.localServices ?? []).map((service) => [service.id, service]));
   const resourceText = (id: string) => {
     const resource = resources.get(id);
     return resource ? [namesOf(model)[id], resource.id, resource.path, resource.kind, resource.fromEnv, resource.typeText, resource.stackClass, resource.stackOutputs?.map((output) => [output.name, output.envName]), resource.deploymentFile?.path, resource.deploymentFile?.entries.map((entry) => entry.name), resource.clientEnvironment?.entries.map((entry) => [entry.name, entry.expression, ...entry.sources.map((source) => source.label)])] : [];
@@ -44,8 +45,12 @@ export function searchScene(scene: Scene, model: ModeModel, query: string): Sear
       route && [route.path, route.browserPath, route.target], resourceText(node.id),
     )) nodes.add(node.id);
   }
-  // Stack fields are represented by their owning stack on the map.
-  for (const [id, representative] of Object.entries(scene.representatives)) if (matches(resourceText(id), routes.get(id)?.path, routes.get(id)?.browserPath, routes.get(id)?.target)) nodes.add(representative);
+  // Search also finds the map representative for physical resources.
+  for (const [id, representative] of Object.entries(scene.representatives)) {
+    const local = localServices.get(id);
+    if (matches(resourceText(id), routes.get(id)?.path, routes.get(id)?.browserPath, routes.get(id)?.target,
+      local && [local.id, local.title, local.image, "Compose"])) nodes.add(representative);
+  }
   for (const prop of scene.props) {
     const island = scene.islands.find((island) => island.bands.some((band) => prop.serves.includes(band.id)));
     if (island && (wholeIslands.has(island.id) || prop.serves.some((band) => bands.has(band)) || matches(prop.id, prop.label, prop.caption, prop.icon, prop.roleIcon))) {
@@ -64,8 +69,11 @@ export function tagSceneMatches(scene: Scene, model: ModeModel, key: string, val
   const matches = (id: string) => matchesTagFilter(model, id, key, value, index);
   const nodes = new Set<string>(), props = new Set<string>(), islands = new Set<string>();
   for (const node of scene.nodes) if (matches(node.id)) { nodes.add(node.id); islands.add(node.island); }
-  for (const [id, representative] of Object.entries(scene.representatives)) if (matches(id)) {
-    nodes.add(representative); const node = nodeById.get(representative); if (node) islands.add(node.island);
+  for (const [id, representative] of Object.entries(scene.representatives)) {
+    if (representative === index.managedDatabase?.id && (value === null || !(index.resources.has(id) && !index.resources.get(id)!.absent || index.localServices.get(id)?.enabled))) continue;
+    if (matches(id)) {
+      nodes.add(representative); const node = nodeById.get(representative); if (node) islands.add(node.island);
+    }
   }
   for (const island of scene.islands) if (island.region === "network" && matches(island.id)) {
     islands.add(island.id); for (const prop of scene.props) if (prop.serves.some(band => island.bands.some(item => item.id === band))) props.add(prop.id);

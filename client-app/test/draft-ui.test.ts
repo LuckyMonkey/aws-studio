@@ -525,14 +525,15 @@ test("node descriptions stage with workload settings, review, save and reload in
 
 test("all selectable item kinds lead with their authored description, then tags where they have them", async () => {
   const model = baseline.models.dev;
+  const database = `database:${model.managedDatabase!.id}`;
   // A lone connection keeps its edge's id; a bundle's rows place their descriptions inside each row.
   const edge = model.edges.find(edge => aggregateConnections(model, Object.values(baseline.models)).some(group => group.id === edge.id))!;
-  for (const id of [target, "route:http:/graphql", "gateway:http", "resource:cognito", "resource:cognito.userPool", "resource:openaiApiKey", "framework-stack:DevLambdaReplayStack", "envfile:dev", model.resources.find(resource => resource.clientEnvironment)!.id, model.managedDatabase!.resource, "local:postgres", "island:lambda", "island:vpc:application", "prop:vpc:application:endpoint:s3", edge.id]) {
+  for (const id of [target, "route:http:/graphql", "gateway:http", "resource:cognito", "resource:cognito.userPool", "resource:openaiApiKey", "framework-stack:DevLambdaReplayStack", "envfile:dev", model.resources.find(resource => resource.clientEnvironment)!.id, database, "island:lambda", "island:vpc:application", "prop:vpc:application:endpoint:s3", edge.id]) {
     await mount(id);
     const first = document.querySelector("[data-slot=inspector-content] > header")?.nextElementSibling;
     assert.equal(first?.getAttribute("data-slot"), "node-description", id);
     // Framework-built stacks and their gateways are tagged like any other stack.
-    if ([target, "route:http:/graphql", "gateway:http", "resource:cognito", "resource:openaiApiKey", "framework-stack:DevLambdaReplayStack", model.managedDatabase!.resource, "island:vpc:application"].includes(id)) {
+    if ([target, "route:http:/graphql", "gateway:http", "resource:cognito", "resource:openaiApiKey", "framework-stack:DevLambdaReplayStack", database, "island:vpc:application"].includes(id)) {
       const tags = first?.nextElementSibling;
       assert.equal(tags?.getAttribute("data-slot"), "declaration-tags", id);
       assert.ok(ui.within(tags as HTMLElement).queryByRole("button", { name: "Add tag" }), `${id} tags are editable`);
@@ -843,7 +844,8 @@ test("inspector headers carry their Dev | Prod pair at the right of the type lab
   const pair = () => [...header().querySelectorAll("[data-slot=\"inspector-kind\"] [data-environment]")].map(pill => `${pill.getAttribute("data-environment")}:${pill.getAttribute("data-enabled")}`);
   for (const [id, expected] of [
     ["lambda:sign-in", ["dev:true", "prod:true"]],
-    ["resource:rds", ["dev:false", "prod:true"]],
+    ["database:application", ["dev:true", "prod:true"]],
+    ["infrastructure:rds", ["dev:false", "prod:true"]],
     ["resource:referenceExamples", ["dev:false", "prod:false"]],
     ["resource:openaiApiKey", ["dev:true", "prod:true"]],
     ["envfile:dev", ["dev:true", "prod:true"]],
@@ -922,7 +924,8 @@ test("the stacks island shows framework ownership and warns when CDK omits an ap
     assert.equal(ui.within(row).queryByText("Not declared in the stack catalog"), null);
     assert.equal(ui.within(row).queryByText("Not created in application.ts"), null);
   }
-  for (const name of ["CognitoStack", "RdsStack", "ReferenceExampleStack"]) {
+  assert.equal(ui.screen.queryByRole("button", { name: "RdsStack" }), null);
+  for (const name of ["CognitoStack", "ReferenceExampleStack"]) {
     const row = ui.screen.getByRole("button", { name }).closest("li")!;
     assert.equal(ui.within(row).queryByText("Not declared in the stack catalog"), null);
     if (name === "ReferenceExampleStack") assert.ok(ui.within(row).getByText("Not created in application.ts"));
@@ -1955,10 +1958,10 @@ test("VPC creation switches preserve boolean choices through review without subm
   assert.equal(applyCalls, 0);
 });
 
-test("local PostgreSQL and RDS open the same application database workflow without writing source", async () => {
-  for (const id of ["local:postgres", "resource:rds.database"]) {
+test("the database and its development and production aliases open the same inspector without writing source", async () => {
+  for (const id of ["database:application", "local:postgres", "resource:rds.database", "resource:rds"]) {
     await mount(id);
-    assert.ok(ui.screen.getByRole("heading", { name: "Application PostgreSQL" }));
+    assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
     assert.deepEqual([...document.querySelectorAll("[data-slot=database-environment] strong")].map(node => node.textContent), ["Development", "Production"]);
     assert.ok(ui.screen.getByText(/data is not synchronized/));
     assert.ok(ui.screen.getByRole("heading", { name: "Database home" }));
@@ -2041,7 +2044,7 @@ test("managed PostgreSQL policy stays editable in development and retains its co
   const database = baseline.models.dev.managedDatabase!;
   assert.ok(database, "the native RDS resource has a first-class declaration");
   await mount("resource:rds.database");
-  assert.ok(ui.screen.getByRole("heading", { name: "Application PostgreSQL" }));
+  assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
   assert.ok(ui.screen.getByRole("heading", { name: "Production RDS" }));
   assert.ok([...document.querySelectorAll("summary")].some(summary => summary.textContent === "Connection pool defaults"));
   assert.equal(ui.screen.queryByRole("combobox", { name: "Default service type" }), null, "database defaults need no service-type menu");

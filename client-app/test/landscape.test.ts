@@ -268,7 +268,7 @@ test("a VPC packs workloads from the back and fixtures to the front of each subn
   assert.ok(template);
   const place = (subnet: "public" | "private" | "isolated", count: number) => Array.from({ length: count }, (_, index) => ({ ...template, ref: `lambda:${subnet}-${index}`, id: `${subnet}-${index}`, title: `${subnet}-${index}`,
     placement: { kind: "vpc" as const, networkId: network.id, subnet, reason: "Packing fixture", egress: { ipv4: false, ipv6: false } } }));
-  const scene = buildScene({ ...source, routes: [], edges: [], localServices: [],
+  const scene = buildScene({ ...source, routes: [], edges: [], localServices: [], managedDatabase: undefined,
     resources: source.resources.filter(resource => !resource.networkId),
     targets: [...source.targets.filter(target => target.placement.kind !== "vpc"), ...place("public", 3), ...place("private", 5), ...place("isolated", 2)],
     networks: [{ ...network, natGateway: true, egressOnlyInternetGateway: false, gatewayEndpoints: [], interfaceEndpoints: Array.from({ length: 18 }, (_, index) => `fixture-${index}`) }] });
@@ -293,6 +293,27 @@ test("a VPC packs workloads from the back and fixtures to the front of each subn
     if (fixtures.length) assert.equal(Math.max(...fixtures.map(prop => prop.gy)), front, `${band.title}: fixtures reach the front row`);
   }
   for (const prop of props.filter(prop => prop.icon !== "endpoint")) assert.equal(prop.gy, front, `${prop.id} leads the front row`);
+});
+
+test("a VPC's workloads and fixtures stand on one grid of columns and rows, short rows included", () => {
+  const source = snapshot.models.prod, network = source.networks![0]!;
+  const template = source.targets.find(target => target.placement.kind === "vpc")!;
+  assert.ok(template);
+  const place = (subnet: "public" | "private" | "isolated", count: number) => Array.from({ length: count }, (_, index) => ({ ...template, ref: `lambda:${subnet}-${index}`, id: `${subnet}-${index}`, title: `${subnet}-${index}`,
+    placement: { kind: "vpc" as const, networkId: network.id, subnet, reason: "Grid fixture", egress: { ipv4: false, ipv6: false } } }));
+  // [public, private, isolated] workloads and gateway endpoints; the first is the reference application's VPC.
+  for (const [publicCount, privateCount, isolatedCount, endpoints] of [[3, 5, 2, 2], [1, 2, 1, 0], [4, 7, 3, 5], [2, 11, 0, 9]] as const) {
+    const scene = buildScene({ ...source, routes: [], edges: [], localServices: [], managedDatabase: undefined,
+      resources: source.resources.filter(resource => !resource.networkId),
+      targets: [...source.targets.filter(target => target.placement.kind !== "vpc"), ...place("public", publicCount), ...place("private", privateCount), ...place("isolated", isolatedCount)],
+      networks: [{ ...network, natGateway: true, egressOnlyInternetGateway: false, gatewayEndpoints: [], interfaceEndpoints: Array.from({ length: endpoints }, (_, index) => `fixture-${index}`) }] });
+    const island = scene.islands.find(island => island.id === `island:vpc:${network.id}`)!;
+    const items = [...scene.nodes.filter(node => node.island === island.id), ...scene.props.filter(prop => prop.id.startsWith(`prop:vpc:${network.id}:`))];
+    for (const item of items) {
+      assert.equal((item.gx - island.gx0 - 2) % NODE_SPACING, 0, `${item.id} stands on a column line (${publicCount}/${privateCount}/${isolatedCount}+${endpoints})`);
+      assert.equal((item.gy - island.gy0 - 2) % NODE_SPACING, 0, `${item.id} stands on a row line (${publicCount}/${privateCount}/${isolatedCount}+${endpoints})`);
+    }
+  }
 });
 
 test("every VPC endpoint has a service badge included in its hover silhouette", () => {
@@ -542,11 +563,11 @@ test("what a building shows of an entity follows the model's lanes and absence",
   assert.equal(node(dev, "lambda:ws-disconnect-route").badge, snapshot.models.prod.targets.find((target) => target.ref === "lambda:ws-disconnect-route")?.lanes.prod ? undefined : "dev", "WebSocket availability uses Production's own graph rather than Development's API flag");
   assert.equal(node(dev, "service:example-service").badge, "dev");
   assert.equal(node(dev, "task:db-migrate").badge, "prod");
-  assert.equal(node(dev, "resource:rds").badge, "prod");
+  assert.equal(node(dev, "database:application").badge, undefined);
   assert.equal(node(dev, "resource:referenceExamples").badge, undefined);
   // The catalog says what each graph holds.
-  assert.equal(node(dev, "resource:rds").presence, "absent");
-  assert.equal(node(prod, "resource:rds").presence, "present");
+  assert.equal(node(dev, "database:application").presence, "built");
+  assert.equal(node(prod, "database:application").presence, "built");
   // The route follows its target.
   assert.equal(node(dev, "gateway:http").presence, node(dev, "lambda:graphql-api").presence);
 });
@@ -600,16 +621,38 @@ test("the shared API layer stays solid with active HTTP routes when its WebSocke
   assert.ok(scene.nodes.filter((node) => source.routes.some((route) => route.kind === "webSocket" && route.id === node.id)).every((node) => node.presence === "nowhere"));
 });
 
-test("ghosting applies to every island with only disabled nodes", () => {
+test("islands keep normal terrain when all their resources are disabled or absent", () => {
   const source = snapshot.models.prod;
-  const targets = source.targets.map((target) => ({ ...target, lanes: { ...target.lanes, local: false, dev: false, prod: false } }));
-  const scene = buildScene({ ...source, targets });
-  for (const island of scene.islands) {
-    const nodes = scene.nodes.filter((node) => node.island === island.id);
-    if (island.region === "catalog" || island.region === "network" || island.id === "island:apis" || nodes.length === 0) continue;
-    assert.equal(island.ghost, "disabled", island.id);
+  const disabled = { local: false, dev: false, prod: false };
+  const scene = buildScene({
+    ...source,
+    targets: source.targets.map((target) => ({
+      ...target,
+      lanes: { ...target.lanes, ...disabled, local: target.kind === "workflow" },
+    })),
+    gateways: gatewaysOf(source).map((gateway) => ({ ...gateway, lanes: { ...gateway.lanes, ...disabled } })),
+    resources: source.resources.map((resource) => ({ ...resource, absent: true })),
+  });
+  for (const id of ["island:orchestration", "island:agentcore", "island:lambda", "island:apis", "island:stacks", "island:inputs"]) {
+    const island = scene.islands.find((island) => island.id === id);
+    const nodes = scene.nodes.filter((node) => node.island === id);
+    assert.ok(island, id);
+    assert.ok(nodes.length > 0, id);
+    assert.ok(nodes.every((node) => node.presence === "other" || node.presence === "nowhere" || node.presence === "absent"), id);
+    assert.equal(island.ghost, undefined, id);
   }
-  assert.equal(scene.islands.find((island) => island.id === "island:stacks")!.ghost, undefined, "present resources keep their terrain");
+  assert.ok(scene.nodes.some((node) => node.island === "island:orchestration" && node.presence === "other"),
+    "a development-only workflow stays visible in the production graph");
+});
+
+test("islands disappear when their last declared resource is removed", () => {
+  const source = snapshot.models.prod;
+  const empty = { ...source, targets: [], gateways: [], resources: [], localServices: [], routes: [], edges: [] };
+  const networkOnly = buildScene(empty);
+  assert.deepEqual(networkOnly.islands.map((island) => island.id).sort(),
+    (source.networks ?? []).map((network) => `island:vpc:${network.id}`).sort());
+  assert.ok(networkOnly.props.length > 0, "declared network fixtures keep their island");
+  assert.equal(buildScene({ ...empty, networks: [] }).islands.length, 0);
 });
 
 test("painter's order: tiles and buildings by diagonal row, back to front", () => {
@@ -924,46 +967,68 @@ test("an entry keeps its own absence inside a group whose other entries are held
   assert.ok(connectionDisabledEndpoints(absentStack, "prod", field).includes("resource:cognito.userPool"));
 });
 
-test("stack constructor evidence produces an unattached badge, while the managed database sits in isolated subnets", () => {
+test("the application database stands once and its stack and local implementation resolve to it", () => {
   const node = (scene: Scene, id: string) => scene.nodes.find((item) => item.id === id)!;
   for (const [scene, model] of [[dev, snapshot.models.dev], [prod, snapshot.models.prod]] as const) {
     const example = model.resources.find((resource) => resource.id === "resource:referenceExamples")!;
     assert.equal(example.stackUsage?.status, "unreferenced");
     assert.equal(cornerBadges(node(scene, example.id)).right, "unattached");
     assert.equal(model.resources.find((resource) => resource.id === "resource:cognito")?.stackUsage?.status, "referenced");
-    const database = node(scene, "resource:rds.database");
+    const database = node(scene, "database:application");
     assert.equal(database.island, "island:vpc:application");
     assert.equal(database.band, "band:vpc:application:isolated");
     assert.equal(database.icon, "database");
     assert.equal(database.roleIcon, "managed");
-    assert.equal(database.presence, model.mode === "dev" ? "absent" : "present");
-    assert.equal(node(scene, "resource:rds").roleIcon, "managed");
-    assert.equal(scene.representatives[database.id], undefined);
-    const ownership = scene.edges.find((edge) => edge.edge.relation === "contains" && edge.edge.to === database.id);
-    assert.ok(ownership);
-    assert.equal(ownership.from, "resource:rds");
-    assert.equal(ownership.to, database.id);
-    assert.ok(scene.routes[ownership.edge.id]?.points.length);
-    const bindings = scene.edges.filter((edge) => edge.edge.relation === "database" && edge.edge.to === database.id);
-    if (model.mode === "prod") assert.ok(bindings.length > 0);
-    for (const edge of bindings) assert.equal(edge.to, database.id);
+    assert.equal(database.entity, "database");
+    assert.equal(database.label, "Application database");
+    assert.match(database.presenceText, model.mode === "dev" ? /Docker Compose/ : /Amazon RDS/);
+    for (const id of ["resource:rds", "resource:rds.database", "local:postgres", "infrastructure:rds"]) {
+      assert.equal(node(scene, id), undefined);
+      assert.equal(scene.representatives[id], database.id);
+    }
+    assert.ok(searchScene(scene, model, "RdsStack")?.nodes.has(database.id));
+    assert.ok(searchScene(scene, model, "Local PostgreSQL")?.nodes.has(database.id));
+    assert.ok(scene.edges.every((edge) => edge.from !== edge.to));
+    assert.ok(model.resources.some(resource => resource.id === "resource:rds"), "the stack stays in the inspection model");
   }
 });
 
-test("the local database stands in the isolated subnet right beside RDS, solid in development and ghosted in production", () => {
-  for (const [scene, model] of [[dev, snapshot.models.dev], [prod, snapshot.models.prod]] as const) {
-    assert.ok(!scene.islands.some((island) => island.id === "island:local" || island.title === "Local development"), "it has no island of its own");
-    const local = scene.nodes.find((item) => item.id === "local:postgres")!;
-    const rds = scene.nodes.find((item) => item.id === "resource:rds.database")!;
-    assert.equal(local.island, "island:vpc:application");
-    assert.equal(local.band, "band:vpc:application:isolated");
-    assert.equal(local.entity, "local");
-    assert.equal(local.presence, model.mode === "dev" ? "built" : "other");
-    assert.equal(local.h, rds.h, "on the same terrace");
-    assert.equal(Math.abs(local.gx - rds.gx) + Math.abs(local.gy - rds.gy), NODE_SPACING, "one lattice step from RDS");
-    const isolated = scene.islands.find((island) => island.id === "island:vpc:application")!.bands.find((band) => band.id === "band:vpc:application:isolated")!;
-    assert.ok(isolated.caption.some((line) => line.includes("Local PostgreSQL")), "the subnet says it is not an AWS resource");
+test("the map joins local and production bindings while preserving both physical endpoints", () => {
+  for (const scene of [dev, prod]) {
+    const connections = scene.edges.filter(edge => edge.edge.relation === "database" && edge.from === "lambda:graphql-api");
+    assert.equal(connections.length, 1);
+    const connection = connections[0]!;
+    assert.equal(connection.to, "database:application");
+    assert.deepEqual(connection.availability, { dev: true, prod: true });
+    assert.equal(connection.members.length, 1);
+    const member = connection.members[0]!;
+    assert.equal(member.models.dev?.to, "local:postgres");
+    assert.equal(member.models.prod?.to, "resource:rds.database");
+    assert.deepEqual(member.sourceIds, [member.models.prod!.id, member.models.dev!.id]);
+    assert.ok(scene.routes[connection.id]?.points.length);
   }
+});
+
+test("the database projection leaves developer-owned stacks and other local services on the map", () => {
+  const model = snapshot.models.dev;
+  const otherService = { ...model.localServices![0]!, id: "local:analytics", title: "Analytics PostgreSQL" };
+  const scene = buildScene({ ...model, localServices: [...model.localServices!, otherService],
+    ownership: { ...model.ownership, "resource:rds": { managedBy: "developer", basis: "declared" } } });
+  assert.ok(scene.nodes.some(node => node.id === "database:application"));
+  assert.ok(scene.nodes.some(node => node.id === "resource:rds"));
+  assert.ok(scene.nodes.some(node => node.id === otherService.id));
+  assert.equal(scene.representatives["resource:rds"], undefined);
+});
+
+test("a production-only database declaration leaves standalone development bindings intact", () => {
+  const standalone = { ...snapshot.models.dev, managedDatabase: undefined };
+  const layoutModels = [standalone, snapshot.models.prod];
+  const development = buildScene(standalone, { layoutModels });
+  assert.ok(development.nodes.some(node => node.id === "local:postgres"));
+  assert.ok(development.edges.some(edge => edge.from === "lambda:graphql-api" && edge.to === "local:postgres"));
+  assert.ok(!development.nodes.some(node => node.id === "database:application"));
+  const production = buildScene(snapshot.models.prod, { layoutModels });
+  assert.equal(production.nodes.find(node => node.id === "database:application")?.badge, "prod");
 });
 
 test("AgentCore gateway calls share the agent tint while other connections retain their styles", () => {
@@ -1129,10 +1194,9 @@ test("switching Development and Production moves which connections recede", () =
   const authorizer = touching(prod, "lambda:ws-authorizer");
   assert.ok(authorizer.length > 0);
   for (const edge of authorizer) { assert.ok(!prodOut.has(edge.edge.id), `prod: ${edge.edge.id}`); assert.ok(!devOut.has(edge.edge.id), `dev: ${edge.edge.id}`); }
-  // A resource the viewed graph declares undefined is outside the lens too: RDS in Development.
-  const rds = touching(dev, "resource:rds.database");
-  assert.ok(rds.length > 0);
-  for (const edge of rds) assert.ok(devOut.has(edge.edge.id), `dev: ${edge.edge.id}`);
+  const database = touching(dev, "database:application");
+  assert.ok(database.some(edge => edge.from === "lambda:graphql-api" && !devOut.has(edge.edge.id)));
+  assert.ok(database.some(edge => edge.from === "task:db-migrate" && devOut.has(edge.edge.id)));
   // Two connections between solid nodes are never dimmed.
   const nodeOf = nodesOf(dev);
   assert.ok(dev.edges.filter((edge) => !devOut.has(edge.edge.id)).every((edge) => ["built", "present"].includes(nodeOf.get(edge.from)!.presence) && ["built", "present"].includes(nodeOf.get(edge.to)!.presence)));
@@ -1196,19 +1260,9 @@ test("both views draw the same connections; the other environment's own are mark
   const marked = (scene: Scene) => scene.edges.filter((edge) => edge.otherLens && edge.edge.relation !== "supplies").map((edge) => `${edge.otherLens}: ${edge.edge.from} -> ${edge.edge.to}`).sort();
   assert.deepEqual(marked(dev), [
     "prod: framework-stack:FrontendWebsiteS3Stack -> client-envfile",
-    "prod: lambda:cognito-post-confirmation-trigger -> resource:rds.database",
-    "prod: lambda:demo-board -> resource:rds.database",
-    "prod: lambda:demo-tasks -> resource:rds.database",
-    "prod: lambda:graphql-api -> resource:rds.database",
-    "prod: lambda:oauth-callback -> resource:rds.database",
   ]);
   // The client group's three development-only mappings share one arc from the group.
   assert.deepEqual(marked(prod), [
-    "dev: lambda:cognito-post-confirmation-trigger -> local:postgres",
-    "dev: lambda:demo-board -> local:postgres",
-    "dev: lambda:demo-tasks -> local:postgres",
-    "dev: lambda:graphql-api -> local:postgres",
-    "dev: lambda:oauth-callback -> local:postgres",
     "dev: resource:client.apiPort -> client-envfile",
     "dev: resource:enableWebSocketApi -> client-envfile",
   ]);
@@ -1229,7 +1283,7 @@ test("without a local database the isolated subnet says nothing about one", () =
 
 test("catalog and selected output stacks share one island while keeping their availability and inspector identities", () => {
   for (const [scene, model] of [[dev, snapshot.models.dev], [prod, snapshot.models.prod]] as const) {
-    const stacks = model.resources.filter((resource) => resource.kind === "stack" && !drawnAs(model)[resource.id]?.startsWith("gateway:"));
+    const stacks = model.resources.filter((resource) => resource.kind === "stack" && !drawnAs(model)[resource.id]);
     assert.ok(stacks.length > 1);
     const island = scene.islands.find((island) => island.id === "island:stacks")!;
     assert.equal(island.title, "Stacks");

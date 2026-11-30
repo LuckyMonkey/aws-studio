@@ -93,7 +93,7 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
                   {rowPills ? (
                     <EnvironmentPills
                       availability={member.availability}
-                      {...(member.sourceIds
+                      {...(member.sourceIds && edge.relation === "supplies"
                         ? { descriptions: { dev: "supplied in development", prod: "supplied in production" }, unavailableDescription: "not supplied in this environment" }
                         : {})}
                     />

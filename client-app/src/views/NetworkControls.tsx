@@ -193,7 +193,7 @@ export function NetworkControls({ id }: { readonly id: string }) {
             </p>
             <button
               className={cx(buttonClasses({ variant: "link" }), "text-caption")}
-              onClick={() => select(database.resource)}
+              onClick={() => select(`database:${database.id}`)}
             >
               Configure application PostgreSQL
             </button>

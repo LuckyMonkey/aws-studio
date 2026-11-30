@@ -115,6 +115,7 @@ function AccessPolicyChanges({ changes }: { readonly changes: DatabaseContractIm
 
 export function Database() {
   const { snapshot, selected, toast, toasts, dismissToast, mode: sourceMode } = useStudio();
+  const applicationDatabase = snapshot.models[sourceMode].managedDatabase;
   const queryClient = useQueryClient();
   const impactKey = ["database-contract-impact", snapshot.repositoryRoot] as const;
   const impact = useQuery<NonNullable<DatabaseSaveResult["contractImpact"]>>({ queryKey: impactKey, queryFn: skipToken });
@@ -616,6 +617,12 @@ export function Database() {
               {item.label}
             </Link>
           ))}
+          {applicationDatabase ? (
+            <Link className={navigationItemClasses} to="/" search={{ select: `database:${applicationDatabase.id}` }}>
+              <DatabaseIcon size={15} aria-hidden />
+              Configure PostgreSQL
+            </Link>
+          ) : null}
         </NavigationStrip>
         <button
           data-ui="workbench-help-toggle"

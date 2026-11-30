@@ -503,7 +503,7 @@ test("independent VPC creation, workload reassignment and network settings share
   assert.equal(new Set(scene.props.map(prop => prop.id)).size, scene.props.length);
   assert.equal(new Set(scene.islands.flatMap(island => island.bands.map(band => band.id))).size, scene.islands.flatMap(island => island.bands).length);
   assert.equal(scene.nodes.find(node => node.id === "lambda:sign-out")?.island, "island:vpc:secondary");
-  assert.equal(scene.nodes.find(node => node.id === "resource:rds.database")?.island, "island:vpc:application");
+  assert.equal(scene.nodes.find(node => node.id === "database:application")?.island, "island:vpc:application");
   const selection = landscapeFocus(scene, "island:vpc:secondary");
   assert.ok(selection.nodes.has("lambda:sign-out"));
   assert.ok(!selection.nodes.has("lambda:graphql-api"));

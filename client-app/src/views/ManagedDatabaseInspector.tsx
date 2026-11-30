@@ -8,9 +8,7 @@ import {
 import { EntityName } from "./EntityName";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
-import type { ModelResource } from "../../shared/model";
-import type { LocalDatabase } from "../../shared/database";
-import { databaseConsumers } from "../../shared/managed-database";
+import { APPLICATION_DATABASE_TITLE, databaseConsumers, managedDatabaseTopology, type ManagedDatabaseTopology } from "../../shared/managed-database";
 import { useStudio } from "../studio";
 import { InspectorDisclosure, InspectorKind, InspectorSection } from "./InspectorUI";
 import { EntityIcon } from "./EntityIcon";
@@ -27,36 +25,26 @@ import { ResourceLogs } from "./ResourceLogs";
 
 /** One application database, presented through its local and AWS implementations. */
 export function ManagedDatabaseInspector({
-  resource,
-  local,
+  topology,
 }: {
-  readonly resource?: ModelResource;
-  readonly local?: LocalDatabase;
+  readonly topology: ManagedDatabaseTopology;
 }) {
   const { snapshot, model, select, mode } = useStudio();
-  const database = model.managedDatabase!;
-  const declaration = `database:${database.id}`;
-  const postgres = local ?? snapshot.models.dev.localServices?.[0];
+  const { declaration: database, id: declaration } = topology;
+  const developmentTopology = managedDatabaseTopology(snapshot.models.dev);
+  const productionTopology = managedDatabaseTopology(snapshot.models.prod);
+  const postgres = developmentTopology?.id === declaration ? developmentTopology.local : undefined;
+  const rds = productionTopology?.id === declaration ? productionTopology.writer : undefined;
+  const owner = topology.collapseStack ? topology.stackSelection : topology.stack?.id;
   const consumers = databaseConsumers(Object.values(snapshot.models), database.id);
-  const rds = snapshot.models.prod.resources.find((item) => item.id === database.resource);
-  const owner =
-    rds?.parent ??
-    snapshot.models.prod.resources.find(
-      (item) => item.kind === "stack" && database.resource.startsWith(`${item.id}.`),
-    )?.id;
   const source = snapshot.source.entities[declaration]?.value;
-  const availability = { dev: !!postgres?.enabled, prod: !!rds && !rds.absent };
-  const development = useHoverEnvironments("local", postgres?.id ?? "local:postgres");
-  const production = useHoverEnvironments("resource", database.resource);
-  const locations = { dev: development.descriptions.dev, prod: production.descriptions.prod };
+  const environments = useHoverEnvironments("database", declaration);
   return (
     <>
       <header className={inspectorHeaderClasses}>
         <InspectorKind
           environments={{
-            availability,
-            descriptions: locations,
-            unavailableDescription: "not enabled",
+            ...environments,
             note: "The local database follows Compose; production RDS follows its owning stack. Consumer Deploy controls do not delete database storage.",
             details: owner ? <DeploymentOwnership owners={[{ id: owner, title: "database stack" }]} /> : undefined,
           }}
@@ -64,16 +52,17 @@ export function ManagedDatabaseInspector({
           PostgreSQL database
         </InspectorKind>
         <EntityName
-          entity={local?.id ?? resource?.id ?? database.resource}
-          fallback="Application PostgreSQL"
-          icon={local ? "postgres" : "database"}
+          entity={declaration}
+          fallback={APPLICATION_DATABASE_TITLE}
+          icon="postgres"
           reference={`${database.databaseName} · ${database.id}`}
         />
         <OwnershipStatus entity={declaration} />
         <Written placement="header" location={source} label="Declared in" />
       </header>
-      <Description entity={local?.id ?? resource?.id ?? database.resource} />
+      <Description entity={declaration} />
       <Tags entity={declaration} />
+      <ResourceLogs selected={mode === "dev" && postgres ? postgres.id : database.resource} />
       <Ownership entity={declaration} title="Database declaration ownership" />
       <InspectorSection
         title="Environments"
@@ -127,7 +116,6 @@ export function ManagedDatabaseInspector({
         </p>
         <SchemaLink />
       </InspectorSection>
-      <ResourceLogs selected={local?.id ?? resource?.id ?? database.resource} />
       <DatabasePlacement />
       <ManagedDatabaseControls />
       <InspectorDisclosure title="Connected workloads" count={consumers.length}>
@@ -178,6 +166,9 @@ export function ManagedDatabaseInspector({
         {postgres ? (
           <>
             <Written location={postgres.source} label="Compose service" />
+            {snapshot.descriptions.values[postgres.id] ? (
+              <p className="mt-0 mb-2 text-caption text-graphite">{snapshot.descriptions.values[postgres.id]}</p>
+            ) : null}
             <p className="mt-0 mb-2 text-caption">
               <code>{postgres.service}</code> · <code>{postgres.image}</code>
             </p>
@@ -193,10 +184,9 @@ export function ManagedDatabaseInspector({
           </p>
         )}
       </InspectorDisclosure>
-      <InspectorDisclosure title="CDK ownership">
+      <InspectorDisclosure title="Infrastructure">
         <p className="mt-0 mb-2 text-caption text-graphite">
-          The framework coordinates the IAM login, writer, optional Proxy and readers. Native CDK
-          owns their construct identities and bootstrap lifecycle.
+          {snapshot.descriptions.values[database.resource] ?? "The database stack defines the RDS resources and bootstraps the IAM login."}
         </p>
         <code className="block text-graphite text-meta wrap-anywhere" data-slot="ref">
           {database.resource.replace(/^resource:/, "stacks.")}

@@ -116,16 +116,14 @@ shared spacing tokens, while permissions remain secondary to operational informa
 Stack plaques carry an unplug badge when the configured CDK app has no constructor
 reference for their class in its local runtime import graph. The badge is the only
 difference: an unattached stack's plaque, plinth and name render like any other stack.
-A lock badge marks the
-framework's configured database (production RDS and its local PostgreSQL counterpart), its
-stack and the selected root `.env` export stacks.
+A lock badge marks the framework's configured **Application database** and the selected
+root `.env` export stacks.
 The export stacks are selected by the same public-output mapping used by the exporter;
 they are not a complete framework stack inventory. Their inspector outputs use styled
-`$` symbolic source values. The database member has its own RDS
-plaque on the subnet selected by its literal constructor options, connected to its
-owning stack by a derived containment relationship; other stack members
-remain represented by their stack. Database edges reach the RDS plaque. Catalog absence
-still ghosts RDS in Development, and both modes share identical geometry.
+`$` symbolic source values. A single database plaque stands on the declared production
+VPC subnet in either mode. Database edges reach this plaque, and its inspector opens
+the RDS stack details under **Infrastructure**. Other stack members remain represented
+by their stack.
 
 ## Coordinates
 
@@ -194,7 +192,8 @@ subnet terraces inside the VPC foundation.
 - **Smallest VPCs.** A VPC's subnets share one depth, and each subnet packs by the same
   rule (`packSubnets` and `measureSubnets` in `build.ts`): its workloads fill whole rows
   from the back edge, its gateways and endpoints fill whole rows from the front edge,
-  gateways first, and a short row is centred in its subnet. At a given depth each subnet
+  gateways first, and a short row is centred by whole columns, so every workload and
+  fixture stays on the subnet's column lines instead of staggering between them. At a given depth each subnet
   takes the fewest columns that hold both. The depth chosen gives the smallest columns
   plus rows, which sets the island's size on screen, then the fewest empty slots, then
   the squarest island. Fixtures use the workloads' lattice, so every subnet's back row
@@ -253,15 +252,15 @@ subnet terraces inside the VPC foundation.
 | `present` | A catalog entry or file this graph holds | Solid |
 
 - A route follows its target.
-- The local PostgreSQL service follows its execution environment. Locally executing
-  database consumers connect to it; AWS database bindings keep their resource destination.
-  It is a Compose service (`local:postgres`), not an AWS catalog resource or VPC member.
-- Islands are ghosted the same way:
-  - absent stacks have ghost nodes on the shared Stacks island;
-  - an island with nodes but none enabled in the selected environment uses the same
-    20 % opacity and grid outline; an island with any enabled node stays solid;
-  - development VPCs are one-colour decks with dashed edges; production uses subnet terraces,
-    solid regardless of usage. `network.builtInProd` remains a deployment fact in captions and hover details.
+- Application database availability follows its backing service. Development reads the
+  Compose service configuration and shows the local runtime. Production reads the RDS
+  declaration and shows its VPC placement.
+- Island terrain keeps its normal opacity when all its resources are disabled, absent or
+  dimmed by tag filters. An island leaves the map when it has no resource nodes or
+  network fixtures left.
+- Development VPCs are opaque one-colour decks with dashed edges. Production uses
+  solid subnet terraces regardless of usage. `network.builtInProd` remains a deployment
+  fact in captions and hover details.
 - Labels have no badge for entities available in both environments. A teal flask Dev
   badge marks Development only, a violet diamond Prod badge Production only, and Off
   marks disabled workloads. Execution location never gets a separate deployment badge.
@@ -344,7 +343,6 @@ Each island is drawn as continuous slabs, one per band, rather than a field of t
     solid building anchors it. Production VPCs
     keep solid separate terraces and gateways/endpoints even when unused. Captions and
     hover details explain that a network without consumers is not actually built.
-  - Disabled islands draw at 30 % with a dashed trim.
 - **Focus.** With a selection, islands holding nothing in the spotlight dim their trim to
   40 %. Island trim stays static when a building is selected.
   This happens only while a selection exists, so a still picture still draws nothing, and
@@ -571,13 +569,13 @@ been removed; the renderer has one visual style.
    the other. `test/landscape.test.ts` and `test/hover.test.ts` sweep every resource of
    every kind against this rule.
 
-   Both views draw the same set of connections: one only the other
-   environment holds (a Lambda's database binding to Local PostgreSQL in Development, to
-   RDS in Production) is drawn dimmed rather than left out, says so in its hover card and
-   Inspector, and lights up only when hovered or selected itself, never because a node it
-   touches is selected. Selection, hover and search keep their own strengths. Resource
-   structure is cyan; recognized subscriptions and event failure delivery instead belong to
-   Routes and events. Configuration exposes source evidence and its inference limits.
+   Both views draw the same set of connections. A connection held only in the other
+   environment is dimmed and lists its availability in hover and inspector details. Direct
+   hover or selection lights it up. Database bindings share the **Application database**
+   destination and preserve environment-specific endpoints and evidence in their details.
+   Selection, hover and search keep their own strengths. Resource structure is cyan.
+   Recognized subscriptions and event failure delivery belong to Routes and events.
+   Configuration exposes source evidence and its inference limits.
    - **Lit arcs.** The selection's and the hovered arc's are bright, with an arrowhead.
    - **Packets.** With motion on, the selection's arcs carry one to three packets at
      60 world units a second.

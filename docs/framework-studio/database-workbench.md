@@ -6,6 +6,8 @@ Prisma source and a navigable diagram. The other workspace routes are
 `/database/history`, `/database/status`, `/database/sql` and `/database/retention`.
 The parent stays mounted across these routes, preserving the Prisma editor, undo history
 and draft. Back, Forward, reload and direct links select the same workspace.
+**Configure PostgreSQL** opens the **Application database** inspector on the map when
+the project declares a managed database.
 Saved workbench source uses the repository-scoped TanStack Query cache (the default
 five-minute inactive lifetime). Returning from another workspace renders it immediately
 while rereading source, configuration and targets in the background. Focus and source

@@ -1,6 +1,7 @@
 import { namesOf, type DisplayNames } from "./naming";
 import { drawnAs } from "./drawn-as";
 import { gatewaysOf, type ModelGateway } from "../shared/gateways";
+import { APPLICATION_DATABASE_TITLE, managedDatabaseTopology, type ManagedDatabaseTopology } from "../shared/managed-database";
 import type { DiagnosticLocation, ModeModel, ModelDefaults, ModelEdge, ModelResource, ModelRoute, ModelTarget, Relation, SourceLocation, TargetRole } from "../shared/model";
 import type { LocalDatabase } from "../shared/database";
 
@@ -11,6 +12,7 @@ export interface ModelIndex {
   readonly gateways: ReadonlyMap<string, ModelGateway>;
   readonly defaults: ReadonlyMap<string, ModelDefaults>;
   readonly localServices: ReadonlyMap<string, LocalDatabase>;
+  readonly managedDatabase?: ManagedDatabaseTopology;
   readonly targets: ReadonlyMap<string, ModelTarget>;
   readonly routes: ReadonlyMap<string, ModelRoute>;
   readonly resources: ReadonlyMap<string, ModelResource>;
@@ -37,6 +39,7 @@ export function indexModel(model: ModeModel): ModelIndex {
     gateways: new Map(gatewaysOf(model).map(gateway => [gateway.id, gateway])),
     defaults: new Map((model.defaults ?? []).map((group) => [group.ref, group])),
     localServices: new Map((model.localServices ?? []).map((service) => [service.id, service])),
+    managedDatabase: managedDatabaseTopology(model),
     targets: new Map(model.targets.map((target) => [target.ref, target])),
     routes: new Map(model.routes.map((route) => [route.id, route])),
     resources: new Map(model.resources.map((resource) => [resource.id, resource])),
@@ -111,6 +114,7 @@ export function edgeCategory(edge: Pick<ModelEdge, "relation" | "permissionConte
 /** The name a person reads for any entity id. */
 export function titleOf(index: ModelIndex, id: string): string {
   if (index.displayNames[id]) return index.displayNames[id]!;
+  if (index.managedDatabase?.id === id) return APPLICATION_DATABASE_TITLE;
   const gateway = index.gateways.get(id);
   if (gateway) return gateway.title;
   const defaults = index.defaults.get(id);
@@ -132,7 +136,7 @@ export function endpointLabel(index: ModelIndex, id: string): string {
   if (index.routes.has(id)) return `API: ${title}`;
   const target = index.targets.get(id);
   if (target) return `${target.role === "http" ? "HTTP" : target.role === "webSocket" ? "WebSocket" : ROLE_LABEL[target.role]}: ${title}`;
-  if (index.localServices.has(id)) return `Database: ${title}`;
+  if (index.managedDatabase?.id === id || index.localServices.has(id)) return `Database: ${title}`;
   if (index.defaults.has(id)) return `Defaults: ${title}`;
   const resource = index.resources.get(id);
   if (resource) {

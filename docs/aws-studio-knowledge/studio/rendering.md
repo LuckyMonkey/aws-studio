@@ -56,8 +56,9 @@ accounting), 30px rows and 34px footer. CodeMirror's generated DOM uses its dedi
 adapter; editor identity/undo and Canvas scheduling are independent of utility CSS.
 
 
-Isometric always retains its topology islands and real VPC/subnet terraces. The compact
-key/value tag filter changes only visual presence: nonmatches use the same transparent
+Isometric retains islands while they contain declared resource nodes or fixtures. Island
+terrain keeps its normal opacity regardless of member availability. The compact key/value
+tag filter changes only resource visual presence: nonmatches use the same transparent
 style as resources unavailable in the active deployment mode. Untagged and empty values
 remain distinct. Filtering preserves canonical IDs, positions, network placement, edges,
 source links and inspector selection; it never changes actual deployment availability.

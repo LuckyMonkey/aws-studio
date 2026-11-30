@@ -80,11 +80,18 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
   const gateway = index.gateways.get(selected);
   const target = index.targets.get(selected);
   const route = index.routes.get(selected);
-  const resource = index.resources.get(selected);
+  const database = index.managedDatabase;
+  const applicationDatabase = database?.id === selected ? database : undefined;
+  const resource = database?.stackSelection === selected ? database.stack : index.resources.get(selected);
   const localDatabase = index.localServices.get(selected);
   const connection = model.edges.find((edge) => edge.id === selected);
   const groupedConnection = aggregateConnections(model, Object.values(snapshot.models)).find(
     (group) => group.id === selected || group.members.some(member => member.sourceIds) && connectionHasSource(group, selected),
+  );
+  const showConnectionGroup = groupedConnection && (
+    groupedConnection.members.length > 1 ||
+    groupedConnection.members.some(member => member.sourceIds) ||
+    (groupedConnection.edge.relation === "database" && groupedConnection.to === database?.id)
   );
   // The map also draws the other environment's own connections, faintly marked; selecting one opens it here.
   const otherLens = connection
@@ -118,14 +125,9 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
         {gateway ? <GatewayView gateway={gateway} /> : null}
         {target ? <TargetView target={target} /> : null}
         {route ? <RouteView route={route} /> : null}
-        {resource ? (
-          resource.id === model.managedDatabase?.resource ? (
-            <ManagedDatabaseInspector resource={resource} />
-          ) : (
-            <ResourceView resource={resource} />
-          )
-        ) : null}
-        {groupedConnection && (groupedConnection.members.length > 1 || groupedConnection.members.some(member => member.sourceIds)) ? (
+        {applicationDatabase ? <ManagedDatabaseInspector topology={applicationDatabase} /> : null}
+        {resource ? <ResourceView resource={resource} /> : null}
+        {groupedConnection && showConnectionGroup ? (
           <ConnectionMap connection={groupedConnection} />
         ) : connection ? (
           <ConnectionView edge={connection} availability={groupedConnection?.availability} />
@@ -136,19 +138,14 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
             availability={groupedConnection?.availability}
           />
         ) : null}
-        {localDatabase ? (
-          model.managedDatabase ? (
-            <ManagedDatabaseInspector local={localDatabase} />
-          ) : (
-            <LocalDatabaseView database={localDatabase} />
-          )
-        ) : null}
+        {localDatabase ? <LocalDatabaseView database={localDatabase} /> : null}
         {schemaEntity ? <SchemaDetails /> : null}
         {island ? <IslandInspector id={selected} key={selected} /> : null}
         {fixture ? <NetworkFixtureView id={selected} /> : null}
         {!gateway &&
         !target &&
         !route &&
+        !applicationDatabase &&
         !resource &&
         !connection &&
         !groupedConnection &&

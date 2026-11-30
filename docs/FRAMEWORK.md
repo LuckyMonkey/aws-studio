@@ -924,11 +924,13 @@ database values supplied by the production template remain overrides: remove an 
 when the TypeScript declaration should own that setting. Moving declaration files does
 not alter those values or their precedence.
 
-Studio's **Application PostgreSQL** inspector joins the RDS building and local Postgres
-node: one schema, independent data. Open it directly, through the owning stack, or through
-**Database → Configure PostgreSQL**. It shows the required VPC home, declared consumers,
-application/direct/reader connection paths, and grouped settings for Multi-AZ, replicas,
-Proxy, storage, backups and maintenance. Deployment inputs and CDK context retain precedence.
+Studio's **Application database** node represents the declaration in both modes. Its
+inspector shows local PostgreSQL in Development and Amazon RDS in Production. The two
+environments share a schema and hold independent data. **Database → Configure PostgreSQL**
+also opens the inspector. Use **Infrastructure** to inspect the owning RDS stack. The
+inspector shows the VPC home, declared consumers, application/direct/reader connection
+paths, and settings for Multi-AZ, replicas, Proxy, storage, backups and maintenance.
+Deployment inputs and CDK context retain precedence.
 **Change placement** reviews one coordinated source edit for the database and every
 framework database consumer, preserving workload subnet tiers and IAM/connection policy.
 It never copies data or relocates a running RDS instance. Existing deployments need a

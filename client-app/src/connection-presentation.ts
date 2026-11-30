@@ -159,7 +159,15 @@ function familyOf(edge: ModelEdge) {
 
 export function presentConnection(connection: ConnectionGroup, mode: Mode, index: ModelIndex) {
   const members = connection.members.map(member => ({ member, edge: member.models[mode] ?? member.edge }));
-  if (members.length === 1) return { ...presentRelationship(members[0]!.edge, index), homogeneous: true };
+  if (members.length === 1) {
+    const edge = members[0]!.edge;
+    const presentation = presentRelationship(edge, index);
+    if (edge.relation === "database" && connection.to === index.managedDatabase?.id) {
+      const value = titleOf(index, connection.to);
+      return { ...presentation, value, title: `${presentation.action}: ${value}`, homogeneous: true };
+    }
+    return { ...presentation, homogeneous: true };
+  }
   const family = familyOf(members[0]!.edge);
   const action = family.verb;
   const value = `${members.length} ${family.plural}`;
@@ -227,13 +235,13 @@ const HOVER_MODES: readonly Mode[] = ["dev", "prod"];
 type HoverIndexes = Readonly<Record<Mode, ModelIndex>>;
 
 function hoverEndpoint(id: string, indexes: HoverIndexes): ConnectionHoverEndpoint {
-  const known = (index: ModelIndex) => index.gateways.has(id) || index.targets.has(id) || index.routes.has(id) || index.resources.has(id) || index.localServices.has(id) || index.defaults.has(id);
+  const known = (index: ModelIndex) => index.managedDatabase?.id === id || index.gateways.has(id) || index.targets.has(id) || index.routes.has(id) || index.resources.has(id) || index.localServices.has(id) || index.defaults.has(id);
   const describe = (index: ModelIndex) => {
     const target = index.targets.get(id);
     const resource = index.resources.get(id);
     const resourceKinds = { envFile: "Environment file", stack: "Stack", member: "Stack member", construct: "Construct", input: "Input", secret: "Secret", group: "Input group" };
     const kind = index.gateways.has(id) ? index.gateways.get(id)?.protocol === "agentcore" ? "AgentCore Gateway" : "API Gateway" : target ? ROLE_LABEL[target.role]
-      : index.routes.has(id) ? "API route" : index.localServices.has(id) ? "Database"
+      : index.routes.has(id) ? "API route" : index.managedDatabase?.id === id || index.localServices.has(id) ? "Database"
         : index.defaults.has(id) ? "Defaults" : resource?.frameworkManaged === "database" && resource.kind !== "stack" ? "Database"
           : resource ? resourceKinds[resource.kind] : "Resource";
     return { kind, label: endpointName(index, id) };
@@ -314,9 +322,11 @@ export function presentConnectionHover(connection: ConnectionGroup, indexes: Hov
     && hoverMemberLabel(connection.members[0]!.models.dev!, connection, indexes.dev) !== hoverMemberLabel(connection.members[0]!.models.prod!, connection, indexes.prod);
   const family = familyOf(primaryEdge);
   const from = hoverEndpoint(connection.from, indexes), to = hoverEndpoint(connection.to, indexes);
+  const managedDatabase = primaryEdge.relation === "database" && connection.to === indexes[primaryMode].managedDatabase?.id;
   const value = primaryEdge.relation === "supplies" ? rows[0]!.label : presentation.value;
   return {
     title: !single ? `${family.verb}: ${rows.length} ${family.plural}`
+      : managedDatabase ? standaloneAction(presentation.action, primaryEdge.relation)
       : distinctLabels ? `${family.verb}: ${family.singular}`
       : endpointTitle(presentation, primaryEdge.relation, value, [from.label, to.label]),
     from,

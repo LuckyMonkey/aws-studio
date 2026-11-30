@@ -243,7 +243,7 @@ export function FrameworkInputView({
             <p className={cx(inspectorNoteClasses, "mt-2")}>Behavior follows {group.reader}.</p>
             {resource.frameworkInput === "database" && snapshot.models.prod.managedDatabase ? (
               <button className={buttonClasses({ variant: "link" })}
-                onClick={() => select(snapshot.models.prod.managedDatabase!.resource)}>
+                onClick={() => select(`database:${snapshot.models.prod.managedDatabase!.id}`)}>
                 Configure production database settings
               </button>
             ) : null}

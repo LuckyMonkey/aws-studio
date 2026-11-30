@@ -201,7 +201,14 @@ test("enabled local services count with their database tags while unused VPCs do
   const source = fixture();
   const local = { id: "local:postgres", title: "Local PostgreSQL", enabled: true, service: "postgres", image: "postgres:16", volumes: [], source: { file: "docker-compose.yml", line: 1, column: 1, start: 0, end: 1 } };
   const model = { ...source, mode: "dev" as const, localServices: [local], networks: source.networks?.map(network => ({ ...network, builtInProd: false })) };
-  assert.ok(tagGroups(model, "Team").find(group => group.value === "data")?.members.some(member => member.id === local.id));
+  const databaseId = "database:group-db";
+  for (const databaseModel of [model, source]) {
+    const data = tagGroups(databaseModel, "Team").find(group => group.value === "data")!;
+    assert.deepEqual(data.members.map(member => member.id), [databaseId]);
+    const scene = buildScene(databaseModel);
+    assert.ok(tagSceneMatches(scene, databaseModel, "Team", "data").nodes.has(databaseId));
+    assert.ok(!tagSceneMatches(scene, databaseModel, UNTAGGED_FILTER, null).nodes.has(databaseId));
+  }
   assert.ok(!tagGroups(model, "Team").flatMap(group => group.members).some(member => member.kind === "VPC"));
   const production = { ...model, mode: "prod" as const, localServices: [{ ...local, enabled: false }] };
   assert.ok(!tagGroups(production, "Team").flatMap(group => group.members).some(member => member.id === local.id || member.kind === "VPC"));
