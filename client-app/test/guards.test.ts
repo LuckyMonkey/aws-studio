@@ -25,6 +25,7 @@ before(async () => {
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   port = (server.address() as AddressInfo).port;
+  process.env.STUDIO_ALLOWED_HOSTS = `aws-studio:${port}`;
   app.use(hostGuard(port));
   const api = express.Router();
   api.use(apiGuard(token));
@@ -51,6 +52,8 @@ function call(options: { method?: string; path: string; headers?: Record<string,
 test("a request naming another host is refused, whatever it carries", async () => {
   assert.equal(await call({ path: "/api/snapshot", headers: { host: "attacker.example", "x-studio-token": token } }), 421);
   assert.equal(await call({ path: "/api/snapshot", headers: { host: `localhost:${port}`, "x-studio-token": token } }), 200);
+  assert.equal(await call({ path: "/api/snapshot", headers: { host: `aws-studio:${port}`, "x-studio-token": token } }), 200);
+  assert.equal(await call({ path: "/api/snapshot", headers: { host: `aws-studio:${port + 1}`, "x-studio-token": token } }), 421);
 });
 
 test("the API needs the token", async () => {

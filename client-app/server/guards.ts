@@ -5,18 +5,32 @@ import type { NextFunction, Request, Response } from "express";
  * What stands between a browser and the studio's ability to write source.
  *
  * - `hostGuard` answers only requests addressed to this server by a loopback
- *   name, which defeats DNS rebinding: a hostile page that points its own name
- *   at 127.0.0.1 still sends its own name as Host.
+ *   name, unless the operator explicitly lists an exact proxy host in
+ *   STUDIO_ALLOWED_HOSTS. This keeps DNS rebinding blocked by default.
  * - `apiGuard` demands the per-process token, which only the page this server
  *   served can read, and for anything that changes state, an Origin of this
  *   server.
  */
 
+export function studioAllowedHostnames(port: number): string[] {
+  const allowed = new Set(["127.0.0.1", "localhost"]);
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  for (const raw of (process.env.STUDIO_ALLOWED_HOSTS ?? "").split(",")) {
+    const value = raw.trim().toLowerCase();
+    const match = /^([^:]+):([0-9]{1,5})$/.exec(value);
+    if (!match || Number(match[2]) !== port) continue;
+    const hostname = match[1]!;
+    if (hostname.length > 253 || !hostname.split(".").every(part => label.test(part))) continue;
+    allowed.add(hostname);
+  }
+  return [...allowed];
+}
+
 export function hostGuard(port: number) {
-  const allowed = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const allowed = new Set(studioAllowedHostnames(port).map(hostname => `${hostname}:${port}`));
   return (request: Request, response: Response, next: NextFunction): void => {
-    if (!allowed.has(request.headers.host ?? "")) {
-      response.status(421).type("text/plain").send("This server answers only to 127.0.0.1 and localhost.");
+    if (!allowed.has((request.headers.host ?? "").toLowerCase())) {
+      response.status(421).type("text/plain").send("This server answers only to loopback hosts or explicitly configured proxy hosts.");
       return;
     }
     next();

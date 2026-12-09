@@ -17,7 +17,7 @@ import { SourceGateError } from "aws-studio/source/source-gate";
 import { isGatewayOperation, readGatewayOperation } from "../shared/gateway-operations";
 import { readWorkloadOperation } from "../shared/workload-operations";
 import { readIamPolicyEdit } from "../shared/permission-rules";
-import { apiGuard, hostGuard } from "./guards";
+import { apiGuard, hostGuard, studioAllowedHostnames } from "./guards";
 import { developmentLogsRouter } from "./development-logs";
 import { CombinedDevelopmentLogReader, developmentLogCacheDirectory } from "aws-studio/local/development-logs";
 import type { EditIntent } from "./edits/plan";
@@ -72,7 +72,8 @@ import { rejectObservedRefs } from "./plugins/guard";
 import { StudioModules } from "./plugins/modules";
 
 /**
- * The studio's HTTP surface: one origin, on the loopback interface only.
+ * The studio's HTTP surface: one origin, on loopback by default. Container
+ * deployments can opt into one exact proxy host through STUDIO_ALLOWED_HOSTS.
  *
  * Three guards stand in front of everything:
  *
@@ -689,7 +690,7 @@ async function configureServer(
       server: {
         middlewareMode: true,
         ws: { server },
-        allowedHosts: ["127.0.0.1", "localhost"],
+        allowedHosts: studioAllowedHostnames(port),
         fs: { strict: true, allow: [STUDIO_ROOT, path.join(repositoryRoot, "node_modules")] },
       },
     });
