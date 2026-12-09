@@ -17,6 +17,81 @@
     />
   </head>
   <body>
+    <div id="studio-shade" data-ui="studio-shade" role="status" aria-live="polite">
+      <style>
+        #studio-shade { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 40%, #1a2030 0%, #0d1016 70%); color: #e9edf3; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; transition: opacity .45s ease, visibility 0s linear .45s; }
+        #studio-shade.done { opacity: 0; visibility: hidden; pointer-events: none; }
+        #studio-shade .card { display: grid; gap: 14px; justify-items: center; text-align: center; padding: 24px; max-width: 560px; }
+        #studio-shade .mark { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; font-size: 28px; background: linear-gradient(180deg, #2a2f3b, #1b1f28); box-shadow: 0 10px 30px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .06); animation: studio-shade-float 2.4s ease-in-out infinite; }
+        #studio-shade h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+        #studio-shade p { margin: 0; color: #a9b2bf; min-height: 1.5em; }
+        #studio-shade #studio-shade-error { color: #ffc5bb; overflow-wrap: anywhere; }
+        #studio-shade .bar { width: 220px; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .08); overflow: hidden; }
+        #studio-shade .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #2bb59c, #7dd3fc); transition: width .5s ease; }
+        #studio-shade .bar.wait i { width: 35%; animation: studio-shade-slide 1.4s ease-in-out infinite; }
+        #studio-shade .actions { display: flex; gap: 10px; }
+        #studio-shade button { border: 1px solid #657184; border-radius: 8px; padding: 8px 12px; background: #202735; color: #f4f6f8; font: inherit; cursor: pointer; }
+        #studio-shade button:hover { background: #2b3545; }
+        @keyframes studio-shade-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(320%); } }
+        @keyframes studio-shade-float { 50% { transform: translateY(-4px); } }
+        @media (prefers-reduced-motion: reduce) { #studio-shade .mark, #studio-shade .bar.wait i { animation: none; } }
+      </style>
+      <div class="card">
+        <div class="mark" aria-hidden="true">🗺️</div>
+        <h1>AWS Studio</h1>
+        <p id="studio-shade-step">Starting Studio…</p>
+        <div class="bar wait"><i id="studio-shade-progress"></i></div>
+        <p id="studio-shade-error" role="alert" hidden></p>
+        <div class="actions" id="studio-shade-actions" hidden>
+          <button id="studio-shade-retry" type="button">Reload Studio</button>
+          <button id="studio-shade-continue" type="button">Show Studio anyway</button>
+        </div>
+      </div>
+      <script>
+        (function () {
+          var shade = document.getElementById("studio-shade");
+          var step = document.getElementById("studio-shade-step");
+          var bar = document.getElementById("studio-shade-progress");
+          var error = document.getElementById("studio-shade-error");
+          var actions = document.getElementById("studio-shade-actions");
+          var failed = false;
+          var finished = false;
+          function finish() {
+            if (finished) return;
+            finished = true;
+            bar.parentElement.classList.remove("wait");
+            bar.style.width = "100%";
+            shade.classList.add("done");
+            setTimeout(function () { shade.remove(); }, 600);
+          }
+          window.studioShade = {
+            step: function (text, fraction) {
+              if (failed || finished) return;
+              step.textContent = text;
+              if (typeof fraction === "number") { bar.parentElement.classList.remove("wait"); bar.style.width = Math.round(fraction * 100) + "%"; }
+            },
+            fail: function (message) {
+              if (finished) return;
+              failed = true;
+              step.textContent = "Studio could not finish loading.";
+              error.textContent = message;
+              error.hidden = false;
+              actions.hidden = false;
+              bar.parentElement.classList.remove("wait");
+              bar.style.width = "100%";
+            },
+            done: function () { if (!failed) finish(); },
+          };
+          document.getElementById("studio-shade-retry").addEventListener("click", function () { location.reload(); });
+          document.getElementById("studio-shade-continue").addEventListener("click", finish);
+          setTimeout(function () {
+            if (!failed && !finished) window.studioShade.fail(window.studioStarted
+              ? "Studio started but did not reach the visualization. Check the Fridge connection, then reload."
+              : "Studio's application code did not start. Reload the page; if it keeps happening, report a problem.");
+          }, 30_000);
+        })();
+      </script>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -24,6 +24,7 @@ import "./styles.css";
 import { preloadMapIcons } from "./icon-images";
 import { initializeStudioTheme } from "./theme";
 import { PluginPageView } from "./plugins/slots";
+import { markStarted, shadeFail, shadeStep } from "./ui/studio-shade";
 
 initializeStudioTheme();
 preloadMapIcons();
@@ -51,6 +52,10 @@ export function Root() {
       void navigate({ to: ".", search: (previous: Search) => ({ ...previous, select: id }) }),
     [navigate],
   );
+  useEffect(() => {
+    if (!data && error) shadeFail(error instanceof Error ? error.message : "Studio could not read its configuration.");
+    else if (isPending) shadeStep("Reading the Fridge configuration…", 0.15);
+  }, [data, error, isPending]);
   if (isPending)
     return (
       <main className="mx-auto max-w-[600px] px-6 pt-[calc(12vh+24px)] pb-6 wrap-anywhere" aria-busy="true">
@@ -296,3 +301,6 @@ if (!previous) {
     </StrictMode>,
   );
 }
+
+markStarted();
+shadeStep("Starting the visualization…", 0.2);

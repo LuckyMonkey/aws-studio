@@ -37,6 +37,8 @@ export interface PresentationState {
   readonly applicationOff: boolean;
   /** A plugin map is still loading for this mode. */
   readonly loading: boolean;
+  /** A request required to assemble the current map failed. */
+  readonly loadError?: string;
   /** Why the chosen plugin map is empty, in the plugin's words (its section captions), if it is. */
   readonly emptyReasons: readonly string[];
 }
@@ -63,6 +65,8 @@ export function usePresentation(snapshot: Snapshot, mode: Mode): PresentationSta
   const prod = useQuery({ queryKey: pluginKeys.presentation("prod", lens), queryFn: () => pluginApi.presentation("prod", lens), staleTime: 15_000, refetchInterval: 30_000, retry: 2, enabled: mode === "prod" || !!dev.data });
   prodReady.current = !!prod.data;
   const current = mode === "prod" ? prod.data : dev.data;
+  const requestError = modules.error ?? lensList.error ?? (mode === "prod" ? prod.error : dev.error);
+  const loadError = requestError ? (requestError instanceof Error ? requestError.message : String(requestError)) : undefined;
   // A lens that no longer exists (plugin switched off) falls back to the application.
   const effectiveLens = current && current.lens !== lens ? APPLICATION_LENS : lens;
 
@@ -86,8 +90,9 @@ export function usePresentation(snapshot: Snapshot, mode: Mode): PresentationSta
     emptyReasons: current?.lensModel && !current.lensModel.targets.length
       ? [...current.lensModel.sections.map(section => [section.title, ...(section.caption ?? [])].join(": ")), ...current.failures.map(failure => `${failure.plugin}: ${failure.message}`)]
       : [],
+    loadError,
     loading: modules.isPending || lensList.isPending || (mode === "prod" ? prod.isPending : dev.isPending),
-  }), [presented, effectiveLens, setLens, current, modules.data, modules.isPending, lensList.isPending, mode, dev.isPending, prod.isPending]);
+  }), [presented, effectiveLens, setLens, current, modules.data, modules.isPending, modules.error, lensList.isPending, lensList.error, mode, dev.isPending, dev.error, prod.isPending, prod.error, loadError]);
 }
 
 function reportedIssues(diagnostics: readonly PluginDiagnostic[]): Record<string, EntityIssue[]> {

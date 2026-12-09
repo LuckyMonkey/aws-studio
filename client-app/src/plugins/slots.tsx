@@ -9,7 +9,7 @@ import { assetUrl, basePath, pluginApi, pluginKeys, useModules, usePluginChrome,
 import { PluginBlocks, PluginBoundary, studioHref } from "./blocks";
 import { usePublishSightline } from "../sightline/bridge";
 import { APPLICATION_LENS } from "./presentation";
-import { shadeDone, shadeStep } from "../ui/studio-shade";
+import { shadeDone, shadeFail, shadeStep } from "../ui/studio-shade";
 
 /**
  * The chrome slots plugins fill. Each renders nothing when no plugin uses it, so
@@ -598,37 +598,86 @@ export function PluginScripts() {
 
 /**
  * Lifts the loading shade (index.html) only when Studio is ready to show: plugins listed, the bar (frame) known,
- * plugin stylesheets applied, the map's data in, and two frames drawn. Says what it is waiting for meanwhile.
- * Never holds the page for more than 20 s.
+ * plugin stylesheets applied, map data present, and the landscape canvas visible for two frames. A failed
+ * prerequisite leaves a visible diagnosis and a manual continue action instead of hiding the problem.
  */
 export function ShadeController() {
   const studio = useStudio();
   const plugins = usePluginList();
   const chrome = usePluginChrome();
   const [stylesReady, setStylesReady] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+  const [styleProblem, setStyleProblem] = useState("");
   const expectedSheets = (plugins.data ?? []).filter(plugin => plugin.enabled && plugin.stylesheet).length;
   useEffect(() => {
-    if (!plugins.isFetched) return;
+    if (!plugins.isSuccess) return;
     const check = () => {
       const links = [...document.querySelectorAll<HTMLLinkElement>("link[data-studio-plugin-styles]")];
       return links.length >= expectedSheets && links.every(link => !!link.sheet);
     };
     if (check()) { setStylesReady(true); return; }
     const timer = window.setInterval(() => { if (check()) { setStylesReady(true); window.clearInterval(timer); } }, 100);
-    return () => window.clearInterval(timer);
-  }, [plugins.isFetched, expectedSheets]);
-  const waiting = !plugins.isFetched ? "plugins" : !chrome.isFetched ? "chrome" : studio.plugins.loading ? "map" : !stylesReady ? "styles" : "";
+    const timeout = window.setTimeout(() => setStyleProblem("The Fridge plugin stylesheets did not finish loading."), 15_000);
+    return () => { window.clearInterval(timer); window.clearTimeout(timeout); };
+  }, [plugins.isSuccess, expectedSheets]);
+  const failedPlugin = plugins.data?.find(plugin => plugin.enabled && plugin.status === "failed");
+  const emptyMap = !studio.plugins.loading && studio.model.status === "ok"
+    && studio.plugins.applicationOff && studio.plugins.lens !== APPLICATION_LENS
+    && !studio.model.targets.length && !studio.model.routes.length && !studio.model.edges.length;
+  const loadProblem = plugins.error
+    ? `Could not load the plugin list: ${plugins.error.message}`
+    : plugins.isSuccess && failedPlugin
+      ? `Plugin ${failedPlugin.id} failed to load: ${failedPlugin.problems.join("; ") || "no details were returned"}`
+      : chrome.error
+        ? `Could not load the Studio toolbar: ${chrome.error.message}`
+        : chrome.data?.failures[0]
+          ? `${chrome.data.failures[0].plugin} failed while preparing the Studio toolbar.`
+          : studio.plugins.loadError
+            ? `Could not load the ${studio.plugins.lens} visualization: ${studio.plugins.loadError}`
+            : studio.plugins.failures[0]
+              ? `${studio.plugins.failures[0].plugin} failed while building the ${studio.plugins.lens} visualization: ${studio.plugins.failures[0].message}`
+              : styleProblem
+                ? styleProblem
+                : emptyMap
+                  ? `The ${studio.plugins.lens} plugin returned no infrastructure to draw.`
+                  : "";
+  useEffect(() => { if (loadProblem) shadeFail(loadProblem); }, [loadProblem]);
+
+  const prerequisitesReady = plugins.isSuccess && chrome.isSuccess && !studio.plugins.loading && stylesReady && !loadProblem;
   useEffect(() => {
+    if (!prerequisitesReady) return;
+    const canvasReady = () => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-ui="landscape-canvas"]');
+      const rect = canvas?.getBoundingClientRect();
+      return !!canvas && !!rect && rect.width > 1 && rect.height > 1 && canvas.width > 1 && canvas.height > 1;
+    };
+    let frames = 0;
+    const check = () => {
+      if (!canvasReady()) { frames = 0; return; }
+      frames++;
+      if (frames >= 2) { setSceneReady(true); return; }
+      requestAnimationFrame(check);
+    };
+    const frame = requestAnimationFrame(check);
+    const interval = window.setInterval(() => { if (canvasReady()) { frames = 0; requestAnimationFrame(check); } }, 120);
+    const timeout = window.setTimeout(() => {
+      if (!canvasReady()) setStyleProblem("The visualization canvas did not appear. Studio has not reached the map screen.");
+    }, 15_000);
+    return () => { cancelAnimationFrame(frame); window.clearInterval(interval); window.clearTimeout(timeout); };
+  }, [prerequisitesReady]);
+
+  const waiting = !plugins.isSuccess ? "plugins" : !chrome.isSuccess ? "chrome" : studio.plugins.loading ? "map" : !stylesReady ? "styles" : !sceneReady ? "scene" : "";
+  useEffect(() => {
+    if (loadProblem) return;
     if (waiting === "plugins") shadeStep("Loading plugins…", 0.3);
     else if (waiting === "chrome") shadeStep("Setting up the bar…", 0.45);
-    else if (waiting === "map") shadeStep(studio.plugins.lens === APPLICATION_LENS ? "Reading the application…" : "Drawing the map…", 0.65);
-    else if (waiting === "styles") shadeStep("Putting on the fridge look…", 0.85);
+    else if (waiting === "map") shadeStep(studio.plugins.lens === APPLICATION_LENS ? "Reading the application…" : "Loading the Fridge map…", 0.65);
+    else if (waiting === "styles") shadeStep("Putting on the Fridge look…", 0.85);
+    else if (waiting === "scene") shadeStep("Drawing the visualization…", 0.95);
     else {
-      shadeStep("Ready", 1);
-      // Two frames: the map has drawn before the shade lifts.
-      requestAnimationFrame(() => requestAnimationFrame(() => shadeDone()));
+      shadeStep("Visualization ready", 1);
+      shadeDone();
     }
-  }, [waiting, studio.plugins.lens]);
-  useEffect(() => { const timer = window.setTimeout(shadeDone, 20_000); return () => window.clearTimeout(timer); }, []);
+  }, [waiting, studio.plugins.lens, loadProblem]);
   return null;
 }
