@@ -166,6 +166,7 @@ export const sightlineWorkspacePaths = {
   "/domains": "domains",
   "/websockets": "websockets",
   "/graphql": "graphql",
+  "/plugins/$plugin/$page": "plugins",
 } as const satisfies Record<string, WorkspaceKind>;
 export function workspaceFor(pathname: string): WorkspaceKind {
   if (pathname === "/database" || pathname.startsWith("/database/"))
@@ -174,6 +175,7 @@ export function workspaceFor(pathname: string): WorkspaceKind {
     return "cognito";
   if (pathname === "/graphql" || pathname.startsWith("/graphql/"))
     return "graphql";
+  if (pathname.startsWith("/plugins/")) return "plugins";
   return (
     sightlineWorkspacePaths[pathname as keyof typeof sightlineWorkspacePaths] ??
     "map"
