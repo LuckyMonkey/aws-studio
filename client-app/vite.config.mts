@@ -9,6 +9,9 @@ export default defineConfig({
   // Fridge runs Studio behind /aws-studio/ while local development stays at /.
   // Docker sets VITE_BASE at build time; Vite then prefixes the document and asset URLs.
   base: process.env.VITE_BASE ?? "/",
+  // The browser bundle includes AWS CDK's JSII runtime, which expects Node's `global`.
+  // Resolve that name to the browser's standard global object at build time.
+  define: { global: "globalThis" },
   plugins: [tailwindcss(), viteReact(), {
     name: "studio-map-icon-preloads",
     transformIndexHtml() {
