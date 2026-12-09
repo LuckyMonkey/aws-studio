@@ -245,7 +245,7 @@ const routeTree = rootRoute.addChildren([
   webSocketsRoute,
 ]);
 function createStudioRouter() {
-  return createRouter({ routeTree });
+  return createRouter({ routeTree, basepath: import.meta.env.BASE_URL.replace(/\/$/, "") || "/" });
 }
 function isDirectDatabaseSchema(pathname: string) {
   return pathname === "/database/schema" || pathname === "/database/schema/";

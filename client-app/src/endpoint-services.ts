@@ -1,4 +1,5 @@
 import { endpointServiceIcon, iconUrl } from "./icons";
+import { assetUrl } from "./plugins/paths";
 
 /** Presentation only. Supported endpoint IDs always come from the framework catalog.
  * Official AWS service/family artwork; exact endpoint IDs distinguish API, data and FIPS variants. */
@@ -299,5 +300,5 @@ export function endpointServiceDetails(id: string): { readonly id: string; reado
   if (!family) return { id, label: id, icon: iconUrl(endpointServiceIcon(id) === "construct" ? "endpoint" : endpointServiceIcon(id)) };
   const [name, icon] = FAMILIES[family]!;
   const variant = id.slice(family.length).replace(/^[.-]/, "").split(/[.-]/).filter(Boolean).map(word => VARIANTS[word] ?? word[0]!.toUpperCase() + word.slice(1)).join(" ");
-  return { id, label: variant ? `${name} · ${variant}` : name, icon };
+  return { id, label: variant ? `${name} · ${variant}` : name, icon: assetUrl(icon) };
 }

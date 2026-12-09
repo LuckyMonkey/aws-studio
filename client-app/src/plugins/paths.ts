@@ -6,5 +6,5 @@ export function basePath(): string {
 
 /** A plugin asset path from the server (`plugin-files/...`) as a URL the page can load. */
 export function assetUrl(relative: string): string {
-  return /^(?:https?:)?\//.test(relative) ? relative : `${basePath()}${relative}`;
+  return /^(?:https?:)?\/\//.test(relative) ? relative : `${basePath()}${relative.replace(/^\/+/, "")}`;
 }

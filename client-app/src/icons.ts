@@ -1,4 +1,5 @@
 import type { ModelResource, ModelRoute, ModelTarget } from "../shared/model";
+import { basePath } from "./plugins/paths";
 
 /** Shared by the DOM views and the canvas. Paths are local, versioned SVG assets. */
 export const ICONS = {
@@ -43,7 +44,7 @@ export const ICONS = {
 } as const;
 
 export type IconKey = keyof typeof ICONS;
-export const iconUrl = (key: IconKey): string => `/icons/${ICONS[key][0]}.svg`;
+export const iconUrl = (key: IconKey): string => `${basePath()}icons/${ICONS[key][0]}.svg`;
 
 /** AWS service artwork is a full-bleed coloured tile already, so a badge lets it fill the badge instead of framing it in a plate. */
 export const carriesOwnTile = (key: IconKey): boolean => ICONS[key][0].startsWith("aws/");

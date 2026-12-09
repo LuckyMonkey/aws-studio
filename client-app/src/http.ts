@@ -1,5 +1,6 @@
 import { STUDIO_PROTOCOL_VERSION, studioProtocolProblem } from "../shared/protocol";
 import type { InspectorDraftErrorReport } from "../shared/api";
+import { basePath } from "./plugins/paths";
 
 /**
  * The studio's server, from the page's side.
@@ -23,7 +24,7 @@ export class ApiError extends Error {
 export async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const problem = body === undefined ? undefined : studioProtocolProblem(document.querySelector<HTMLMetaElement>('meta[name="studio-protocol"]')?.content);
   if (problem) throw new ApiError(409, problem);
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${basePath()}api${path}`, {
     method: body === undefined ? "GET" : "POST",
     cache: "no-store",
     signal,

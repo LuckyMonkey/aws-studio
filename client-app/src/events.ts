@@ -1,3 +1,5 @@
+import { basePath } from "./plugins/paths";
+
 interface EventStream {
   addEventListener(type: string, listener: EventListener): void;
   removeEventListener(type: string, listener: EventListener): void;
@@ -13,7 +15,7 @@ export function createStudioEventHub(factory: (url: string) => EventStream) {
   return (token: string) => {
     let entry = streams.get(token);
     if (!entry) {
-      entry = { source: factory(`/api/events?token=${encodeURIComponent(token)}`), subscribers: 0 };
+      entry = { source: factory(`${basePath()}api/events?token=${encodeURIComponent(token)}`), subscribers: 0 };
       streams.set(token, entry);
     }
     const connected = entry;

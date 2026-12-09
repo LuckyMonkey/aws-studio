@@ -1,20 +1,24 @@
 import tailwindcss from "@tailwindcss/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { ICONS, iconUrl, type IconKey } from "./src/icons";
+import { ICONS, type IconKey } from "./src/icons";
 
 // The studio's page. The server runs Vite in middleware mode and injects the
 // session token into index.html, so `vite dev` on its own is never used.
 export default defineConfig({
-  base: "/",
+  // Fridge runs Studio behind /aws-studio/ while local development stays at /.
+  // Docker sets VITE_BASE at build time; Vite then prefixes the document and asset URLs.
+  base: process.env.VITE_BASE ?? "/",
   plugins: [tailwindcss(), viteReact(), {
     name: "studio-map-icon-preloads",
     transformIndexHtml() {
       // Discover the small core catalog in HTML, ahead of the application/module waterfall.
       // The much larger endpoint catalog stays demand-loaded by the scene.
+      const base = process.env.VITE_BASE ?? "/";
+      const assetBase = base.endsWith("/") ? base : `${base}/`;
       return (Object.keys(ICONS) as IconKey[]).map(key => ({
         tag: "link",
-        attrs: { rel: "preload", as: "image", type: "image/svg+xml", href: iconUrl(key), fetchpriority: "high" },
+        attrs: { rel: "preload", as: "image", type: "image/svg+xml", href: `${assetBase}icons/${ICONS[key][0]}.svg`, fetchpriority: "high" },
         injectTo: "head-prepend" as const,
       }));
     },
