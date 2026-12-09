@@ -186,6 +186,10 @@ export function readDraftEdits(entries: unknown): readonly DraftEdit[] {
 
 export async function startServer(repositoryRoot: string, args: readonly string[]): Promise<Server> {
   const port = portFrom(args);
+  const bindHost = process.env.FRAMEWORK_STUDIO_BIND_HOST?.trim() || "127.0.0.1";
+  if (bindHost !== "127.0.0.1" && bindHost !== "0.0.0.0") {
+    throw new Error("FRAMEWORK_STUDIO_BIND_HOST must be 127.0.0.1 or 0.0.0.0.");
+  }
   const app = express();
   const server = createServer(app);
   const cleanups: (() => void | Promise<unknown>)[] = [];
@@ -238,7 +242,7 @@ export async function startServer(repositoryRoot: string, args: readonly string[
       await new Promise<void>((resolve, reject) => {
         const failed = (error: Error) => reject(error);
         server.once("error", failed);
-        server.listen(port, "127.0.0.1", () => { server.off("error", failed); resolve(); });
+        server.listen(port, bindHost, () => { server.off("error", failed); resolve(); });
       });
       if (closing) return;
       await configureServer(repositoryRoot, port, app, server, (cleanup) => cleanups.push(cleanup), () => closing, shutdown);
@@ -250,7 +254,7 @@ export async function startServer(repositoryRoot: string, args: readonly string[
     await dispose().catch((cleanupError) => process.stderr.write(`${String(cleanupError)}\n`));
     throw error;
   }
-  process.stderr.write(`Framework Studio is running at http://127.0.0.1:${port}/\n`);
+  process.stderr.write(`Framework Studio is running at http://${bindHost}:${port}/\n`);
   return server;
 }
 

@@ -726,7 +726,7 @@ separately, as Framework describes.
 
 ## Safety
 
-- It binds to 127.0.0.1 only.
+- It binds to 127.0.0.1 by default. Set `FRAMEWORK_STUDIO_BIND_HOST=0.0.0.0` only when an isolated container or proxy must reach Studio; the value is restricted to these two addresses.
 - It answers only to `127.0.0.1:<port>` or `localhost:<port>` as the Host.
 - The API needs a per-process token that is served in the page.
 - Changes must come from the studio's own origin.
