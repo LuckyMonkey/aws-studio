@@ -71,6 +71,8 @@ export interface SceneNode {
   readonly badge?: DeploymentBadgeKind;
   readonly icon: IconKey;
   readonly roleIcon?: IconKey;
+  /** Plugin-supplied artwork URL for an observed target or decoration. */
+  readonly artworkUrl?: string;
   readonly id: string;
   readonly entity: "gateway" | "route" | "target" | "resource" | "local" | "database";
   readonly gx: number;
@@ -142,4 +144,8 @@ export interface SceneOptions {
   readonly resourceAvailability?: Readonly<Record<string, Availability>>;
   /** Catalog facts from the source index: the condition an entry is declared under. */
   readonly conditions?: Readonly<Record<string, string | undefined>>;
+  /** Issues plugins report on entities, by ref (rendered with native map badges). */
+  readonly reportedIssues?: Readonly<Record<string, readonly import("../issues").EntityIssue[]>>;
+  /** Plugin section captions, by section title. */
+  readonly sectionCaptions?: Readonly<Record<string, readonly string[]>>;
 }

@@ -4,7 +4,7 @@ import { cx } from "../ui/classes";
 import { NotificationStack } from "../ui/NotificationStack";
 import { Link, useLocation } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SOURCE_HOLD_NOTE, type CommandResult } from "../../shared/api";
 import { api } from "../api";
 import { prepareAgentPrompt } from "../activity";
@@ -24,6 +24,9 @@ import { AppNameMenu } from "./AppName";
 import { SourceEnvironment } from "./SourceContext";
 import { GlobalActivity } from "./GlobalActivity";
 import { GlobalDockerStatus } from "../machine/docker";
+import { AppearanceBridge, FramedBar, PageContext, PluginScripts, ShadeController, PluginDrawer, PluginNavigation, PluginStyles, PluginToolbar, PluginsButton } from "../plugins/slots";
+import { useModules, usePluginChrome, usePluginEvents, usePluginList } from "../plugins/api";
+import { TooltipHost } from "../ui/TooltipHost";
 
 const HEALTH_PANEL_ID = "configuration-health";
 
@@ -148,6 +151,26 @@ export function Shell(props: {
 }) {
   const studio = useStudio();
   const { snapshot, response, live, toast, toasts, dismissToast, selected } = studio;
+  usePluginEvents();
+  const plugins = usePluginList();
+  const chrome = usePluginChrome();
+  const modules = useModules();
+  const applicationOn = modules.data?.application !== false;
+  const framedBar = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const framed = !!chrome.data?.frame;
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const bar = framedBar.current?.firstElementChild as HTMLElement | null | undefined;
+    if (!shell) return;
+    if (!framed || !bar) { shell.style.removeProperty("--bar"); return; }
+    const rows = [...bar.children] as HTMLElement[];
+    const sync = () => shell.style.setProperty("--bar", `${rows.reduce((sum, row) => sum + row.offsetHeight, 0) + 1}px`);
+    sync();
+    const observer = new ResizeObserver(sync);
+    for (const row of rows) observer.observe(row);
+    return () => { observer.disconnect(); shell.style.removeProperty("--bar"); };
+  }, [framed]);
   const pathname = useLocation({ select: (location) => location.pathname });
   const databasePage = pathname === "/database" || pathname.startsWith("/database/");
   // Isometric hosts the inspector in its own side panel, below the map toolbar.
@@ -168,11 +191,15 @@ export function Shell(props: {
   const showInspector =
     !!selected && !isometricPage && !(databasePage && selected.startsWith("schema:"));
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerView, setDrawerView] = useState<"health" | "command">("health");
+  const [drawerView, setDrawerView] = useState<"health" | "command" | "plugins">("health");
   const [result, setResult] = useState<CommandResult | undefined>();
   const healthStatus = useRef<HTMLButtonElement>(null);
   const openHealth = useCallback(() => {
     setDrawerView("health");
+    setDrawerOpen(true);
+  }, []);
+  const openPlugins = useCallback(() => {
+    setDrawerView("plugins");
     setDrawerOpen(true);
   }, []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -210,18 +237,53 @@ export function Shell(props: {
   };
   const drawerTitle = drawerView === "health"
     ? "Configuration health"
+    : drawerView === "plugins"
+      ? "Plugins"
     : result
       ? `${result.command} ${result.exitCode === 0 ? "passed" : "failed"}`
       : `Running ${live.running ?? "a command"}…`;
 
   return (
     <div
+      ref={shellRef}
       data-ui="shell"
       className={cx(
         "relative grid h-full grid-rows-[var(--bar)_minmax(0,1fr)_auto] [--health-slot:28px] coarse:[--health-slot:44px] vp-760:[--bar:89px] vp-560:[--bar:129px] transition-[--activity-drawer-visible] duration-280 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [&[data-activity-resizing]]:transition-none",
       )}
     >
       <GlobalDockerStatus />
+      {chrome.data?.frame ? (
+        <div ref={framedBar} className="contents">
+          <FramedBar
+            frame={chrome.data.frame}
+            row={(
+              <NavigationStrip className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" label="Views" activeKey={pathname}>
+                <Link to="/" search={(previous: { select?: string; lens?: string }) => previous} className={navigationItemClasses} activeOptions={{ exact: true, includeSearch: false }}>Map</Link>
+                {applicationOn ? <>
+                  <Link to="/database/schema" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={databasePage ? "page" : undefined}>Database</Link>
+                  <Link to="/deploy" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }}>Deploy</Link>
+                  <Link to="/graphql/schema" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={pathname.startsWith("/graphql/") ? "page" : undefined}>GraphQL</Link>
+                  <Link to="/cognito/user-pools" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={pathname.startsWith("/cognito/") ? "page" : undefined}>Cognito</Link>
+                  <Link to="/domains" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }}>Domains</Link>
+                  <Link to="/websockets" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }}>WebSockets</Link>
+                </> : null}
+                <PluginNavigation />
+              </NavigationStrip>
+            )}
+            end={(
+              <>
+                <HealthStatus ref={healthStatus} className="min-w-(--health-slot)" indicator={indicator}
+                  hold={response.sourcePublication?.status === "busy" ? SOURCE_HOLD_NOTE : null}
+                  expanded={drawerOpen && drawerView === "health"} panelId={HEALTH_PANEL_ID}
+                  onToggle={() => { if (drawerOpen && drawerView === "health") closeDrawer(); else openHealth(); }} onClose={closeDrawer} />
+                <PluginsButton onOpen={() => { if (drawerOpen && drawerView === "plugins") closeDrawer(); else openPlugins(); }} expanded={drawerOpen && drawerView === "plugins"} />
+                <AppNameMenu />
+                <SourceEnvironment />
+              </>
+            )}
+          />
+        </div>
+      ) : (
       <header
         data-ui="bar"
         className="grid min-h-(--bar) min-w-0 grid-cols-[auto_minmax(0,auto)_minmax(var(--health-slot),1fr)_auto] items-center gap-4 border-b border-rule bg-sheet px-4 vp-1200:gap-3 vp-760:grid-cols-[minmax(0,1fr)_auto_auto] vp-760:gap-2 vp-760:py-2"
@@ -237,12 +299,13 @@ export function Shell(props: {
         >
           <Link
             to="/"
-            search={(previous: { select?: string }) => previous}
+            search={(previous: { select?: string; lens?: string }) => previous}
             className={navigationItemClasses}
             activeOptions={{ exact: true, includeSearch: false }}
           >
             Map
           </Link>
+          {applicationOn ? <>
           <Link
             to="/database/schema"
             search={{}}
@@ -294,6 +357,8 @@ export function Shell(props: {
           >
             WebSockets
           </Link>
+          </> : null}
+          <PluginNavigation />
         </NavigationStrip>
         <HealthStatus
           ref={healthStatus}
@@ -306,9 +371,12 @@ export function Shell(props: {
           onClose={closeDrawer}
         />
         <div className="flex items-center gap-3 vp-760:col-start-3 vp-760:row-start-1 vp-560:contents">
+          <PluginToolbar />
+          <PluginsButton onOpen={() => { if (drawerOpen && drawerView === "plugins") closeDrawer(); else openPlugins(); }} expanded={drawerOpen && drawerView === "plugins"} />
           <SourceEnvironment />
         </div>
       </header>
+      )}
       <div
         data-studio-workspace
         data-ui="workspace"
@@ -337,7 +405,9 @@ export function Shell(props: {
       {studio.draftState.reviewOpen ? <EditDialog review={studio.draftState.review} /> : null}
       <UnsavedChangesDialog />
       <Drawer open={drawerOpen} view={drawerView} title={drawerTitle} returnFocus={healthStatus} onClose={closeDrawer}>
-        {drawerView === "health" ? (
+        {drawerView === "plugins" ? (
+          <PluginDrawer />
+        ) : drawerView === "health" ? (
           <HealthPanel
             conditions={conditions}
             repositoryRoot={snapshot.repositoryRoot}
@@ -350,6 +420,12 @@ export function Shell(props: {
         )}
       </Drawer>
       <NotificationStack toasts={toasts} onDismiss={dismissToast} />
+      <TooltipHost adoptTitles={plugins.data?.some(plugin => plugin.enabled && plugin.appearance?.tooltips === "titles") ?? false} />
+      <PluginStyles />
+      <AppearanceBridge />
+      <PageContext />
+      <PluginScripts />
+      <ShadeController />
     </div>
   );
 }

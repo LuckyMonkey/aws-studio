@@ -219,6 +219,8 @@ export type EnvironmentValue =
   | { readonly kind: "reference"; readonly resource: string; readonly display: string };
 
 export interface ModelTarget {
+  /** Read-only model fragment contributed by a Studio plugin. */
+  readonly observed?: import("./plugins").ObservedMark;
   readonly readinessIssues?: readonly DeploymentReadinessIssue[];
   /** Permission sources without a drawable catalog endpoint (schedules, custom integrations). */
   readonly permissionSources?: readonly { readonly relation: "trigger" | "completesCallback" | "integration"; readonly peer: string; readonly label: string; readonly incoming?: boolean; readonly context?: import("./permissions").PermissionContext }[];
@@ -233,6 +235,8 @@ export interface ModelTarget {
   readonly section?: string;
   /** What a person calls it: its route for a routed target, otherwise its id. */
   readonly title: string;
+  /** Plugin supplied icon artwork for an observed target or source decoration. */
+  readonly artwork?: { readonly url: string; readonly alt: string };
   readonly directory?: string;
   /** Logical declaration places, e.g. `http["/graphql"]`, in declaration order. */
   readonly origins: readonly string[];
@@ -261,6 +265,8 @@ export interface ModelTarget {
 // ---------------------------------------------------------------------------
 
 export interface ModelRoute {
+  /** Read-only model fragment contributed by a Studio plugin. */
+  readonly observed?: import("./plugins").ObservedMark;
   /** `route:http:/graphql`, `route:service:/example-service/*`, `route:ws:$connect`, `route:agent:/chat/example`. */
   readonly id: string;
   readonly kind: "http" | "service" | "webSocket" | "agent";
@@ -319,6 +325,8 @@ export interface PermissionCapability {
 }
 
 export interface ModelResource {
+  /** Read-only model fragment contributed by a Studio plugin. */
+  readonly observed?: import("./plugins").ObservedMark;
   readonly readinessIssues?: readonly DeploymentReadinessIssue[];
   /** Native stack fields retain their category without becoming editable authored inputs. */
   readonly nativeKind?: "resource" | "secret" | "value";
@@ -452,6 +460,8 @@ export type Relation =
   | "cdk";
 
 export interface ModelEdge {
+  /** Read-only model fragment contributed by a Studio plugin. */
+  readonly observed?: import("./plugins").ObservedMark;
   readonly readinessIssues?: readonly DeploymentReadinessIssue[];
   readonly permissionContext?: import("./permissions").PermissionContext;
   readonly authorization?: import("./permissions").ConnectionAuthorization;

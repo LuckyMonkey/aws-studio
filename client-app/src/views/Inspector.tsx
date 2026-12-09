@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { ObservedInspector, PluginInspectorSections } from "../plugins/slots";
 import { useLayoutEffect, useRef } from "react";
 import { networkFixtureIds } from "../../shared/descriptions";
 import { aggregateConnections, connectionHasSource } from "../connections";
@@ -55,7 +56,7 @@ export function Inspector() {
 
 /** Every section, setting, action and source link for one selection, with its pending-change footer. */
 export function InspectorContent({ selected }: { readonly selected: string }) {
-  const { index, snapshot, model, inspectorNavigation } = useStudio();
+  const { index, snapshot, model, inspectorNavigation, select } = useStudio();
   const content = useRef<HTMLDivElement>(null);
   const memory = inspectorNavigation.presentation;
   useLayoutEffect(() => {
@@ -85,6 +86,7 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
   const resource = database?.stackSelection === selected ? database.stack : index.resources.get(selected);
   const localDatabase = index.localServices.get(selected);
   const connection = model.edges.find((edge) => edge.id === selected);
+  const observed = target?.observed ?? route?.observed ?? resource?.observed ?? connection?.observed;
   const groupedConnection = aggregateConnections(model, Object.values(snapshot.models)).find(
     (group) => group.id === selected || group.members.some(member => member.sourceIds) && connectionHasSource(group, selected),
   );
@@ -109,6 +111,12 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
     snapshot.schema.relations.some((relation) => relation.id === selected);
   const island = selected.startsWith("island:");
   const fixture = (model.networks ?? []).flatMap(networkFixtureIds).includes(selected);
+  if (observed) {
+    return <div className={inspectorContentClasses} key={selected} data-slot="inspector-content">
+      <ObservedInspector selected={selected} />
+    </div>;
+  }
+  const kind = gateway ? "gateway" : target ? "target" : route ? "route" : resource ? "resource" : connection ? "connection" : "other";
   return (
     <>
       <div
@@ -143,6 +151,7 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
         {schemaEntity ? <SchemaDetails /> : null}
         {island ? <IslandInspector id={selected} key={selected} /> : null}
         {fixture ? <NetworkFixtureView id={selected} /> : null}
+        <PluginInspectorSections selected={selected} kind={kind} onEntity={select} />
         {!gateway &&
         !target &&
         !route &&

@@ -23,12 +23,14 @@ import { Shell } from "./views/Shell";
 import "./styles.css";
 import { preloadMapIcons } from "./icon-images";
 import { initializeStudioTheme } from "./theme";
+import { PluginPageView } from "./plugins/slots";
 
 initializeStudioTheme();
 preloadMapIcons();
 
 interface Search {
   readonly select?: string;
+  readonly lens?: string;
 }
 
 // An exported component gives the entry a React Refresh boundary.
@@ -101,8 +103,10 @@ export function Root() {
 
 const rootRoute = createRootRoute({
   component: Root,
-  validateSearch: (search: Record<string, unknown>): Search =>
-    typeof search.select === "string" ? { select: search.select } : {},
+  validateSearch: (search: Record<string, unknown>): Search => ({
+    ...(typeof search.select === "string" ? { select: search.select } : {}),
+    ...(typeof search.lens === "string" ? { lens: search.lens } : {}),
+  }),
 });
 // The landscape is the home view.
 const isometricRoute = createRoute({
@@ -219,7 +223,16 @@ const webSocketsRoute = createRoute({
   path: "/websockets",
   component: lazyRouteComponent(() => import("./views/websockets/WebSockets"), "WebSockets"),
 });
+const pluginPageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plugins/$plugin/$page",
+  component: function PluginPage() {
+    const { plugin, page } = pluginPageRoute.useParams();
+    return <PluginPageView plugin={plugin} page={page} />;
+  },
+});
 const routeTree = rootRoute.addChildren([
+  pluginPageRoute,
   isometricRoute,
   legacyIsometricRoute,
   databaseRoute.addChildren([databaseIndexRoute, databaseSchemaRoute, databaseHistoryRoute, databaseStatusRoute, databaseSqlRoute, databaseRetentionRoute]),

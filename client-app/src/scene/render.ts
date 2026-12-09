@@ -257,11 +257,13 @@ export class SceneRenderer {
   private atmosphere: { readonly left: number; readonly width: number; readonly height: number; readonly base: CanvasGradient; readonly vignette: CanvasGradient; readonly blooms: readonly CanvasGradient[] } | undefined;
   /** The palette for Studio's current theme. */
   private look: MapLook = MAP_LOOK.dark;
+  /** Allow an enabled plugin backdrop to show through the map floor. */
+  transparentGround = false;
   /** How many slabs and standing items the last frame drew, after culling. */
   drawnItems = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly invalidate: () => void = () => {}) {
-    const context = canvas.getContext("2d", { alpha: false });
+    const context = canvas.getContext("2d", { alpha: true });
     if (!context) throw new Error("This browser offers no 2D canvas.");
     this.context = context;
     this.circle.arc(0, 0, 1, 0, Math.PI * 2);
@@ -315,6 +317,7 @@ export class SceneRenderer {
     };
     for (const item of [...scene.nodes, ...scene.props]) {
       load(item.icon, iconUrl(item.icon));
+      if ("artworkUrl" in item && item.artworkUrl) load(item.artworkUrl, item.artworkUrl);
       // Include both Errors-filter states so toggling it needs no additional load.
       for (const errors of [true, false]) {
         for (const badge of Object.values(cornerBadges(item, errors))) {
@@ -487,8 +490,11 @@ export class SceneRenderer {
     }
 
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    context.fillStyle = this.atmosphereFor(viewport, state.stage).base;
-    context.fillRect(0, 0, viewport.width, viewport.height);
+    if (this.transparentGround) context.clearRect(0, 0, viewport.width, viewport.height);
+    else {
+      context.fillStyle = this.atmosphereFor(viewport, state.stage).base;
+      context.fillRect(0, 0, viewport.width, viewport.height);
+    }
     this.animating = false;
     if (!prepared || this.iconsPending) {
       this.drawnItems = 0;

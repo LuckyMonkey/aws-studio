@@ -31,6 +31,7 @@ import { GraphQLSchema } from "./graphql/GraphQLSchema";
 import { GraphQLClient } from "./graphql/GraphQLClient";
 import { GraphQLExplorer, type PreparedGraphQLDocument } from "./graphql/GraphQLExplorer";
 import { NavigationStrip, navigationItemClasses } from "./NavigationStrip";
+import { PluginGraphQL } from "../plugins/slots";
 
 export type GraphQLSection = "schema" | "explorer" | "client";
 const sectionLinks: Readonly<Record<GraphQLSection, LinkId>> = { schema: "prisma-pothos", explorer: "pothos-generated", client: "generated-client" };
@@ -245,6 +246,7 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
               <div hidden={activeSection !== "explorer"} inert={activeSection !== "explorer"}><GraphQLExplorer client={workspace.data.client} repositoryRoot={repositoryRoot} visible={activeSection === "explorer"} prepared={prepared} /></div>
               <div hidden={activeSection !== "client"} inert={activeSection !== "client"}><GraphQLClient client={workspace.data.client} repositoryRoot={repositoryRoot} onExplore={explore} /></div>
             </> : null}
+            <PluginGraphQL />
           </div>
         </div>
       </div>

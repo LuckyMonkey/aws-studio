@@ -23,6 +23,7 @@ import { CodingTaskActivity } from "./CodingTaskActivity";
 import { AgentModelControls } from "./AgentModelControls";
 import type { ContractDecision } from "../../../shared/contract-propagation";
 import { ContractTaskProgress, contractStageNames } from "../graphql/GraphQLContractWorkflow";
+import { PluginCoding } from "../../plugins/slots";
 
 /** Unmount the reader while hidden so retained composer state adds no context subscriptions. */
 function CodingContextReader({ includeContext, onContext }: { readonly includeContext: boolean; readonly onContext: (value: Sightline | undefined) => void }) {
@@ -162,6 +163,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   return <section ref={panel} aria-label="Coding tasks" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-sheet p-4 text-label">
     {visible && showComposer ? <CodingContextReader includeContext={includeContext} onContext={setContext} /> : null}
     <div className="mx-auto grid w-full max-w-[880px] gap-4">
+      <PluginCoding />
       <div className="flex flex-wrap items-end gap-2 border-b border-rule pb-3">
         <label className="grid min-w-0 flex-[1_1_180px] gap-1 text-caption text-graphite" htmlFor="coding-task-select">Saved tasks
           <Select className="text-label text-ink" id="coding-task-select" value={showComposer && !starting ? "" : coding.selected ?? ""} disabled={busy || !coding.list.data?.tasks.length} onChange={event => { coding.select(event.target.value); setComposeOpen(false); }}>

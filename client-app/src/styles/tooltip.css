@@ -1,0 +1,19 @@
+/* Delayed-expansion tooltip (TooltipHost). Plugins may restyle [data-ui="tooltip"]. */
+.studio-tip { position: absolute; z-index: 2147483001; max-width: 260px; padding: 8px 12px; border-radius: 10px; pointer-events: none;
+  background: var(--ink); color: var(--sheet); border: 1px solid var(--rule-strong);
+  box-shadow: 0 12px 28px rgb(10 14 22 / .28), 0 2px 6px rgb(10 14 22 / .18);
+  font: 12.5px/1.4 var(--sans); animation: studio-tip-up .14s cubic-bezier(.2,.8,.2,1); }
+.studio-tip b { display: block; font-size: 13px; font-weight: 600; }
+.studio-tip span { display: none; opacity: .82; white-space: pre-line; }
+.studio-tip.more { max-width: 290px; }
+.studio-tip.more span { display: block; margin-top: 3px; animation: studio-tip-unfold .18s ease-out; }
+.studio-tip.has-more:not(.more) b::after { content: " …"; opacity: .6; font-weight: 400; }
+.studio-tip i { position: absolute; left: var(--ax, 50%); bottom: -5px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: var(--ink); }
+.studio-tip.below i { bottom: auto; top: -5px; }
+.studio-tip.right { animation-name: studio-tip-side; }
+.studio-tip.right i { left: -5px; top: var(--ay, 50%); bottom: auto; margin: -5px 0 0; }
+.studio-tip[hidden] { display: none; }
+@keyframes studio-tip-unfold { from { opacity: 0; transform: translateY(-3px); } }
+@keyframes studio-tip-up { from { opacity: 0; transform: translateY(4px); } }
+@keyframes studio-tip-side { from { opacity: 0; transform: translateX(-6px); } }
+@media (prefers-reduced-motion: reduce) { .studio-tip, .studio-tip.more span { animation: none; } }

@@ -13,6 +13,7 @@ import { remapEntity } from "../shared/naming";
 import { indexModel, titleOf, type ModelIndex } from "./lookup";
 import { useInspectorNavigation, type InspectorNavigation } from "./inspector-navigation";
 import { useAwsProfileSelection, type ModeProfiles } from "./aws-profile-selection";
+import { usePresentation, type PresentationState } from "./plugins/presentation";
 
 export type { Toast } from "./ui/useToasts";
 interface StudioContextValue {
@@ -40,6 +41,8 @@ interface StudioContextValue {
   readonly namingRevision?: string;
   readonly created?: { readonly id: string; readonly revision: string };
   readonly applyDraft: () => Promise<void>;
+  /** Plugin presentation is view-only; draft state remains based on the source snapshot. */
+  readonly plugins: PresentationState;
 }
 const StudioContext = createContext<StudioContextValue | undefined>(undefined);
 export function useStudio(): StudioContextValue {
@@ -104,7 +107,9 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
     if (selected !== routedSelection) void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, select: selected }), replace: true });
   }, [selected, routedSelection, navigate]);
   useLayoutEffect(() => draft.sync(response.snapshot, selected, mode), [draft, response.snapshot, selected, mode]);
-  const snapshot = useMemo(() => presentedSnapshot(draftState.baseline), [draftState.baseline]);
+  const baseSnapshot = useMemo(() => presentedSnapshot(draftState.baseline), [draftState.baseline]);
+  const plugins = usePresentation(baseSnapshot, draftState.mode);
+  const snapshot = plugins.snapshot;
   const model = snapshot.models[draftState.mode];
   const index = useMemo(() => indexModel(model), [model]);
   const inspection = useInspectorNavigation({ selected, ready: selected === draftState.selected, aliases: entityAliases,
@@ -160,6 +165,6 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
     },
     model, index, selected: draftState.selected,
     select: id => inspection.select(resolveSelection(id)), inspect: (id, focus) => inspection.inspect(databaseAliases.get(id) ?? id, focus),
-    inspectorNavigation: inspection.navigation, live, toast, toasts, dismissToast, draft, draftState, applyDraft, created: draftState.applied?.names ? undefined : created, entityAliases, namingRevision,
+    inspectorNavigation: inspection.navigation, live, toast, toasts, dismissToast, draft, draftState, applyDraft, created: draftState.applied?.names ? undefined : created, entityAliases, namingRevision, plugins,
   }}>{props.children}</StudioContext.Provider>;
 }

@@ -1,0 +1,8 @@
+{
+  "id": "iam-scope",
+  "name": "IAM scope",
+  "version": "2.0.0",
+  "studio": 1,
+  "description": "Flags wildcard actions and resources in identity policies and in each workload's declared access. Read-only.",
+  "entry": "main.lua"
+}

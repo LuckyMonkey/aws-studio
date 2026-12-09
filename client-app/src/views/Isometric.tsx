@@ -66,6 +66,10 @@ import { MapToolbar } from "./map/MapToolbar";
 import { ComposePreview } from "./map/ComposePreview";
 import { ThemeToggle } from "./map/ThemeToggle";
 import { tagGroups, tagKeys, UNTAGGED_FILTER } from "../tag-groups";
+import { LensSwitcher, MAP_QUERY_EVENT, PluginLegend, useBarFind } from "../plugins/slots";
+import { usePluginList } from "../plugins/api";
+import { TILE_HEIGHT, TILE_WIDTH } from "../scene/iso";
+import { APPLICATION_LENS } from "../plugins/presentation";
 
 const TAG_VIEW_STORAGE = "framework-studio:isometric-tag-filter";
 interface TagFilterPreference {
@@ -143,12 +147,15 @@ export function Isometric() {
     draft,
     entityAliases,
     namingRevision,
+    plugins,
   } = useStudio();
   const hasEntities =
     model.targets.length > 0 || model.resources.length > 0 || !!model.networks?.length;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const connectionBarRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const backdrop = usePluginList().data?.some(plugin => plugin.enabled && plugin.backdrop) ?? false;
   const rendererRef = useRef<SceneRenderer | undefined>(undefined);
   const [motion, setMotion] = useState(() => !reducedMotion());
   const theme = useStudioTheme();
@@ -158,6 +165,12 @@ export function Isometric() {
   // Starts on with every page load: errors show whatever the category filters hide.
   const [errorsShown, setErrorsShown] = useState(true);
   const [query, setQuery] = useState("");
+  const barFind = useBarFind();
+  useEffect(() => {
+    const follow = (event: Event) => setQuery(String((event as CustomEvent<string>).detail ?? ""));
+    window.addEventListener(MAP_QUERY_EVENT, follow);
+    return () => window.removeEventListener(MAP_QUERY_EVENT, follow);
+  }, []);
   const [resourceKind, setResourceKind] = useState("");
   // Whether Resources is open beneath any inspector; a selection always shows its inspector.
   const [browsing, setBrowsing] = useState(false);
@@ -218,6 +231,8 @@ export function Isometric() {
       buildScene(model, {
         conditions,
         resourceAvailability,
+        sectionCaptions: plugins.sectionCaptions,
+        reportedIssues: plugins.reportedIssues,
         layoutModels: [snapshot.models.dev, snapshot.models.prod],
         layoutSettings: {
           aspect,
@@ -227,7 +242,7 @@ export function Isometric() {
           preservePositions: namingRevision === snapshot.revision,
         },
       }),
-    [model, snapshot.models, conditions, resourceAvailability, aspect, namingRevision],
+    [model, snapshot.models, conditions, resourceAvailability, aspect, namingRevision, plugins.sectionCaptions, plugins.reportedIssues],
   );
   const scene = useMemo(
     () =>
@@ -337,6 +352,7 @@ export function Isometric() {
     theme,
     categories,
     errors: errorsShown,
+    backdrop,
     focus: focusState,
     tween: undefined as Tween | undefined,
     cards: [] as readonly CardHit[],
@@ -361,6 +377,7 @@ export function Isometric() {
   live.current.theme = theme;
   live.current.categories = categories;
   live.current.errors = errorsShown && hasErrors;
+  live.current.backdrop = backdrop;
   live.current.focus = focusState;
 
   const draw = useCallback(() => {
@@ -378,6 +395,15 @@ export function Isometric() {
       if (t >= 1) state.tween = undefined;
     }
     rememberedCamera = state.camera;
+    renderer.transparentGround = state.backdrop;
+    const layer = backdropRef.current;
+    if (layer) {
+      const camera = `${state.camera.x.toFixed(2)},${state.camera.y.toFixed(2)},${state.camera.zoom.toFixed(4)},${state.viewport.width},${state.viewport.height}`;
+      if (layer.dataset.camera !== camera) {
+        layer.dataset.camera = camera;
+        layer.dispatchEvent(new CustomEvent("studio-map-camera", { detail: { x: state.camera.x, y: state.camera.y, zoom: state.camera.zoom, width: state.viewport.width, height: state.viewport.height, tileWidth: TILE_WIDTH, tileHeight: TILE_HEIGHT } }));
+      }
+    }
     renderer.setScene(state.scene);
     renderer.setTheme(state.theme);
     const renderSelected = state.preview ?? state.selected;
@@ -581,7 +607,7 @@ export function Isometric() {
     };
   }, [schedule, resize, hasEntities]);
 
-  useEffect(schedule, [schedule, scene, selected, motion, theme, focusState, categories, errorsShown]);
+  useEffect(schedule, [schedule, scene, selected, motion, theme, focusState, categories, errorsShown, backdrop]);
   useEffect(() => {
     if (pendingLayoutFit.current) {
       pendingLayoutFit.current = false;
@@ -1143,6 +1169,26 @@ export function Isometric() {
     [scene, visibleSelected, index, inspect, setHovered],
   );
 
+  if (!hasEntities && (plugins.loading || plugins.applicationOff || plugins.lens !== APPLICATION_LENS || plugins.lenses.length > 0)) {
+    const onApplication = plugins.lens === APPLICATION_LENS;
+    return (
+      <div data-ui="landscape-workspace" className="flex h-full min-h-0 flex-col">
+        <div data-ui="empty" className="grid max-w-2xl gap-3 p-6">
+          <p className="m-0">
+            {plugins.loading
+              ? "Loading the map…"
+              : !onApplication
+                ? "This map has nothing to show right now."
+                : plugins.applicationOff
+                  ? "The application is switched off on this Studio. Choose another map, or switch the application on in Plugins → Application."
+                  : `The ${model.mode === "dev" ? "development" : "production"} graph did not load. Open configuration health for the reason, or choose another map.`}
+          </p>
+          {!plugins.loading && plugins.emptyReasons.length ? <ul className="m-0 grid gap-1 pl-5 text-label text-graphite">{plugins.emptyReasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : null}
+          {!plugins.loading ? <LensSwitcher /> : null}
+        </div>
+      </div>
+    );
+  }
   if (!hasEntities) {
     return (
       <div data-ui="landscape-workspace" className="flex h-full min-h-0 flex-col">
@@ -1161,6 +1207,7 @@ export function Isometric() {
           query,
           matches,
           selected,
+          hidden: barFind,
           inputRef: searchRef,
           onChange: setQuery,
           onClearSelection: () => select(undefined),
@@ -1194,7 +1241,8 @@ export function Isometric() {
         <div
           data-ui="landscape"
           className={cx(
-            "relative flex-1 overflow-hidden bg-map-ground text-map-ink",
+            "relative flex-1 overflow-hidden text-map-ink",
+            backdrop ? "bg-transparent" : "bg-map-ground",
             // Activity opens over the map: the canvas keeps its height and runs on beneath the
             // tray, so nothing here moves. A panel stacked under a narrow map sits in between.
             "activity-open:h-[calc(100%+min(var(--activity-drawer-visible,var(--activity-drawer)),max(0px,calc(var(--activity-slot-max,100dvh)-var(--activity-bar-height,40px)-1px))))]",
@@ -1204,6 +1252,7 @@ export function Isometric() {
           )}
           ref={containerRef}
         >
+          {backdrop ? <div ref={backdropRef} data-ui="landscape-backdrop" aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" /> : null}
           <canvas
             ref={canvasRef}
             data-ui="landscape-canvas"
@@ -1318,7 +1367,9 @@ export function Isometric() {
             )}
           >
             <div className="flex min-w-0 max-w-[calc(100%-104px)] flex-col items-start gap-2">
-              <ComposePreview motion={motion} present={model.mode === "dev"} />
+              <LensSwitcher />
+              <PluginLegend />
+              <ComposePreview motion={motion} present={model.mode === "dev" && plugins.lens === APPLICATION_LENS} />
             </div>
             <span className="pointer-events-none flex-1" />
             <ThemeToggle motion={motion} />

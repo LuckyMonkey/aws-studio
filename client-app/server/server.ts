@@ -65,6 +65,11 @@ import { graphqlChainRouter } from "./graphql-chain/routes";
 import { graphqlWorkspaceRouter } from "./graphql-workspace/routes";
 import { GraphQLRuntimeService } from "./graphql-workspace/runtime";
 import { readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioInstallation, studioReleaseArchive } from "./project-release";
+import { PluginRuntime } from "./plugins/runtime";
+import { pluginApiRouter, pluginConsoleRouter, pluginFilesRouter } from "./plugins/router";
+import { readStudioSurface } from "./plugins/styles";
+import { rejectObservedRefs } from "./plugins/guard";
+import { StudioModules } from "./plugins/modules";
 
 /**
  * The studio's HTTP surface: one origin, on the loopback interface only.
@@ -83,6 +88,11 @@ import { readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioI
 
 const STUDIO_ROOT = path.resolve(__dirname, "..");
 const DEFAULT_PORT = 4590;
+
+/** Shipped plugin folders first, followed by operator-managed plugin directories. */
+function pluginDirectories(): string[] {
+  return [path.join(STUDIO_ROOT, "plugins"), ...(process.env.STUDIO_PLUGIN_DIRS ?? "").split(path.delimiter).map(value => value.trim()).filter(Boolean)];
+}
 
 function portFrom(args: readonly string[]): number {
   const flag = args.indexOf("--port");
@@ -266,6 +276,11 @@ async function configureServer(
     }
     return results;
   };
+  const pluginStateDir = process.env.STUDIO_PLUGIN_STATE_DIR ?? path.join(repositoryRoot, ".cache/framework-studio");
+  const modules = new StudioModules(pluginStateDir);
+  if (!modules.application) log("Application module is off: the repository's own app is not evaluated.");
+  // Latest upstream SnapshotBuilder has no module switch; presentation controls
+  // whether the application graph is shown while plugins remain available.
   const builder = new SnapshotBuilder(repositoryRoot, log, () => inputSetupProblems);
   const refreshes = new Set<Promise<StudioState | undefined>>();
   defer(async () => {
@@ -374,6 +389,16 @@ async function configureServer(
   app.disable("x-powered-by");
 
   app.use(hostGuard(port));
+  const plugins = new PluginRuntime({
+    dirs: pluginDirectories(),
+    stateDir: pluginStateDir,
+    surface: readStudioSurface(STUDIO_ROOT),
+    basePath: process.env.STUDIO_BASE_PATH ?? "/",
+  });
+  defer(() => plugins.close());
+  for (const plugin of plugins.list()) log(`Plugin ${plugin.id} ${plugin.version}: ${plugin.status}${plugin.problems.length ? ` (${plugin.problems.join("; ")})` : ""}`);
+  app.use("/plugin-files", pluginFilesRouter(plugins));
+  app.use("/console", pluginConsoleRouter(plugins, mode => builder.current?.snapshot.models[mode], () => (process.env.STUDIO_PUBLIC_ORIGINS ?? "").split(",").map(value => value.trim()).filter(Boolean)));
   app.get("/_studio/runtime-ready", (_request, response) => response.json({ pid: process.pid, activation: process.env.FRAMEWORK_STUDIO_ACTIVATION_NONCE ?? null }));
 
   const api = express.Router();
@@ -398,6 +423,18 @@ async function configureServer(
     next();
   });
   const send = sendJson;
+  // Observed plugin entities are presentation-only and cannot enter any write path.
+  api.use(rejectObservedRefs(() => plugins.ids()));
+  api.get("/plugins/modules", (_request, response) => send(response, () => modules.read()));
+  api.post("/plugins/modules", (request, response) => send(response, () => {
+    if (typeof request.body?.application !== "boolean") throw Object.assign(new Error("application must be a boolean."), { status: 400 });
+    const state = modules.set({ application: request.body.application });
+    log(`Application module switched ${state.application ? "on" : "off"}.`);
+    void refresh([]);
+    broadcast("plugin", { reason: "modules", ...state });
+    return state;
+  }));
+  api.use("/plugins", pluginApiRouter(plugins, send, mode => builder.current?.snapshot.models[mode], detail => broadcast("plugin", detail), () => builder.current?.snapshot.revision ?? ""));
   api.use("/graphql/chain", graphqlChainRouter(graphqlChain));
   api.use("/graphql", graphqlWorkspaceRouter(repositoryRoot, new GraphQLRuntimeService(repositoryRoot, () => deploy.localStatus())));
   api.use("/agent-lab", agentLabRouter(agentLab));
@@ -720,4 +757,6 @@ async function configureServer(
 
   log("Evaluating the repository…");
   await refresh([]);
+  // Have the default plugin map ready before the first visitor asks for it.
+  plugins.warm(mode => builder.current?.snapshot.models[mode], () => builder.current?.snapshot.revision ?? "");
 }

@@ -9,7 +9,8 @@ export type WorkspaceKind =
   | "cognito"
   | "domains"
   | "websockets"
-  | "graphql";
+  | "graphql"
+  | "plugins";
 type Availability =
   "not-loaded" | "loading" | "error" | "available" | "not-applicable";
 type Diagnostic = {
@@ -21,6 +22,7 @@ type Diagnostic = {
 type Destination = { deployment: string; region: string };
 type Selection = { table: string; field?: string; relation?: string };
 export interface WorkspaceFragments {
+  plugins?: { plugin: string; page: string; blocks: number };
   map?: {
     search: string;
     resourceKind: string;
@@ -544,6 +546,22 @@ const contributors = {
     availability: "not-loaded",
     status: "source-only",
   }),
+  plugins: ({ fragments, omitted }: ContributorInput) => {
+    privacy(omitted, "workspace.plugins.page-content");
+    const page = fragments.plugins;
+    return {
+      kind: "plugins" as const,
+      evidence: "local-view",
+      availability: page ? "available" : "not-loaded",
+      ...(page
+        ? {
+            plugin: safeText(page.plugin, "workspace.plugins.plugin", omitted, 60),
+            page: safeText(page.page, "workspace.plugins.page", omitted, 60),
+            blocks: page.blocks,
+          }
+        : {}),
+    };
+  },
 } satisfies Record<WorkspaceKind, (inputs: ContributorInput) => unknown>;
 
 export type SightlineWorkspace = ReturnType<

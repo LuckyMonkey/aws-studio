@@ -118,6 +118,7 @@ interface Item {
   readonly badge?: DeploymentBadgeKind;
   readonly icon: IconKey;
   readonly roleIcon?: IconKey;
+  readonly artworkUrl?: string;
   readonly id: string;
   readonly entity: SceneNode["entity"];
   readonly label: string;
@@ -152,19 +153,20 @@ interface IslandSpec {
   readonly group?: string;
 }
 
-function targetItem(target: ModelTarget, mode: Mode, diagnostics?: readonly Diagnostic[], managed = false): Item {
+function targetItem(target: ModelTarget, mode: Mode, diagnostics?: readonly Diagnostic[], managed = false, reported?: readonly EntityIssue[]): Item {
   const { presence, text } = targetPresence(target.lanes, mode);
-  const issues = targetIssues(target, diagnostics);
+  const issues = [...targetIssues(target, diagnostics), ...(reported ?? [])];
   const base = {
     ...(issues.length ? { issues } : {}),
     // A workload keeps its role badge; ownership takes the other corner (`cornerBadges`).
     ...(managed ? { frameworkManaged: true as const } : {}),
     badge: deploymentBadge(target.lanes),
     icon: targetIcon(target),
+    ...(target.artwork ? { artworkUrl: target.artwork.url } : {}),
     id: target.ref,
     entity: "target" as const,
-    label: target.id,
-    kindLabel: ROLE_LABEL[target.role],
+    label: target.observed ? target.title : target.id,
+    kindLabel: target.observed ? target.observed.kind ?? `Observed by ${target.observed.plugin}` : ROLE_LABEL[target.role],
     presence,
     presenceText: text,
     lanes: target.lanes,
@@ -254,7 +256,8 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
   const managed = (id: string) => isFrameworkManaged(model, id);
   const catalogItem = (resource: ModelResource) => resourceItem(resource, mode, managed(resource.id), options.resourceAvailability?.[resource.id], resourceIndex);
   const apiGroups = [gatewaysOf(model).map(gateway => gatewayItem(gateway, mode, managed(gateway.id)))];
-  const entry: IslandSpec[] = [{
+  const observedOnly = model.targets.length > 0 && model.targets.every(target => target.observed) && apiGroups[0]!.length === 0;
+  const entry: IslandSpec[] = observedOnly ? [] : [{
     id: "island:apis", title: "APIs", region: "entry",
     caption: ["HTTP, WebSocket and AgentCore gateways. Select a gateway to inspect its routes, tools and deployment."],
     bands: [{ id: "band:apis", title: "APIs", caption: [], h: 2, groups: apiGroups }],
@@ -266,6 +269,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
   const byVpc = new Map((model.networks ?? []).map(network => [network.id, { public: [] as Item[], private: [] as Item[], isolated: [] as Item[] }]));
   const agents: Item[] = [];
   const workflows: Item[] = [];
+  const observedSections = new Map<string, { plugin: string; items: Item[] }>();
   for (const resource of model.resources) {
     if (resource.kind === "member" && resource.networkId && resource.networkPlacement && resource.id !== database?.declaration.resource) {
       byVpc.get(resource.networkId!)?.[resource.networkPlacement].push({ ...catalogItem(resource), ...(resource.frameworkManaged === "database" ? { label: "RDS database", kindLabel: `${managed(resource.id) ? "Framework-managed " : ""}Amazon RDS, stacks.${resource.path.join(".")}` } : {}) });
@@ -301,7 +305,14 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
     presenceText: service.enabled ? "Development database, declared in docker-compose.yml. Container status is not monitored." : "Used during development on your machine.",
   })));
   for (const target of model.targets) {
-    const item = targetItem(target, mode, model.diagnostics, managed(target.ref));
+    const item = targetItem(target, mode, model.diagnostics, managed(target.ref), options.reportedIssues?.[target.ref]);
+    if (target.observed) {
+      const title = target.section ?? "Observed";
+      const section = observedSections.get(title) ?? { plugin: target.observed.plugin, items: [] };
+      section.items.push(item);
+      observedSections.set(title, section);
+      continue;
+    }
     if (target.placement.kind === "vpc") byVpc.get(target.placement.networkId)?.[target.placement.subnet].push(item);
     else if (target.kind === "workflow") workflows.push(item);
     else if (target.kind === "agent") agents.push(item);
@@ -402,6 +413,14 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
       bands: [{ id: "band:orchestration", title: "Workflows", caption: [], h: 4, groups: [workflows] }],
     },
   ];
+  for (const [title, section] of observedSections) {
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "observed";
+    compute.push({
+      id: `island:observed:${section.plugin}:${slug}`, title, region: "compute", group: `observed:${section.plugin}`,
+      caption: options.sectionCaptions?.[title] ?? [`Observed by the ${section.plugin} plugin. Read-only: not part of this application's source.`],
+      bands: [{ id: `band:observed:${section.plugin}:${slug}`, title, caption: [], h: 2, groups: [section.items] }],
+    });
+  }
   // Catalog stacks share an island; their public fields stay in the inspector.
   // An input group is one building too: its entries fold into it, and its connections leave from it.
   const groupItem = (group: ModelResource): Item => {

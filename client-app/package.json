@@ -6,6 +6,7 @@
   "description": "A local, source-linked view of framework.config.ts: what the config declares, where each declaration was written, and a narrow set of validated edits written back to it.",
   "scripts": {
     "build": "vite build",
+    "plugin-check": "node --import tsx scripts/plugin-check.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "test": "node ../scripts/with-test-project.mjs node --conditions=development --import ./test/support/register-css.mjs --import tsx --test --test-concurrency=2 test/*.test.ts && node ../scripts/with-test-project.mjs node --import tsx --test --test-concurrency=1 test/contract-propagation.e2e.ts",
     "test:unit": "node ../scripts/with-test-project.mjs node --conditions=development --import ./test/support/register-css.mjs --import tsx --test --test-concurrency=2 test/*.test.ts",
@@ -33,6 +34,7 @@
     "@tanstack/react-query": "^5.99.0",
     "@tanstack/react-router": "^1.170.41",
     "express": "^5.2.1",
+    "fengari": "0.1.5",
     "graphql": "^16.14.0",
     "lucide-react": "^0.545.0",
     "pg": "8.22.0",
