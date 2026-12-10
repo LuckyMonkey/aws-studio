@@ -106,17 +106,31 @@ export class OperationsClient {
         const code = (error as NodeJS.ErrnoException).code;
         if (!["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(code ?? "")) throw error;
       }
-      let launchError: Error | undefined;
+      let launchFailure: string | undefined;
+      let coordinatorReady = false;
       const child = spawn(process.execPath, ["--import", loader, coordinator, this.root, this.state], {
         cwd: this.root, env: this.env, detached: true, stdio: "ignore", windowsHide: true,
       });
-      child.once("error", error => { launchError = error; });
+      child.once("error", error => {
+        launchFailure = (error as NodeJS.ErrnoException).code ?? error.name;
+      });
+      child.once("close", (code, signal) => {
+        if (coordinatorReady || launchFailure || code === 0 && !signal) return;
+        launchFailure = signal ? `signal:${signal}` : `exit:${code ?? "unknown"}`;
+      });
       child.unref();
       // Another Studio may launch simultaneously. The SQLite coordinator lease chooses one.
       for (let attempt = 0; attempt < 100; attempt++) {
-        if (launchError) throw new OperationsError(503, "The operations coordinator could not be started.");
+        if (launchFailure) {
+          console.error(`[aws-studio] Operations coordinator exited before readiness (${launchFailure}).`);
+          throw new OperationsError(503, `The operations coordinator exited before becoming ready (${launchFailure}). Check private state permissions and the installed Node runtime; existing operation evidence was preserved.`);
+        }
         await new Promise(resolve => setTimeout(resolve, 100));
-        try { return await this.connected(); } catch (error) {
+        try {
+          const info = await this.connected();
+          coordinatorReady = true;
+          return info;
+        } catch (error) {
           if (error instanceof OperationsError && error.status === 409) throw error;
         }
       }

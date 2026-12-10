@@ -182,6 +182,10 @@ private temporary directory is keyed by user, workspace and
 canonical state path. A database lease prevents competing coordinators from replacing a
 live socket, including when clients use symlink aliases. The operation database binds to
 one canonical checkout and refuses discovery or execution from another checkout.
+In container deployments, `FRAMEWORK_STUDIO_STATE_DIRECTORY` must point to private
+persistent storage so operation journals survive Studio replacement; only the IPC socket
+belongs under `/tmp`. Coordinator startup reports a bounded process exit code when its
+child exits before becoming ready.
 
 The [store](../../../client-app/server/operations/store.ts) uses SQLite WAL with
 FULL synchronous commits. Acceptance atomically records immutable intent, request-key
