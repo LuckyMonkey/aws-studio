@@ -3,7 +3,7 @@ import { readPrivateZoneEdit } from "../shared/private-dns";
 import { isLocalProcessKind } from "../shared/operations";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -676,10 +676,16 @@ async function configureServer(
 
   if (isClosing()) return;
   let pageForRequest: (url: string) => Promise<string>;
-  if (studioDistributionMetadata.frameworkIntegrity) {
-    const page = readFileSync(path.join(STUDIO_ROOT, "index.html"), "utf8");
+  const configuredStaticDirectory = process.env.STUDIO_STATIC_DIR?.trim();
+  const staticDirectory = configuredStaticDirectory
+    ? path.resolve(configuredStaticDirectory)
+    : studioDistributionMetadata.frameworkIntegrity ? path.join(STUDIO_ROOT, "dist") : undefined;
+  if (staticDirectory) {
+    const indexFile = configuredStaticDirectory ? path.join(staticDirectory, "index.html") : path.join(STUDIO_ROOT, "index.html");
+    if (!existsSync(indexFile)) throw new Error(`The built Studio page is missing at ${indexFile}.`);
+    const page = readFileSync(indexFile, "utf8");
     pageForRequest = async () => page;
-    app.use(express.static(path.join(STUDIO_ROOT, "dist"), { index: false, redirect: false }));
+    app.use(express.static(staticDirectory, { index: false, redirect: false }));
   } else {
     const { createServer: createVite } = await import("vite");
     const vite = await createVite({
