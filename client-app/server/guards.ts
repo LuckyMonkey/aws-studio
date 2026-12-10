@@ -8,8 +8,8 @@ import type { NextFunction, Request, Response } from "express";
  *   name, unless the operator explicitly lists an exact proxy host in
  *   STUDIO_ALLOWED_HOSTS. This keeps DNS rebinding blocked by default.
  * - `apiGuard` demands the per-process token, which only the page this server
- *   served can read, and for anything that changes state, an Origin of this
- *   server.
+ *   served can read, and for anything that changes state, either this server's
+ *   own origin or an explicitly configured public origin forwarded by its proxy.
  */
 
 export function studioAllowedHostnames(port: number): string[] {
@@ -43,14 +43,16 @@ function equalTokens(expected: string, supplied: unknown): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function apiGuard(token: string) {
+export function apiGuard(token: string, publicOrigins: readonly string[] = []) {
+  const trustedOrigins = new Set(publicOrigins);
   return (request: Request, response: Response, next: NextFunction): void => {
     const supplied = request.get("x-studio-token") ?? (request.path === "/events" ? request.query.token : undefined);
     if (!equalTokens(token, supplied)) {
       response.status(401).json({ error: "Missing or wrong studio token. Reload the page the studio served." });
       return;
     }
-    if (request.method !== "GET" && request.get("origin") !== `http://${request.headers.host}`) {
+    const origin = request.get("origin");
+    if (request.method !== "GET" && origin !== `http://${request.headers.host}` && !trustedOrigins.has(origin ?? "")) {
       response.status(403).json({ error: "Changes are accepted only from the studio's own page." });
       return;
     }

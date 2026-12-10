@@ -400,15 +400,16 @@ async function configureServer(
     surface: readStudioSurface(STUDIO_ROOT),
     basePath: process.env.STUDIO_BASE_PATH ?? "/",
   });
+  const publicOrigins = (process.env.STUDIO_PUBLIC_ORIGINS ?? "").split(",").map(value => value.trim()).filter(Boolean);
   defer(() => plugins.close());
   for (const plugin of plugins.list()) log(`Plugin ${plugin.id} ${plugin.version}: ${plugin.status}${plugin.problems.length ? ` (${plugin.problems.join("; ")})` : ""}`);
   app.use("/plugin-files", pluginFilesRouter(plugins));
-  app.use("/console", pluginConsoleRouter(plugins, mode => builder.current?.snapshot.models[mode], () => (process.env.STUDIO_PUBLIC_ORIGINS ?? "").split(",").map(value => value.trim()).filter(Boolean)));
+  app.use("/console", pluginConsoleRouter(plugins, mode => builder.current?.snapshot.models[mode], () => publicOrigins));
   app.get("/_studio/runtime-ready", (_request, response) => response.json({ pid: process.pid, activation: process.env.FRAMEWORK_STUDIO_ACTIVATION_NONCE ?? null }));
 
   const api = express.Router();
   api.use(express.json({ limit: "640kb" }));
-  api.use(apiGuard(token));
+  api.use(apiGuard(token, publicOrigins));
   api.use((request, response, next) => {
     if (request.method !== "GET" && request.get("x-studio-protocol") !== STUDIO_PROTOCOL_VERSION) {
       response.status(409).json({ error: STUDIO_RESTART_MESSAGE }); return;

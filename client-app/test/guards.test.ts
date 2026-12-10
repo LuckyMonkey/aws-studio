@@ -17,6 +17,7 @@ import { readIntent } from "../server/server";
  */
 
 const token = "a".repeat(48);
+const publicOrigins = ["https://go.fridge.run", "http://go.fridge.local"];
 let server: Server;
 let port: number;
 
@@ -28,7 +29,7 @@ before(async () => {
   process.env.STUDIO_ALLOWED_HOSTS = `aws-studio:${port}`;
   app.use(hostGuard(port));
   const api = express.Router();
-  api.use(apiGuard(token));
+  api.use(apiGuard(token, publicOrigins));
   api.get("/snapshot", (_request, response) => response.json({ ok: true }));
   api.post("/edits/apply", (_request, response) => response.json({ ok: true }));
   app.use("/api", api);
@@ -63,11 +64,12 @@ test("the API needs the token", async () => {
   assert.equal(await call({ path: "/api/snapshot", headers: { "x-studio-token": token } }), 200);
 });
 
-test("a change needs the token and the studio's own origin", async () => {
+test("a change needs the token and a trusted Studio origin", async () => {
   const headers = { "x-studio-token": token };
   assert.equal(await call({ method: "POST", path: "/api/edits/apply", headers }), 403);
   assert.equal(await call({ method: "POST", path: "/api/edits/apply", headers: { ...headers, origin: "http://attacker.example" } }), 403);
   assert.equal(await call({ method: "POST", path: "/api/edits/apply", headers: { ...headers, origin: `http://127.0.0.1:${port}` } }), 200);
+  assert.equal(await call({ method: "POST", path: "/api/edits/apply", headers: { ...headers, origin: "https://go.fridge.run" } }), 200);
 });
 
 test("only framework.config.ts and framework-config/*.ts are writable", () => {
