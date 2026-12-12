@@ -57,9 +57,29 @@
           var actions = document.getElementById("studio-shade-actions");
           var failed = false;
           var finished = false;
+          var startedAt = performance.now();
+          var lastStep = step.textContent || "Starting Studio…";
+          function elapsedMs() { return Math.round(performance.now() - startedAt); }
+          window.addEventListener("error", function (event) {
+            var target = event.target;
+            var asset = target instanceof HTMLScriptElement ? target.src : target instanceof HTMLLinkElement ? target.href : "";
+            if (asset) {
+              console.error("[aws-studio] browser resource failed", { path: new URL(asset, location.href).pathname });
+            } else {
+              console.error("[aws-studio] uncaught browser error", { message: event.message, source: event.filename, line: event.lineno, column: event.colno });
+            }
+          }, true);
+          window.addEventListener("unhandledrejection", function (event) {
+            var reason = event.reason;
+            console.error("[aws-studio] unhandled promise rejection", {
+              name: reason && typeof reason === "object" && "name" in reason ? String(reason.name) : typeof reason,
+              message: reason && typeof reason === "object" && "message" in reason ? String(reason.message).slice(0, 500) : String(reason).slice(0, 500),
+            });
+          });
           function finish() {
             if (finished) return;
             finished = true;
+            console.log("[aws-studio] loading shade completed", { elapsedMs: elapsedMs(), lastStep: lastStep });
             bar.parentElement.classList.remove("wait");
             bar.style.width = "100%";
             shade.classList.add("done");
@@ -68,14 +88,19 @@
           window.studioShade = {
             step: function (text, fraction) {
               if (failed || finished) return;
+              if (lastStep !== text) {
+                lastStep = text;
+                console.log("[aws-studio] loading stage", { stage: text, elapsedMs: elapsedMs() });
+              }
               step.textContent = text;
               if (typeof fraction === "number") { bar.parentElement.classList.remove("wait"); bar.style.width = Math.round(fraction * 100) + "%"; }
             },
             fail: function (message) {
               if (finished) return;
               failed = true;
+              console.error("[aws-studio] loading failed", { message: message, lastStep: lastStep, applicationStarted: !!window.studioStarted, elapsedMs: elapsedMs() });
               step.textContent = "Studio could not finish loading.";
-              error.textContent = message;
+              error.textContent = message + " Last step: " + lastStep;
               error.hidden = false;
               actions.hidden = false;
               bar.parentElement.classList.remove("wait");

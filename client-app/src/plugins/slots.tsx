@@ -668,6 +668,25 @@ export function ShadeController() {
 
   const waiting = !plugins.isSuccess ? "plugins" : !chrome.isSuccess ? "chrome" : studio.plugins.loading ? "map" : !stylesReady ? "styles" : !sceneReady ? "scene" : "";
   useEffect(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-ui="landscape-canvas"]');
+    const rect = canvas?.getBoundingClientRect();
+    const sheets = [...document.querySelectorAll<HTMLLinkElement>("link[data-studio-plugin-styles]")];
+    console.log("[aws-studio] startup readiness", {
+      waiting: waiting || "ready",
+      plugins: plugins.status,
+      pluginCount: plugins.data?.length ?? 0,
+      chrome: chrome.status,
+      mapLoading: studio.plugins.loading,
+      lens: studio.plugins.lens,
+      modelStatus: studio.model.status,
+      modelCounts: { targets: studio.model.targets.length, routes: studio.model.routes.length, edges: studio.model.edges.length },
+      styles: { ready: stylesReady, expected: expectedSheets, found: sheets.length, loaded: sheets.filter(link => !!link.sheet).length },
+      canvas: canvas ? { cssWidth: rect?.width ?? 0, cssHeight: rect?.height ?? 0, width: canvas.width, height: canvas.height } : "missing",
+      sceneReady,
+      problem: loadProblem || undefined,
+    });
+  }, [waiting, plugins.status, plugins.data?.length, chrome.status, studio.plugins.loading, studio.plugins.lens, studio.model.status, studio.model.targets.length, studio.model.routes.length, studio.model.edges.length, stylesReady, expectedSheets, sceneReady, loadProblem]);
+  useEffect(() => {
     if (loadProblem) return;
     if (waiting === "plugins") shadeStep("Loading plugins…", 0.3);
     else if (waiting === "chrome") shadeStep("Setting up the bar…", 0.45);

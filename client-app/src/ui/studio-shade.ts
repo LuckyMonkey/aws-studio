@@ -4,4 +4,7 @@ const shade = (): Shade | undefined => (globalThis as { studioShade?: Shade }).s
 export function shadeStep(text: string, fraction?: number): void { shade()?.step(text, fraction); }
 export function shadeFail(message: string): void { shade()?.fail(message); }
 export function shadeDone(): void { shade()?.done(); }
-export function markStarted(): void { (globalThis as { studioStarted?: boolean }).studioStarted = true; }
+export function markStarted(): void {
+  (globalThis as { studioStarted?: boolean }).studioStarted = true;
+  console.log("[aws-studio] application module started", { base: import.meta.env.BASE_URL, path: location.pathname });
+}
