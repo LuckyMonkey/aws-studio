@@ -63,6 +63,8 @@ jobs:
         run: node scripts/bootstrap-test-peer.mjs
       - name: Install the platform dependencies
         run: npm ci
+      - name: Acquire locked starter dependencies before offline database tests
+        run: node .github/scripts/release-smoke.mjs acquire
       - name: Pull the development PostgreSQL image
         run: docker pull postgres:16
       - name: Exercise first start, restart, retained data and unsafe-state refusal
