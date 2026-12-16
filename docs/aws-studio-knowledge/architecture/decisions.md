@@ -201,6 +201,39 @@ guard for legacy artifacts. Use verified compatibility to expand support.
 
 ADR-010 records the architecture and existing contracts.
 
+### Application feedback and adoption
+
+Treat the first downstream app that needs a reusable capability as its regression
+case. Put common semantics in Studio or a public framework entry point. Keep the
+application's composition, product workflows and domain models with the app.
+Include a supported integration in each relevant reference app and document
+how existing users can adopt, decline or recover the change. Validate it on both
+the motivating application when available and a public fixture without private inputs.
+
+The [picker](../../../client-app/server/starter-picker.ts) reads one Git revision.
+[Creation](../../../client-app/server/project-create.ts) records the public repository,
+commit, directory, Studio version and initial framework version and integrity in
+`aws-studio.starter.json` version 1. This is creation history only. Admission uses
+the current manifest, lock, installed framework and evaluator handshake. A starter
+commit identifies a template before naming, identity assignment, installation and
+explicit owner review. It cannot establish ownership of later edits. Do not infer
+history for existing apps. Template approvals stay with the template author.
+
+Use the existing reviewed candidate, source lease and installation journal.
+For each persisted change, prove the complete transition from every supported
+starting revision, including skipped releases. Validate relevant intermediate
+states and repeat application. Check for concurrent changes before activation.
+Reject incomplete paths, drift or unresolved conflicts before writing. A generic
+layout migration engine and automatic reconciliation are outside 1.0.1 support.
+
+Deterministic changes come first. If an ambiguous integration needs assistance,
+bound a separately authorized Coding task to the affected source and diagnostics.
+Preserve a manual path when the agent is unavailable or declines. Revalidate
+the proposed diff, dependency identities, generated output and applicable
+infrastructure identities independently. Require approval of the exact proposal
+through [approved integration](../../../client-app/server/agent-runtime/approved-integration.ts).
+Source recovery cannot reverse a deployment or database operation.
+
 ### Invariants for contributors
 
 1. **Opening preserves existing project state.** Preserve installed dependencies,

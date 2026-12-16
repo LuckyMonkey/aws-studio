@@ -3,6 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } fr
 import path from "node:path";
 import { distributionJson as json, distributionQualification, qualificationCache, readDistributionArchive, withInstalledStudio } from "./distribution-qualification.mjs";
 import { hash, protectedTree } from "./qualification-evidence.mjs";
+import { qualifyHistoricalApps } from "./qualify-supported-starters.mjs";
+import { platformRoot } from "./test-project-source.mjs";
 
 const [archiveInput, studioInput, projectInput, evidenceInput, ...extra] = process.argv.slice(2);
 if (!evidenceInput || extra.length || !process.env.npm_config_cache) {
@@ -16,8 +18,14 @@ assert.notEqual(studioNode, projectNode, "Choose independently installed Studio 
 mkdirSync(path.resolve(evidenceInput));
 const evidence = realpathSync(evidenceInput);
 const { install, record, run, toolchain } = distributionQualification(evidence, cache);
-const { release, bundledFramework, studioRuntime, studioEnv, launcher, starterPin } =
+const { studio, release, bundledFramework, studioRuntime, studioEnv, launcher, starterPin } =
   install(archive, studioNode, projectNode, { readStarterPin: true });
+assert.equal(release.version, json(platformRoot, "package.json").version);
+const settings = json(platformRoot, "scripts/studio-release.json");
+assert.equal(release.frameworkVersion, settings.frameworkVersion);
+assert.equal(release.frameworkIntegrity, settings.frameworkIntegrity);
+const selected = json(platformRoot, "scripts/starters.json");
+assert.deepEqual(json(studio, "scripts/starters.json"), selected);
 
 const project = path.join(evidence, "App é");
 run("create and open an independent app offline", studioRuntime.node,
@@ -33,8 +41,15 @@ for (const key of ["version", "resolved", "integrity"]) {
   assert.equal(appPin[key], starterPin[key], `Create must preserve the embedded starter framework ${key}.`);
 }
 assert.equal(appPin.version, appRelease);
-assert.equal(appPin.integrity, release.frameworkIntegrity, "Studio and the default starter must carry identical framework bytes for 1.0.0.");
+assert.equal(appPin.integrity, release.frameworkIntegrity, "Studio and the default starter must carry the qualified framework bytes.");
 assert.equal(appPin.resolved, projectManifest.dependencies["aws-studio"]);
+assert.deepEqual(json(project, "aws-studio.starter.json"), {
+  version: 1, repository: selected.repository, commit: selected.commit, directory: selected.app,
+  studioVersion: release.version, frameworkVersion: appRelease, frameworkIntegrity: appPin.integrity,
+});
+assert.deepEqual(json(project, "graphql-chain.review.json"), {
+  version: 3, client: null, prisma: null, bindings: { api: null, client: null }, proofs: {},
+}, "A new application must not inherit review decisions.");
 record("independent runtime and artifact identities", {
   studio: release.version, studioRuntime, bundledFramework: release.frameworkVersion, frameworkSha256: hash(bundledFramework),
   appRelease, appRuntime: projectRuntime, appArchive: appPin.resolved, appArchiveIntegrity: appPin.integrity,
@@ -78,4 +93,5 @@ const after = protectedTree(project);
 assert.deepEqual(after, before);
 assert.equal(git("verify source remains clean", ["status", "--porcelain", "--untracked-files=all"]), "");
 assert.equal(git("verify the app revision", ["rev-parse", "HEAD"]), revision);
-record("installed distribution smoke passed", { revision, before, after, permittedState: ".cache/framework-studio", modes: ["dev", "prod"] });
+qualifyHistoricalApps({ evidence, projectNode, studioRuntime, launcher, studioEnv, toolchain, run, record });
+record("installed distribution smoke passed", { revision, starter: selected.commit, before, after, permittedState: ".cache/framework-studio", modes: ["dev", "prod"] });

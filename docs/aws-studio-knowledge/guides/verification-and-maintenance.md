@@ -9,6 +9,9 @@ source:
   - client-app/package.json
   - scripts/pack-studio.ts
   - scripts/verify-studio-distribution.mjs
+  - scripts/qualify-supported-starters.mjs
+  - scripts/supported-starters.json
+  - .github/workflows/verify.yml
   - docs/aws-studio-knowledge/check.mjs
 related:
   - reference.invariants
@@ -54,6 +57,63 @@ Open a clean clone with `--project`. The [project installer](../../../client-app
 
 ## Qualify Studio and framework releases
 
+### Support policy and publication
+
+Studio 1.0.1 targets protocol 1 and the exact public 1.0.0 Task Board framework.
+No project pin advance or structural migration is required. Retain the original
+[Studio distribution](https://github.com/drmatt13/aws-studio/releases/tag/v1.0.0)
+with SHA-256 `3f8b70b00cfea7515c1604edc3a33b7262ba6fbf7ab16b42b5c78bd30c107162`
+and the [historical starter](https://github.com/drmatt13/aws-studio-starter-projects/tree/a6d3220e285e9c0b9e5f541c4d513505239e8370/task-board).
+The [supported list](../../../scripts/supported-starters.json) records app commits
+and exact framework bytes. Keep each listed application until an announced
+retirement identifies the last working Studio and a tested adoption path.
+Support covers tested combinations. A new protocol, unrecognized layout or
+arbitrary source rewrite needs explicit qualification.
+
+1. Start from a short-lived branch. Compare against immutable tags, classify
+   host, framework, template and infrastructure impact, and document downstream
+   adoption. Include regression cases for customized apps, drift, interrupted
+   writes and skipped versions where a transition applies.
+2. Qualify the starter catalog on pull requests. Require **Qualify starter catalog**
+   on its protected main branch. After the exact starter commit is available in
+   that repository, update `scripts/starters.json` and keep the older commits
+   reachable in the checkout. Template CI accepts only an empty review record
+   with six successful executable checks and the exact first-review diagnostics.
+   The full application gate still requires the owner's explicit decisions.
+3. Use the [verification workflow](../../../.github/workflows/verify.yml).
+   It packages once using the retained vendor archive. Each OS checks the same
+   SHA-256, installs the candidate offline, opens a new app and verifies a
+   customized retained checkout. The [historical test](../../../scripts/qualify-supported-starters.mjs)
+   compares protected source and dependency bytes, including existing receipts
+   and uncommitted work. Keep the current and historical starter checkouts
+   available through `AWS_STUDIO_STARTERS` with full Git history.
+4. Require **Release qualification** for main. Source, catalog, PostgreSQL,
+   packaging and every native job must pass. The Apple Silicon job includes
+   Prisma Access, GraphQL and agent browser tests in both Chromium themes.
+   Review installed UI, migration and infrastructure evidence appropriate
+   to the change. A passing source
+   build alone never qualifies an installer. A canceled or partial run must
+   be repeated. Use a new version for any correction to a published artifact.
+5. Only with publication authority, dispatch the workflow on main with
+   `publish` enabled. It repeats qualification and checks the current main SHA,
+   unused version and checksum before creating the GitHub release. Ordinary
+   pushes, tags, pull requests and default dispatches never publish. Restrict
+   direct branch, tag and release writes with repository rules and permissions.
+   Workflow checks alone cannot constrain administrators publishing by hand.
+
+### Local rehearsal
+
+After bootstrap, clean installation, build and `npm run verify`, run
+`node .github/scripts/release-smoke.mjs acquire` under the project toolchain.
+Use the same populated npm cache for the host. With the Studio toolchain on PATH,
+set `AWS_STUDIO_CI_PROJECT_NODE` to the absolute project Node executable,
+`npm_config_cache` to the cache and `AWS_STUDIO_CANDIDATE` to a new absolute
+directory. Run `node .github/scripts/release-smoke.mjs pack`. Record its SHA-256
+independently as `AWS_STUDIO_CANDIDATE_SHA256` and run
+`node .github/scripts/release-smoke.mjs verify`. Keep the JSON evidence.
+
+### Production identity
+
 Studio's framework upgrade review verifies the candidate installation, source
 preflight, and the Contract Chain. It reports production stateful impact as
 unverified. Compare the exact production target in disposable, independently
@@ -75,6 +135,17 @@ agreement for named captures and groups identity, property, and asset changes.
 Keep raw captures and assemblies private. CloudFormation replacement and
 deployed state still require the separately reviewed deployment change set.
 
+For Task Board on Studio 1.0.1, the offline comparison with the 1.0.0 template
+preserved identities and properties in dev (4 stacks, 37 resources) and prod
+(13 stacks, 266 resources). Unbundled hashes include the project source tree.
+Bundled dev matched exactly. In bundled prod, the migration and invocation task
+build contexts differed only in the app instructions, quick start, database
+smoke script and review record. The example agent's source map embeds its
+checkout path. Its JavaScript matched. Compare staged bytes when interpreting
+these differences. Never ignore an asset delta based on its resource type.
+
+### Package a host release
+
 Publish the exact framework archive selected by the starter lock and verify both the interactive server and snapshot mode.
 The Studio identity lives in the root `package.json` and its lockfile.
 The packer reads that version and records it in the installed package. Set the
@@ -91,6 +162,7 @@ artifact in the new Studio distribution. [Independent release decision](../archi
 | Historical packer and fixture pins | Studio toolchain | Reference application toolchain |
 | --- | --- | --- |
 | Studio 1.0.0 with Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
+| Studio 1.0.1 candidate with retained Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
 
 Use the archive integrity to distinguish the public 1.0.0 build from earlier internal fixtures. Qualify an actual artifact on each intended
 native host and runtime pair before advertising support. A source workspace
@@ -102,7 +174,7 @@ directory whose parent exists.
 
 ```sh
 npm_config_cache=/path/to/npm-cache /path/to/node26/bin/node scripts/verify-studio-distribution.mjs \
-  /path/to/aws-studio-1.0.0-distribution.tar.gz /path/to/node26/bin/node \
+  /path/to/aws-studio-1.0.1-distribution.tar.gz /path/to/node26/bin/node \
   /path/to/node24/bin/node /path/to/new-smoke-directory
 ```
 

@@ -22,6 +22,28 @@ guide. Update the affected guide when an implementation contract changes.
 
 ## Ownership and implementation
 
+### Engineering obligations for every release
+
+- When an app exposes a reusable need, implement the capability in Studio or
+  its framework. Keep domain behavior and app-specific adapters in the app.
+  Return the supported integration to affected starters, documentation and tests.
+- Classify the impact on the host, framework and existing apps. Version them
+  independently. Ship a documented, tested adoption path with every downstream
+  change, including how an older app stays on its pin or declines an option.
+- Plan the complete supported path before editing. Account for skipped versions,
+  missing prerequisites, customization and drift. Validate repeated application,
+  interrupted recovery, stale plans and infrastructure identity. Preserve local
+  work and stop with actionable conflicts when the baseline is ambiguous.
+- Prefer deterministic transformations. For unresolved conflicts, offer the
+  existing agent an authorized, bounded candidate. Independently validate
+  proposed changes and obtain approval for the exact diff. Keep a manual path.
+- Retain immutable historical apps and release bytes. Extend the supported
+  fixtures and regression tests when an application reveals a gap. Require
+  [release qualification](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
+  for the exact artifact before publishing. Skips and pending jobs block release.
+
+### Existing contracts
+
 - Preserve unrelated work and keep the npm 11 lockfile in sync. Preserve native
   bindings and `libc` records for supported macOS, Linux and Windows hosts. Keep
   the esbuild pin and the Rust-free Prisma runtime.

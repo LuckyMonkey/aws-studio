@@ -4,9 +4,9 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import selection from "../../scripts/starters.json";
-import { readStarterFiles, type StarterFile } from "../../scripts/test-project-source.mjs";
+import { readStarterFiles } from "../../scripts/test-project-source.mjs";
 import { projectProtocol, releaseIsOlder, stableVersion } from "../../scripts/release-compatibility";
-import { createStudioProject, defaultStarterFiles, projectDestination } from "./project-create";
+import { createStudioProject, defaultStarterFiles, projectDestination, type StarterSource } from "./project-create";
 import { IncompatibleProjectError } from "./project-errors";
 import { studioInstallation, studioRelease } from "./project-release";
 
@@ -18,9 +18,7 @@ interface Starter {
   minimumStudio: string;
   protocol: number;
 }
-interface Choice extends Pick<Starter, "name" | "description"> {
-  files(): StarterFile[];
-}
+interface Choice extends Pick<Starter, "name" | "description">, StarterSource {}
 
 export function compatibleStarters(data: unknown): Starter[] {
   const entries = (data as { starters?: Starter[] } | null)?.starters;
@@ -45,7 +43,7 @@ export function catalogChoices(root: string, commit: string): Choice[] {
     encoding: "utf8", maxBuffer: 256 * 1024, windowsHide: true,
   });
   return compatibleStarters(JSON.parse(raw)).map(item => ({
-    ...item, files: () => readStarterFiles({ root, commit, app: item.directory }),
+    ...item, commit, app: item.directory, files: () => readStarterFiles({ root, commit, app: item.directory }),
   }));
 }
 
@@ -70,12 +68,12 @@ function loadChoices(root: string): Choice[] {
       process.stderr.write("No compatible apps in the live catalog.\n");
     }
   }
-  let files: StarterFile[];
+  let files: ReturnType<typeof defaultStarterFiles>;
   try { files = defaultStarterFiles(); }
   catch (error) {
     throw new IncompatibleProjectError("No offline starter available. Reconnect or use the Studio distribution. " + String(error));
   }
-  return [{ name: selection.app + " (offline)", description: "Pinned starter included with Studio.", files: () => files }];
+  return [{ ...selection, name: selection.app + " (offline)", description: "Pinned starter included with Studio.", files: () => files }];
 }
 
 type Ask = (prompt: string) => Promise<string>;
@@ -131,7 +129,7 @@ export async function pickStarter(): Promise<string | undefined> {
       process.stderr.write("\nCancelled. No project created.\n");
       return;
     }
-    return await createStudioProject(result.target, result.name, result.selected.files());
+    return await createStudioProject(result.target, result.name, result.selected);
   } finally {
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
   }

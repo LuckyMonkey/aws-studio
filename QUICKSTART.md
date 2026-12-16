@@ -34,11 +34,17 @@ changes. GraphQL's **Draft full contract task** opens the same Coding workflow.
 **Activity** lists Studio operations independently of provider availability.
 [Local agent setup and review](docs/framework-studio/local-agent-lab.md)
 
-If a newly created project's full Coding check reports a pending contract review,
-open **GraphQL → Schema** and choose **Check again**. A starter's approval can
-refer to a different lockfile. Inspect the API, Codegen and client evidence in
-order, then record the reviews you accept for this app. The app owns the resulting
-`graphql-chain.review.json`. Run the Coding task against that reviewed revision.
+From Studio 1.0.1, a new Task Board project records its creation source in
+`aws-studio.starter.json` and starts with an unreviewed `graphql-chain.review.json`.
+Commit both with the app. Open **GraphQL → Schema** and choose **Check again**.
+Inspect the API, Codegen and client evidence in order, then record only the
+reviews you accept for this app. Run `npm run verify` inside the app. Pending
+approval exits 1 and must be resolved before relying on a passing full Coding check.
+
+For an existing 1.0.0 project, keep your original framework, receipts and lock.
+Opening it never infers starter history. If its original template decisions
+are stale, use the same explicit review steps. No migration or deployment is
+required to open the project.
 
 ## Adopt a framework capability
 

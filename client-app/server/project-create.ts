@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { currentReviewRecord, serializeReviewRecord } from "aws-studio/contract-chain/core";
+import selection from "../../scripts/starters.json";
 import { APP_CONTEXT_KEY, APP_ID_CONTEXT_KEY, TARGETS_CONTEXT_KEY, newAppId, projectTargets } from "aws-studio/deploy/targets";
 import { publicStarterPath, readStarterFiles, readStarterSelection, writeStarterFiles } from "../../scripts/test-project-source.mjs";
 import { IncompatibleProjectError } from "./project-errors";
-import { studioInstallation } from "./project-release";
+import { studioInstallation, studioRelease } from "./project-release";
 import { installProjectDependencies } from "./project-install";
 
 function filesFromInstalledStarter(root: string, directory = root): ReturnType<typeof readStarterFiles> {
@@ -73,9 +75,32 @@ export function defaultStarterFiles(): ReturnType<typeof readStarterFiles> {
   }
 }
 
-export async function createStudioProject(directory: string, packageName?: string, selected?: ReturnType<typeof readStarterFiles>): Promise<string> {
+export interface StarterSource {
+  readonly commit: string;
+  readonly app: string;
+  files(): ReturnType<typeof readStarterFiles>;
+}
+
+/** Creation only. Never infer or backfill the origin of a checkout being opened. */
+export function initializeStarter(root: string, source: Pick<StarterSource, "commit" | "app">) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.commit) || !/^[a-z][a-z0-9-]*$/.test(source.app)) {
+    throw new IncompatibleProjectError("Invalid starter origin.");
+  }
+  const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
+  const framework = lock.packages["node_modules/aws-studio"];
+  const origin = { version: 1, repository: selection.repository, commit: source.commit, directory: source.app,
+    studioVersion: studioRelease, frameworkVersion: framework.version, frameworkIntegrity: framework.integrity };
+  writeFileSync(path.join(root, "aws-studio.starter.json"), JSON.stringify(origin, null, 2) + "\n", { flag: "wx" });
+  // The template author's acceptance cannot apply to this new identity and lock.
+  const review = path.join(root, "graphql-chain.review.json");
+  if (!lstatSync(review, { throwIfNoEntry: false })) return false;
+  writeFileSync(review, serializeReviewRecord(currentReviewRecord(null)));
+  return true;
+}
+
+export async function createStudioProject(directory: string, packageName?: string, selected?: StarterSource): Promise<string> {
   const { target, parent, name, appId } = projectDestination(directory, packageName);
-  const files = selected ?? defaultStarterFiles();
+  const files = selected ? selected.files() : defaultStarterFiles();
   const staging = mkdtempSync(path.join(parent, ".aws-studio-create-"));
   try {
     writeStarterFiles(staging, files);
@@ -92,11 +117,13 @@ export async function createStudioProject(directory: string, packageName?: strin
     // A newly created repository starts with no destination inherited from its starter.
     delete cdk.context[TARGETS_CONTEXT_KEY];
     writeFileSync(cdkPath, JSON.stringify(cdk, null, 2) + "\n");
+    const needsReview = initializeStarter(staging, selected ?? selection);
     await installProjectDependencies(staging);
     execFileSync("git", ["init", "--initial-branch=main"], { cwd: staging, stdio: ["ignore", 2, 2], windowsHide: true });
     rebaseWorkspaceLinks(staging, target, lock.packages);
     if (availableTarget(target) === "empty") rmdirSync(target);
     renameSync(staging, target);
+    if (needsReview) process.stderr.write("This new app needs its own GraphQL review. Open GraphQL → Schema → Check again, then review API, Codegen and client in order.\n");
     return target;
   } finally {
     rmSync(staging, { recursive: true, force: true });

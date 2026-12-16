@@ -1,0 +1,9 @@
+[
+  {
+    "release": "1.0.0",
+    "commit": "a6d3220e285e9c0b9e5f541c4d513505239e8370",
+    "app": "task-board",
+    "frameworkVersion": "1.0.0",
+    "frameworkIntegrity": "sha512-RkXL9iTWkalDWbcWcqk/0Jn1A4rySywBeHvA0KzGrp/qdiz6NZnwgaUdt2JrBIvAPj8WneksiqckV0TONFA43Q=="
+  }
+]

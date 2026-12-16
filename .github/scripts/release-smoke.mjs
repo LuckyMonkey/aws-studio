@@ -5,9 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { findProjectToolchain, projectToolchainEnv } from "../../packages/aws-studio/cli/project-node.mjs";
 import { platformRoot, readStarterFiles, readStarterSelection, writeStarterFiles } from "../../scripts/test-project-source.mjs";
+import { historicalStarters } from "../../scripts/qualify-supported-starters.mjs";
+import { readDistributionArchive } from "../../scripts/distribution-qualification.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
-assert.ok((mode === "acquire" || mode === "verify") && !extra.length, "Choose acquire or verify.");
+assert.ok(["acquire", "pack", "verify"].includes(mode) && !extra.length, "Choose acquire, pack or verify.");
 const release = JSON.parse(readFileSync(path.join(platformRoot, "scripts/studio-release.json"), "utf8"));
 const { version: studioVersion } = JSON.parse(readFileSync(path.join(platformRoot, "package.json"), "utf8"));
 for (const version of [studioVersion, release.frameworkVersion, release.runtime.node, release.runtime.npm]) {
@@ -24,15 +26,20 @@ const select = (root, node) => findProjectToolchain(root, { ...process.env, AWS_
 
 try {
   if (mode === "acquire") {
-    const selection = readStarterSelection();
-    const starter = path.join(scratch, "starter");
-    writeStarterFiles(starter, readStarterFiles(selection));
-    const project = select(starter, process.execPath);
+    const project = select(platformRoot, process.execPath);
     // Acquire the exact app's locked registry content before the offline proof.
     // This step never executes lifecycle scripts from the starter or packages.
-    npm(project, ["ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund"], starter);
+    const acquired = new Set();
+    for (const selection of [readStarterSelection(), ...historicalStarters()]) {
+      const starter = path.join(scratch, selection.commit, selection.app);
+      if (acquired.has(starter)) continue;
+      writeStarterFiles(starter, readStarterFiles(selection));
+      const appRuntime = select(starter, process.execPath);
+      npm(appRuntime, ["ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund"], starter);
+      acquired.add(starter);
+      console.log(`Acquired ${selection.app} at ${selection.commit} on ${process.platform}/${process.arch}.`);
+    }
     const cache = realpathSync(npm(project, ["config", "get", "cache"], platformRoot, process.env, true).trim());
-    console.log(`Acquired starter ${selection.commit} with Node ${project.version}, npm ${project.npmVersion} on ${process.platform}/${process.arch}.`);
     if (process.env.GITHUB_OUTPUT) {
       assert.ok(!/[\r\n]/.test(project.node + cache), "CI paths must fit on one line.");
       appendFileSync(process.env.GITHUB_OUTPUT,
@@ -52,19 +59,37 @@ try {
     assert.equal(studio.version, release.runtime.node);
     assert.equal(studio.npmVersion, release.runtime.npm);
     const env = { ...process.env, npm_config_offline: "true" };
-    const output = path.join(scratch, "release");
-    npm(project, ["run", "pack", "--", output], platformRoot, env);
-    const framework = path.join(output, `aws-studio-${release.frameworkVersion}.tgz`);
-    npm(studio, ["run", "pack:studio", "--", output, framework], platformRoot, env);
-    const evidence = path.join(scratch, "evidence");
-    try {
-      execFileSync(studio.node, [path.join(platformRoot, "scripts/verify-studio-distribution.mjs"),
-        path.join(output, `aws-studio-${studioVersion}-distribution.tar.gz`), studio.node, project.node, evidence], {
-        cwd: platformRoot, env, stdio: "inherit", windowsHide: true,
-      });
-    } finally {
-      const log = path.join(evidence, "evidence.jsonl");
-      if (existsSync(log)) process.stdout.write(readFileSync(log));
+    const output = process.env.AWS_STUDIO_CANDIDATE;
+    assert.ok(output && path.isAbsolute(output), "Choose an absolute AWS_STUDIO_CANDIDATE directory.");
+    const name = `aws-studio-${studioVersion}-distribution.tar.gz`;
+    const archive = path.join(output, name);
+    if (mode === "pack") {
+      // A host-only patch must retain the already published framework bytes.
+      const selection = readStarterSelection();
+      const starter = path.join(scratch, "starter");
+      writeStarterFiles(starter, readStarterFiles(selection));
+      const framework = path.join(starter, "vendor", `aws-studio-${release.frameworkVersion}.tgz`);
+      mkdirSync(output);
+      npm(studio, ["run", "pack:studio", "--", output, framework], platformRoot, env);
+      const { sha256 } = readDistributionArchive(archive);
+      writeFileSync(path.join(output, "SHA256SUMS"), `${sha256}  ${name}\n`);
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `sha256=${sha256}\nversion=${studioVersion}\n`);
+      console.log(`Candidate ${name} SHA-256 ${sha256}`);
+    } else {
+      const digest = process.env.AWS_STUDIO_CANDIDATE_SHA256;
+      assert.match(digest ?? "", /^[0-9a-f]{64}$/);
+      readDistributionArchive(archive, digest);
+      assert.equal(readFileSync(path.join(output, "SHA256SUMS"), "utf8"), `${digest}  ${name}\n`);
+      const evidence = path.join(scratch, "evidence");
+      try {
+        execFileSync(studio.node, [path.join(platformRoot, "scripts/verify-studio-distribution.mjs"),
+          archive, studio.node, project.node, evidence], {
+          cwd: platformRoot, env, stdio: "inherit", windowsHide: true,
+        });
+      } finally {
+        const log = path.join(evidence, "evidence.jsonl");
+        if (existsSync(log)) process.stdout.write(readFileSync(log));
+      }
     }
   }
 } finally {

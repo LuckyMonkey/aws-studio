@@ -15,7 +15,7 @@ The platform checkout contains Studio and the release source.
 
 ## Install and open Studio
 
-Download [AWS Studio 1.0.0](https://github.com/drmatt13/aws-studio/releases/tag/v1.0.0), verify the SHA-256 checksum and extract the distribution. Open a terminal in the extracted `aws-studio` directory. You need Git, Node.js and npm to get started.
+Download the [latest published Studio release](https://github.com/drmatt13/aws-studio/releases/latest), verify the SHA-256 checksum and extract the distribution. Open a terminal in the extracted `aws-studio` directory. You need Git, Node.js and npm to get started.
 
 ```sh
 npm run studio
@@ -85,7 +85,9 @@ npm run build
 npm run verify
 ```
 
-Use `npm run pack` to build the framework. Supply its exact archive to `npm run pack:studio -- <destination> <archive>` and verify the installed distribution. [Release qualification](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
+Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
+
+Use `npm run pack` for a new framework build. For a host-only update, pass the original vendored archive to `npm run pack:studio -- <destination> <archive>`. Only the [release qualification workflow](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases) promotes a tested candidate.
 
 Platform integration tests prepare the recorded starter with a physical development
 release and use an isolated copy when a test changes app source or state. Run app

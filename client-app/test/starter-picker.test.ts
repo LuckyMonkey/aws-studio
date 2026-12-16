@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { catalogChoices, compatibleStarters, promptForStarter } from "../server/starter-picker";
 import { inspectInstall, installIfMissing } from "../server/project-install";
-import { projectDestination } from "../server/project-create";
-import { studioInstallation } from "../server/project-release";
+import { initializeStarter, projectDestination } from "../server/project-create";
+import { studioInstallation, studioRelease } from "../server/project-release";
 import { readStarterFiles, readStarterSelection, writeStarterFiles } from "../../scripts/test-project-source.mjs";
 
 const item = { id: "one", name: "One", directory: "one", description: "Example", minimumStudio: "1.0.0", protocol: 1 };
@@ -42,8 +42,12 @@ test("a second starter appears at the new commit and a selection stays on its or
     return catalogChoices(root, git("rev-parse", "HEAD"));
   };
   const first = catalog([item]);
+  const original = git("rev-parse", "HEAD");
   const next = catalog([{ ...item, id: "renamed" }, { ...item, id: "two", directory: "two" }]);
   assert.equal(next.length, 2);
+  assert.equal(first[0]!.commit, original);
+  assert.notEqual(next[0]!.commit, original);
+  assert.equal(next[1]!.app, "two");
   assert.equal(JSON.parse(first[0]!.files()[0]!.bytes.toString()).name, "one");
   assert.equal(JSON.parse(next[1]!.files()[0]!.bytes.toString()).name, "two");
 });
@@ -52,7 +56,7 @@ test("picker retries bad input, preserves occupied paths and honours cancellatio
   const root = scratch(t);
   writeFileSync(path.join(root, "busy"), "keep");
   const answers = ["7", "1", "../unsafe", "busy", root, "my-app", root, "n"];
-  const choice = { ...item, files: () => [] };
+  const choice = { ...item, app: item.directory, commit: "a".repeat(40), files: () => [] };
   assert.equal(await promptForStarter([choice], async () => answers.shift()!, root), undefined);
   assert.equal(readFileSync(path.join(root, "busy"), "utf8"), "keep");
   assert.equal(existsSync(path.join(root, "my-app")), false);
@@ -60,6 +64,26 @@ test("picker retries bad input, preserves occupied paths and honours cancellatio
   const defaults = ["", "", ".", ""];
   const result = await promptForStarter([choice], async () => defaults.shift()!, root);
   assert.equal(result?.target, path.join(root, "my-app"));
+});
+
+test("creation records the exact origin and initializes review only in the new copy", t => {
+  const root = scratch(t);
+  const origin = readStarterSelection();
+  writeStarterFiles(root, readStarterFiles(origin));
+  const ledger = path.join(root, "graphql-chain.review.json");
+  writeFileSync(ledger, '{"proofs":{"api":"another app"}}');
+  assert.equal(initializeStarter(root, origin), true);
+  const pin = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8")).packages["node_modules/aws-studio"];
+  const metadata = JSON.parse(readFileSync(path.join(root, "aws-studio.starter.json"), "utf8"));
+  assert.deepEqual(metadata, { version: 1, repository: "https://github.com/drmatt13/aws-studio-starter-projects.git",
+    commit: origin.commit, directory: origin.app, studioVersion: studioRelease, frameworkVersion: pin.version, frameworkIntegrity: pin.integrity });
+  assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")), {
+    version: 3, client: null, prisma: null, bindings: { api: null, client: null }, proofs: {},
+  });
+  writeFileSync(ledger, "developer review");
+  assert.throws(() => initializeStarter(root, origin), /EEXIST/);
+  assert.equal(readFileSync(ledger, "utf8"), "developer review");
+  assert.throws(() => initializeStarter(root, { ...origin, commit: "main" }), /Invalid starter origin/);
 });
 
 test("first install validates the archive, preserves partial installs and defers to recovery", async t => {
