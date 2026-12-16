@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # CI only. The installer must also run without administrative membership.
-param([switch]$VerifyInstaller, [switch]$ProbeRuntimes)
+param([ValidateSet('probe', 'verify', 'framework', 'runtime-tests')][string]$Check)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'The Windows CI token owner helper requires Windows.' }
 
@@ -44,10 +44,10 @@ public static class StudioCiTokenOwner
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
 
-    // Only launch the fixed offline verifier, as the same user with the
+    // Only launch the fixed CI checks, as the same user with the
     // Administrators SID disabled and maximum privileges removed. Studio's
     // normal startup checks must succeed. Never retry with the original token.
-    public static int VerifyInstaller(string node, string cwd, bool probe)
+    public static int RunCheck(string node, string cwd, string check)
     {
         if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary | TokenAdjustDefault, out var source))
             throw new InvalidOperationException("OpenProcessToken failed.", new Win32Exception());
@@ -76,7 +76,25 @@ public static class StudioCiTokenOwner
                     if (!SetTokenInformation(limited, TokenDefaultDacl, buffer, IntPtr.Size + bytes.Length))
                         throw new Win32Exception();
                 } finally { Marshal.FreeHGlobal(buffer); }
-                var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs " + (probe ? "probe" : "verify"));
+                string args;
+                switch (check) {
+                    case "probe":
+                    case "verify":
+                        args = ".github/scripts/release-smoke.mjs " + check;
+                        break;
+                    case "framework":
+                        args = "\"" + System.IO.Path.Combine(System.IO.Path.GetDirectoryName(node),
+                            "node_modules", "npm", "bin", "npm-cli.js") + "\" --workspace aws-studio test";
+                        break;
+                    case "runtime-tests":
+                        args = "scripts/with-test-project.mjs node --import tsx --test --test-concurrency=1 " +
+                            "packages/aws-studio/test/cdk/aws-connections.test.ts " +
+                            "packages/aws-studio/local/invocation/test/development-log-collector.test.ts " +
+                            "client-app/test/deploy-tether.test.ts";
+                        break;
+                    default: throw new ArgumentException("Unknown CI check");
+                }
+                var cmd = new System.Text.StringBuilder("\"" + node + "\" " + args);
                 GetStartupInfo(admin.Startup);
                 if (!CreateProcessAsUser(limited, node, cmd, IntPtr.Zero, IntPtr.Zero, true,
                     0, IntPtr.Zero, cwd, admin.Startup, out var child)) throw new InvalidOperationException("CreateProcessAsUser failed.", new Win32Exception());
@@ -175,6 +193,6 @@ public static class StudioCiTokenOwner
 }
 
 [StudioCiTokenOwner]::UseCurrentUserOwner()
-if ($VerifyInstaller -or $ProbeRuntimes) {
-    exit [StudioCiTokenOwner]::VerifyInstaller((Get-Command node.exe).Source, $PWD.Path, $ProbeRuntimes.IsPresent)
+if ($Check) {
+    exit [StudioCiTokenOwner]::RunCheck((Get-Command node.exe).Source, $PWD.Path, $Check)
 }

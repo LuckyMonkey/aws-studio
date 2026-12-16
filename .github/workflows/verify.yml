@@ -6,7 +6,7 @@ on:
       scope:
         description: Only release can qualify or publish an archive
         type: choice
-        options: [release, windows, drawer]
+        options: [release, windows, drawer, windows-runtime]
         required: true
         default: release
       publish:
@@ -195,16 +195,16 @@ jobs:
 
   verify:
     needs: candidate
-    if: "!cancelled() && (needs.candidate.result == 'success' || inputs.scope == 'drawer')"
+    if: "!cancelled() && (needs.candidate.result == 'success' || inputs.scope == 'drawer' || inputs.scope == 'windows-runtime')"
     name: Native / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.scope == 'drawer' && '["macos-15"]' || inputs.scope == 'windows' && '["windows-latest"]' || '["ubuntu-latest","macos-15-intel","macos-15","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.scope == 'drawer' && '["macos-15"]' || startsWith(inputs.scope, 'windows') && '["windows-latest"]' || '["ubuntu-latest","macos-15-intel","macos-15","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ inputs.scope == 'release' && 330 || 30 }}
     env:
-      STUDIO_RELEASE_CHECKS: ${{ inputs.scope == 'release' && '1' || '0' }}
+      STUDIO_RELEASE_CHECKS: '1'
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:
       run:
@@ -239,16 +239,16 @@ jobs:
           "AWS_STUDIO_CI_PROJECT_NODE=$((Get-Command node.exe).Source)" >> $env:GITHUB_ENV
           "host=$((Get-Content scripts/studio-release.json -Raw | ConvertFrom-Json).runtime.node)" >> $env:GITHUB_OUTPUT
       - name: Load the pinned Windows host before installing dependencies
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.scope != 'windows-runtime'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.windows.outputs.host }}
           package-manager-cache: false
       - name: Check both runtimes and startup permissions as the installer user
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.scope != 'windows-runtime'
         shell: pwsh
         run: |
-          & ./.github/scripts/windows-user-owner.ps1 -ProbeRuntimes
+          & ./.github/scripts/windows-user-owner.ps1 -Check probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Split-Path $env:AWS_STUDIO_CI_PROJECT_NODE >> $env:GITHUB_PATH
       - name: Initialize the macOS system Git used by bounded merge tests
@@ -281,13 +281,13 @@ jobs:
           CACHE: ${{ steps.starter-cache.outputs.npm_cache }}
         run: printf 'npm_config_cache=%s\n' "$CACHE" >> "$GITHUB_ENV"
       - name: Set up the independent Studio host runtime
-        if: inputs.scope != 'drawer'
+        if: inputs.scope == 'release' || inputs.scope == 'windows'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.starter-cache.outputs.studio_node_version }}
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.scope != 'drawer'
+        if: inputs.scope == 'release' || inputs.scope == 'windows'
         with:
           name: studio-${{ github.sha }}
           path: ${{ runner.temp }}/candidate
@@ -300,7 +300,7 @@ jobs:
           AWS_STUDIO_CANDIDATE: ${{ runner.temp }}/candidate
         run: node .github/scripts/release-smoke.mjs verify
       - name: Verify candidate and historical apps offline on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.scope != 'windows-runtime'
         env:
           AWS_STUDIO_CI_PROJECT_NODE: ${{ steps.starter-cache.outputs.project_node }}
           npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
@@ -308,16 +308,16 @@ jobs:
           AWS_STUDIO_CANDIDATE: ${{ runner.temp }}/candidate
         shell: pwsh
         run: |
-          & ./.github/scripts/windows-user-owner.ps1 -VerifyInstaller
+          & ./.github/scripts/windows-user-owner.ps1 -Check verify
           exit $LASTEXITCODE
       - name: Restore project Node for source checks
-        if: inputs.scope != 'drawer'
+        if: inputs.scope == 'release' || inputs.scope == 'windows'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.22.2
           package-manager-cache: false
       - name: Test Windows startup permissions without changing the token
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.scope != 'windows-runtime'
         run: |
           node --import tsx --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./.github/scripts/required-tests.mjs --test-reporter-destination=stderr client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
       - name: Build and typecheck
@@ -348,13 +348,19 @@ jobs:
           npm exec --offline -- playwright install chromium
           npm --workspace framework-studio run test:browser -- agent-panel.spec.ts --grep 'Empty Agent suggestions stay|A new chat in a short drawer|Scrolling the empty state' --project=chromium-dark --project=chromium-light --repeat-each=3 --reporter=list | tee "$RUNNER_TEMP/browser.log"
           grep -Eq '(^| )24 passed' "$RUNNER_TEMP/browser.log"
+      - name: Check Windows process supervision and log persistence
+        if: inputs.scope == 'windows-runtime'
+        shell: pwsh
+        run: |
+          & ./.github/scripts/windows-user-owner.ps1 -Check runtime-tests
+          exit $LASTEXITCODE
       - name: Framework and local runtimes
         if: inputs.scope == 'release'
         timeout-minutes: 60
         shell: pwsh
         run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          npm --workspace aws-studio test
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 -Check framework }
+          else { npm --workspace aws-studio test }
           exit $LASTEXITCODE
       - name: Studio unit tests
         if: inputs.scope == 'release'

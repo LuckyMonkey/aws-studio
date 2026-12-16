@@ -95,8 +95,10 @@ arbitrary source rewrite needs explicit qualification.
    types. Target five minutes excluding queue time. Neither a merge nor
    ordinary Studio use triggers a release run. For a native regression,
    dispatch `verify.yml` on the branch with `publish=false` and
-   `scope=windows` for the restricted installer or `scope=drawer` for both
-   Chromium themes and viewport sizes. Neither scope can qualify a release.
+   `scope=windows` for the restricted installer,
+   `scope=windows-runtime` for CLI supervision and log persistence under
+   that same user, including child environment preservation, or `scope=drawer` for both Chromium themes and viewport
+   sizes. These focused scopes cannot qualify a release.
 5. With publication authority, dispatch once on main with `scope=release`
    and `publish=true`. **Release qualification** requires source, catalog,
    PostgreSQL, packaging and all four native hosts. Each runs build, framework,
@@ -109,6 +111,16 @@ arbitrary source rewrite needs explicit qualification.
    and cannot be promoted later. Restrict
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
+
+The development framework sets `PSModulePath` inside the Windows PowerShell
+supervisor and file permission probes before loading cmdlets. These helpers
+use only built-in modules. The supervised app keeps its own environment.
+The Studio 1.0.1 installer still uses the original 1.0.0 framework archive.
+Its existing apps do not automatically receive this source fix. They can keep
+their pin and may still encounter slow shell startup on Windows hosts with
+large module catalogs. Qualify the fix with the next independent framework
+release before offering its reviewed pin update. No app edits or migrations
+are needed to keep using the existing release.
 
 The [CI test reporter](../../../.github/scripts/required-tests.mjs) rejects
 pending tests, unexpected skips and empty suites. Review [named exclusions](../../../.github/scripts/reviewed-skips.json)
