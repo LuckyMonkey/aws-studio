@@ -2,6 +2,7 @@ name: Verify supported platforms
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -187,15 +188,14 @@ jobs:
 
   verify:
     needs: candidate
-    name: Node 24 / ${{ matrix.os }}
+    name: ${{ matrix.phase }} / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15-intel, macos-15, windows-latest]
+        phase: [installer, unit, edits]
     runs-on: ${{ matrix.os }}
-    # Both hosted Macs and Windows exhausted two hours during source tests,
-    # before the contract replay and installed distribution checks.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 210 || 330 }}
+    timeout-minutes: ${{ matrix.phase == 'installer' && 60 || matrix.os == 'ubuntu-latest' && 120 || 240 }}
     env:
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:
@@ -228,42 +228,81 @@ jobs:
           persist-credentials: false
       - name: Prepare the generated peer from the recorded local starter
         run: node scripts/bootstrap-test-peer.mjs
-      - name: Install without rewriting source or lockfile
-        run: npm install && git diff --exit-code
+      - name: Verify npm resolution preserves the lock
+        if: matrix.phase == 'unit'
+        run: npm install --package-lock-only --ignore-scripts && git diff --exit-code
       - name: Clean dependency installation
-        run: npm ci && git diff --exit-code
+        run: npm ci --no-audit --no-fund && git diff --exit-code
       - name: Acquire locked dependencies for the pinned starter
         id: starter-cache
         run: node .github/scripts/release-smoke.mjs acquire
       - name: Test Windows startup permissions without changing the token
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.phase == 'unit'
         run: node --import tsx --test client-app/test/windows-security.test.ts
-      - name: Verify Studio and the release against the pinned starter
-        if: runner.os != 'Windows'
-        run: npm run verify
-      - name: Verify Studio and the release against the pinned starter on Windows
-        if: runner.os == 'Windows'
+      - name: Build and typecheck
+        if: matrix.phase == 'unit'
+        timeout-minutes: 20
+        run: npm run build && npm run typecheck
+      - name: Prepare one isolated starter for this job
+        if: matrix.phase != 'installer'
         shell: pwsh
         run: |
-          & ./.github/scripts/windows-user-owner.ps1
-          npm run verify
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          $project = node scripts/prepare-test-project.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AWS_STUDIO_TEST_PROJECT=$project" >> $env:GITHUB_ENV
+          "AWS_STUDIO_TEST_PLATFORM=$(node -p 'require("node:fs").realpathSync(process.cwd())')" >> $env:GITHUB_ENV
+      - name: Framework and local runtimes
+        if: matrix.phase == 'unit'
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace aws-studio test
+          exit $LASTEXITCODE
+      - name: Studio ${{ matrix.phase }} tests
+        if: matrix.phase != 'installer'
+        timeout-minutes: ${{ matrix.phase == 'edits' && 220 || 75 }}
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:unit -- --studio-group=${{ matrix.phase }}
+          exit $LASTEXITCODE
+      - name: Independent contract propagation
+        if: matrix.phase == 'unit'
+        timeout-minutes: ${{ runner.os == 'Windows' && 155 || 65 }}
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:contract-propagation
+          exit $LASTEXITCODE
+      - name: External application
+        if: matrix.phase == 'unit'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:external-project
+          exit $LASTEXITCODE
       - name: Verify Prisma Access, GraphQL review and agent workflows in both themes
-        if: matrix.os == 'macos-15'
+        if: matrix.phase == 'unit' && matrix.os == 'macos-15'
+        timeout-minutes: 25
         run: |
           npm exec --offline -- playwright install chromium
           npm --workspace framework-studio run test:browser -- access-directives.spec.ts graphql-chain.spec.ts agent-panel.spec.ts --project=chromium-light --project=chromium-dark
       - name: Set up the independent Studio host runtime
+        if: matrix.phase == 'installer'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.starter-cache.outputs.studio_node_version }}
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.phase == 'installer'
         with:
           name: studio-${{ github.sha }}
           path: ${{ runner.temp }}/candidate
       - name: Verify candidate and historical apps offline
-        if: runner.os != 'Windows'
+        if: matrix.phase == 'installer' && runner.os != 'Windows'
         env:
           AWS_STUDIO_CI_PROJECT_NODE: ${{ steps.starter-cache.outputs.project_node }}
           npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
@@ -271,7 +310,7 @@ jobs:
           AWS_STUDIO_CANDIDATE: ${{ runner.temp }}/candidate
         run: node .github/scripts/release-smoke.mjs verify
       - name: Verify candidate and historical apps offline on Windows
-        if: runner.os == 'Windows'
+        if: matrix.phase == 'installer' && runner.os == 'Windows'
         env:
           AWS_STUDIO_CI_PROJECT_NODE: ${{ steps.starter-cache.outputs.project_node }}
           npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}

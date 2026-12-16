@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,11 +33,16 @@ try {
     const acquired = new Set();
     for (const selection of [readStarterSelection(), ...historicalStarters()]) {
       const starter = path.join(scratch, selection.commit, selection.app);
-      if (acquired.has(starter)) continue;
+      if (existsSync(starter)) continue;
       writeStarterFiles(starter, readStarterFiles(selection));
       const appRuntime = select(starter, process.execPath);
+      // Only deduplicate the registry cache fill. Both offline installs and
+      // both historical/current provenance checks still run independently.
+      const key = [appRuntime.node, appRuntime.npm,
+        createHash("sha256").update(readFileSync(path.join(starter, "package-lock.json"))).digest("hex")].join("\n");
+      if (acquired.has(key)) continue;
       npm(appRuntime, ["ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund"], starter);
-      acquired.add(starter);
+      acquired.add(key);
       console.log(`Acquired ${selection.app} at ${selection.commit} on ${process.platform}/${process.arch}.`);
     }
     const cache = realpathSync(npm(project, ["config", "get", "cache"], platformRoot, process.env, true).trim());
