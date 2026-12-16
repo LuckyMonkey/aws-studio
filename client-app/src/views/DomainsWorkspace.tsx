@@ -1,5 +1,5 @@
 import { usePublishSightline } from "../sightline/bridge";
-import { PrivateZonesWorkspace } from "./PrivateZones";
+import { PrivateZonesWorkspace, privateZoneNameError } from "./PrivateZones";
 import { RetryNotice } from "./RetryNotice";
 import { identitySourceQuery } from "../identity-queries";
 import { useDeploymentOverview } from "../deploy/observations";
@@ -38,20 +38,21 @@ import { DomainOperations } from "./DomainOperations";
 import { DraftFooter } from "./DraftControls";
 import { InspectorSwitch } from "./InspectorUI";
 
-function DomainControls({ source }: { readonly source: IdentitySource }) {
+function DomainControls({ source }: { readonly source?: IdentitySource }) {
   const { draft, draftState, live } = useStudio();
-  const pending = draft.environment("prod");
+  const pending = source ? draft.environment("prod") : undefined;
   const values = {
-    ...source.inputs,
+    ...source?.inputs,
     ...Object.fromEntries((pending?.edits ?? []).map((edit) => [edit.name, edit.value])),
   };
   const disabled =
-    !source.exists ||
+    !source?.exists ||
     !!draftState.busy ||
     draft.conflict ||
     live.evaluating ||
     draftState.entries.some((entry) => entry.kind !== "environment" || entry.mode !== "prod");
-  const stage = (name: string, value: string) =>
+  const stage = (name: string, value: string) => {
+    if (!source) return;
     draft.setEnvironment(
       "prod",
       pending?.hash ?? source.hash,
@@ -68,17 +69,21 @@ function DomainControls({ source }: { readonly source: IdentitySource }) {
       ],
       Object.keys(source.inputs),
     );
-  const problems = domainSettingsProblems("prod", values);
-  usePublishSightline("domainIntent", () => ({
+  };
+  const problems = source ? domainSettingsProblems("prod", values) : [];
+  usePublishSightline("domainIntent", () => source ? ({
     inputs: Object.keys(values).map(name => ({ name, present: !!values[name], modified: !!pending?.edits.some(edit => edit.name === name) })),
     diagnostics: problems.map(() => ({ severity: "error" })),
-  }));
+  }) : undefined);
   return (
     <DocumentCard>
       <h2 className={documentCardTitleClasses}>Production domain intent</h2>
-      <p className={documentProseClasses}>
-        These settings edit the same protected <code>cdk-app/.env.prod</code> inputs used by Deploy.
-        Source approval does not request a certificate, write DNS or deploy.
+      <p className={cx(documentProseClasses, "relative")}>
+        <span className={source ? undefined : "invisible"} aria-hidden={!source || undefined}>
+          These settings edit the same protected <code>cdk-app/.env.prod</code> inputs used by Deploy.
+          Source approval does not request a certificate, write DNS or deploy.
+        </span>
+        {!source ? <span className="absolute inset-x-0 top-0" role="status">Loading source declaration…</span> : null}
       </p>
       {[
         [
@@ -100,7 +105,7 @@ function DomainControls({ source }: { readonly source: IdentitySource }) {
             Use custom domain{" "}
             <InspectorSwitch
               label={`Use ${title} custom domain`}
-              checked={values[toggle!] !== "false"}
+              checked={!!source && values[toggle!] !== "false"}
               onChange={(checked) => stage(toggle!, String(checked))}
               disabled={disabled}
             />
@@ -238,9 +243,13 @@ function DomainEvidence({ result }: { result?: DomainsObservation }) {
 /** Domains retain their production-only input authority. Authentication lives
  * in AuthenticationWorkspace; only the transport is shared with this view. */
 export function DomainsWorkspace() {
+  const historyOnly = document.querySelector<HTMLMetaElement>('meta[name="studio-domain-history-only"]')?.content === "true";
   const { snapshot, draft, draftState, select, awsProfile, mode, live } = useStudio();
+  const showZoneNameError = useRef<() => void>(null);
+  const invalidZoneName = draftState.entries.length === 1 && privateZoneNameError(draftState.entries[0]);
   const source = useQuery(identitySourceQuery("prod", snapshot.revision));
   const overview = useDeploymentOverview();
+  const readingOverview = overview.isFetching && !overview.data && !overview.error;
   const [destination, setSelection] = useState<IdentitySelection>({
     profile: "",
     deployment: "",
@@ -286,6 +295,7 @@ export function DomainsWorkspace() {
       warningCount: result?.warnings.length, dnsProblemCount: result?.dns.filter(record => !!record.problem).length },
   }));
   const inspect = async () => {
+    if (historyOnly) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -310,7 +320,10 @@ export function DomainsWorkspace() {
     }
   };
   return (
-    <div className="h-full w-full min-w-0 overflow-auto">
+    <div
+      className="h-full w-full min-w-0 overflow-auto scroll-pb-[var(--document-draft-footer-height,0px)]"
+      data-slot="document-draft-scroll"
+    >
       {/* Deploy's plain header geometry: the title on a 32px row, one support line 4px below. */}
       <PageToolbar appearance="plain" className="grid gap-1">
         <h1 className={cx(pageTitleClasses, "flex min-h-8 items-center gap-2")}>
@@ -323,34 +336,7 @@ export function DomainsWorkspace() {
         </p>
       </PageToolbar>
       <div className={cx(pageBodyClasses, "[&>:not(dialog)+:not(dialog)]:mt-4")}>
-        <PrivateZonesWorkspace />
-        {source.error ? (
-          <RetryNotice
-            message={source.error.message}
-            retryLabel="Retry source"
-            retrying={source.isFetching}
-            onRetry={() => void source.refetch()}
-          />
-        ) : null}
-        {source.isFetching && !source.data && !source.error ? (
-          <p className={documentSupportClasses} role="status">
-            Loading source declaration…
-          </p>
-        ) : null}
-        {source.data && !source.data.exists ? (
-          <DocumentCard>
-            <p className={documentProseClasses}>
-              {source.data.file} does not exist. Retry setup in CDK environment before staging
-              settings.
-            </p>
-            <button
-              className={buttonClasses({ variant: "quiet" })}
-              onClick={() => openEnvironmentVariable(select, "prod")}
-            >
-              Open CDK environment
-            </button>
-          </DocumentCard>
-        ) : null}
+        <PrivateZonesWorkspace nameValidationRef={showZoneNameError} />
         <DocumentCard>
           <h2 className={documentCardTitleClasses}>Read-only deployment inspection</h2>
           {overview.error ? (
@@ -360,11 +346,6 @@ export function DomainsWorkspace() {
               retrying={overview.isFetching}
               onRetry={() => void overview.refetch()}
             />
-          ) : null}
-          {overview.isFetching && !overview.data && !overview.error ? (
-            <p className={documentSupportClasses} role="status">
-              Loading deployment context…
-            </p>
           ) : null}
           <div className={inspectionControlClasses}>
             <AwsConnectionSummary layout="field" />
@@ -406,16 +387,19 @@ export function DomainsWorkspace() {
             </label>
             <button
               className={cx(inspectionActionClasses, buttonClasses({ variant: "primary" }))}
-              disabled={busy || !selection.deployment || !selection.profile || !selection.region}
+              disabled={historyOnly || busy || !selection.deployment || !selection.profile || !selection.region}
               onClick={() => void inspect()}
             >
               {busy ? "Inspecting…" : "Inspect deployed settings"}
             </button>
           </div>
-          <p className={documentSupportClasses}>
-            Reads verified owned CloudFormation resources using the selected credentials. No users,
-            policies, DNS, certificates or stacks are modified.
-          </p>
+          {historyOnly ? <p role="status" className={documentSupportClasses}>Live domain inspection requires a verified production connection. Saved DNS receipts are available below.</p> : <p className={cx(documentSupportClasses, "relative")}>
+            <span className={readingOverview ? "invisible" : undefined} aria-hidden={readingOverview || undefined}>
+              Reads verified owned CloudFormation resources using the selected credentials. No users,
+              policies, DNS, certificates or stacks are modified.
+            </span>
+            {readingOverview ? <span className="absolute inset-x-0 top-0" role="status">Loading deployment context…</span> : null}
+          </p>}
           {error ? (
             <p
               className={noticeClasses()}
@@ -431,7 +415,7 @@ export function DomainsWorkspace() {
               shown separately below.
             </p>
           ) : (
-            <p className={documentProseClasses}>
+            historyOnly ? null : <p className={documentProseClasses}>
               Deployed state: unverified. Choose Inspect to read AWS.
             </p>
           )}
@@ -450,9 +434,31 @@ export function DomainsWorkspace() {
             </p>
           ))}
         </DocumentCard>
-        {source.data ? <DomainControls source={source.data} /> : null}
+        {source.error ? (
+          <RetryNotice
+            message={source.error.message}
+            retryLabel="Retry source"
+            retrying={source.isFetching}
+            onRetry={() => void source.refetch()}
+          />
+        ) : null}
+        {source.data && !source.data.exists ? (
+          <DocumentCard>
+            <p className={documentProseClasses}>
+              {source.data.file} does not exist. Retry setup in CDK environment before staging
+              settings.
+            </p>
+            <button
+              className={buttonClasses({ variant: "quiet" })}
+              onClick={() => openEnvironmentVariable(select, "prod")}
+            >
+              Open CDK environment
+            </button>
+          </DocumentCard>
+        ) : null}
+        {source.data || source.isPending ? <DomainControls source={source.data} /> : null}
         <DomainEvidence result={result} />
-        <DomainOperations selection={selection} />
+        <DomainOperations selection={selection} historyOnly={historyOnly} />
         {draftState.error ? (
           <p
             className={cx(noticeClasses(), "flex flex-wrap items-center gap-x-3 gap-y-2")}
@@ -462,7 +468,10 @@ export function DomainsWorkspace() {
           </p>
         ) : null}
         {draft.dirty ? (
-          <DraftFooter className="sticky bottom-0 rounded-md border border-rule bg-sheet" />
+          <DraftFooter
+            context="document"
+            onInvalidReview={invalidZoneName ? () => showZoneNameError.current?.() : undefined}
+          />
         ) : null}
       </div>
     </div>

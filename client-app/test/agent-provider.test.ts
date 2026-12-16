@@ -7,6 +7,7 @@ import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { codexArguments, executionPolicy, providerEnvironment, tomlValue } from "../server/agent-runtime/policy";
 import { JsonLinesProcess } from "../server/agent-runtime/providers/transport";
+import { readSourceManifest } from "aws-studio/source/workspace";
 import { CodexConnection, runCodex } from "../server/agent-runtime/providers/codex";
 import type { ProviderEvent } from "../server/agent-runtime/providers/types";
 import { claudePermissionAllowed, runClaude } from "../server/agent-runtime/providers/claude";
@@ -55,6 +56,7 @@ test("execution policy grants only candidate/scratch writes with a unique profil
   const profile = (p.config.permissions as any)[p.profile];
   assert.deepEqual(profile.network, { enabled: false });
   assert.equal(profile.filesystem[p.cwd], "write");
+  if (process.platform === "darwin") assert.equal(profile.filesystem[realpathSync("/tmp")], "deny");
   assert.equal(profile.filesystem[path.join(p.cwd, ".codex")], "deny");
   assert.equal(p.config.approval_policy, "never");
   const args = codexArguments(p);
@@ -63,6 +65,40 @@ test("execution policy grants only candidate/scratch writes with a unique profil
   }
   assert.throws(() => executionPolicy(cwd, path.join(cwd, "scratch")), /outside/);
   assert.equal(tomlValue({ "quoted.key": ["a\nb", true] }), '{"quoted.key"=["a\\nb",true]}');
+});
+
+test("only independent validation can read unchanged, skill-only project instructions", t => {
+  const { cwd, scratch } = fixture(t), root = path.join(cwd, ".claude"), directory = path.join(root, "skills", "build-feature");
+  mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, "SKILL.md"), original = "# Build a feature\n";
+  writeFileSync(file, original);
+  const baseline = readSourceManifest(cwd);
+  const access = (validation = true) => {
+    const p = executionPolicy(cwd, scratch, validation ? { validationBaseline: baseline } : {});
+    return (p.config.permissions as any)[p.profile].filesystem[path.join(p.cwd, ".claude")];
+  };
+  assert.equal(access(false), "deny");
+  assert.equal(access(), "read");
+  writeFileSync(file, original.replace("feature", "service"));
+  assert.equal(access(), "deny");
+  writeFileSync(file, original);
+  for (const extra of [path.join(root, "settings.json"), path.join(directory, "other.md")]) {
+    writeFileSync(extra, "{}");
+    assert.equal(access(), "deny");
+    rmSync(extra);
+  }
+  const backup = path.join(path.dirname(cwd), "original-skill.md");
+  fs.renameSync(file, backup);
+  fs.linkSync(backup, file);
+  assert.equal(access(), "deny");
+  rmSync(file);
+  if (process.platform !== "win32") {
+    symlinkSync(backup, file);
+    assert.equal(access(), "deny");
+    rmSync(file);
+  }
+  fs.renameSync(backup, file);
+  assert.equal(access(), "read");
 });
 
 test("preview policy preserves read-only candidate and narrowly grants a pinned closure", t => {

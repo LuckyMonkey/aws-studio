@@ -60,27 +60,39 @@ undo restores exact source. Referenced or custom modules receive a corrective re
 The map shows one **Application database** node for the declaration. It opens the
 inspector in either mode, as does **Database → Configure PostgreSQL**. Existing map
 links for the RDS stack, RDS writer and local PostgreSQL open the same inspector.
-Compact Development and Production rows name Compose PostgreSQL and Amazon RDS.
-**View schema** opens their shared schema. Data is independent in each environment,
-and **Local storage** lists the Compose service and volumes.
-**Production RDS** holds placement, data retention, capacity, availability, Proxy,
-and maintenance settings. **Proxy and connections** shows declared application writer,
-direct migration and opt-in reader paths. The inspector also lists declared consumers
-and per-process pool limits. For native RDS stacks, **Infrastructure → Inspect database
-stack** opens CloudFormation outputs. Configured deployment overrides link to their
-source by variable name. The production summary previews declaration values.
+Its header facts name Compose PostgreSQL (image and volume) for Development and Amazon RDS
+for Production. **Schema** links to their shared schema, and source lines locate the
+declaration and its Compose service. Data is independent in each environment.
+**Settings** holds the production RDS groups: placement, retention and recovery,
+capacity, availability, Proxy and maintenance. **Proxy and connections** shows declared
+application writer, direct migration and opt-in reader paths. **Access to this resource**
+lists declared consumers and per-process pool limits. For native RDS stacks, the header's
+**Stack** fact opens the stack and its CloudFormation outputs. Configured deployment
+overrides identify their file and variable.
 
-Edit literal settings in **Production RDS**. Open **Database parameters** from the
-map or that inspector to add and map public inputs. **Add parameter**
-opens the normal input creator with a source value in `inputs.database`.
+Edit literal settings in the inspector's **Settings**. Choose a production target to see
+saved settings resolved by the installed framework. Studio shows the winning source
+and any public resolved value alongside the editable inline fallback. Values read
+from private inputs stay in their source file. The setting connection carries the
+same target preview. Deploy review shows infrastructure changes for the selected
+target and any command-line context. Live observations come from Deploy.
+
+Use **Create and map input** beside an RDS setting to review the public parameter,
+its catalog registration, and the RDS mapping together. **Database parameters** also
+lists public inputs and lets you map an existing input. **Add parameter** opens the
+shared input creator for a standalone source value in `inputs.database`.
 Enable **Link to .env file** in the creator or input inspector to use a development
 and production file value with an optional source default. Each mapped input shows
 its RDS setting and links to its source inspector. Linked inputs and configured
-legacy overrides link directly to their rows in `cdk-app/.env.prod`.
+legacy overrides link directly to their rows when the target uses `cdk-app/.env.prod`.
 **Deployment overrides** remains available when the file has no configured RDS
-entries. Choose a setting to open its `DATABASE_*` row. This inspector previews
-the conventional `cdk-app/.env.prod` file. Deployment review validates the named
-target with its selected input file and CDK context.
+entries. For the conventional file, choose a setting to open its `DATABASE_*` row.
+Deployment review validates the named
+target with its selected input file and CDK context. A named target with a custom
+repository file is previewed using that file and edited in the developer's editor.
+Studio reports when the installed framework lacks settings inspection support.
+In supported framework releases, **Deletion protection** opens its own source
+review. The final snapshot or retained-writer policy stays independently recorded.
 
 For framework-provisioned RDS, **Input mappings** offers existing public inputs
 available in production. Removing a mapping restores the setting's literal
@@ -93,7 +105,8 @@ settingsInputs: { instanceClass: inputs.database.instanceClass },
 
 Synthesis resolves explicit CDK context and legacy `DATABASE_*` overrides
 first, then the mapped public input, then the literal setting and framework
-default. A blank or missing mapping falls through. An invalid winning source
+default. A blank or missing optional mapping falls through. A required input without
+a value fails in production. An invalid winning source
 blocks review and synthesis with a setting and source diagnostic. Studio shows
 source names without exposing values read from private deployment inputs.
 Secret references and outputs produced by a deployed
@@ -108,7 +121,7 @@ database consumer across both mode graphs. Consumer subnet tiers, database bindi
 construct IDs and native stack source stay intact. Computed/ambiguous declarations and
 competing consumer placement edits receive a corrective refusal. Both mode evaluations
 and TypeScript checks must pass before source review. Apply verifies the actual database
-and consumer placement; mismatch rolls back, and undo/redo restores exact source bytes.
+and consumer placement. A mismatch triggers guarded rollback of operation-owned writes. Use Git for intentional changes to saved source and Studio’s source recovery journal for an interrupted save.
 Identity, database name and engine family remain source-owned.
 
 For deployed RDS, source placement is preparation for a planned migration/cutover. It

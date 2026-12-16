@@ -1,6 +1,6 @@
 import { sourceEditBlocked } from "../editing-state";
 import { FRAMEWORK_INPUT_GROUPS } from "../../shared/deployment-inputs";
-import { InspectorDisclosure, InspectorSection, InspectorSwitch } from "./InspectorUI";
+import { InspectorDisclosure, InspectorSwitch } from "./InspectorUI";
 import { Select, TextInput, UnitInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -11,6 +11,11 @@ import {
   inspectorControlClasses,
   inspectorHelpClasses,
   inspectorFullWidthHelpClasses,
+  inspectorWideFieldClasses,
+  inspectorIntroClasses,
+  inspectorRowActionsClasses,
+  inspectorActionLinkClasses,
+  inspectorNoteClasses,
 } from "../inspector-ui";
 import {
   DATABASE_SETTING_INPUTS,
@@ -29,6 +34,7 @@ import {
 } from "../database-settings-presentation";
 
 import { SharedDefaults } from "./SharedDefaults";
+import { DatabaseSettingResolution, DatabaseSettingsTargetPicker, useDatabaseSettingsPreview } from "./DatabaseSettingsPreview";
 
 const groups: readonly { id: Group; title: string; help: string }[] = [
   {
@@ -56,12 +62,13 @@ const groups: readonly { id: Group; title: string; help: string }[] = [
 /** All settings use the existing declaration resolver and guarded source transaction. */
 export function ManagedDatabaseControls({ children }: { readonly children?: ReactNode }) {
   const { model, snapshot, draft, draftState, live, select } = useStudio();
+  const production = useDatabaseSettingsPreview();
   const prefix = useId();
   const database = model.managedDatabase;
   if (!database) return null;
-  const productionDatabase = snapshot.models.prod.managedDatabase;
-  const preview = productionDatabase?.id === database.id ? productionDatabase : undefined;
-  const previewIssue = preview?.settingsPreview?.issue;
+  const productionDatabase = production.database;
+  const preview = productionDatabase?.id === database.id ? production.preview : undefined;
+  const previewIssue = preview?.issue;
   const productionResources = snapshot.models.prod.resources;
   const staged = draftState.entries.find(
     (entry): entry is DatabaseEntry => entry.kind === "database" && entry.database === database.id,
@@ -82,23 +89,26 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
     settings = { ...database.settings, ...authored };
   }
   const error = staged?.error;
+  const placement = draftState.entries.find((entry) => entry.kind === "databasePlacement" && entry.edit.database === database.id);
+  const settingsModified = !!staged || !!placement;
+  const settingsInvalid = !!error || !!placement?.error || !!previewIssue;
   const disabled = sourceEditBlocked({ draftState, draft, model, live });
   const inputNames = new Set<string>(Object.values(DATABASE_SETTING_INPUTS));
   const overrideFile = productionResources.find(resource => resource.deploymentFile?.mode === "prod")?.deploymentFile;
   const overrides = overrideFile?.entries.filter(entry => entry.status === "configured" && !entry.notRead && inputNames.has(entry.name)) ?? [];
   const overrideNames = new Set(overrides.map(entry => entry.name));
-  const sourceOf = (field: keyof DatabaseSettings) => preview?.settingSources?.[field];
+  const sourceOf = (field: keyof DatabaseSettings) => preview && production.sources?.[field];
   const usesExternalSource = (field: keyof DatabaseSettings) => {
     const selected = sourceOf(field);
     return selected ? ["context", "override", "mapping"].includes(selected.kind)
       || mappings?.[field] !== productionDatabase?.settingsInputs?.[field] && !!mappings?.[field]
-      : !!mappings?.[field] || overrideNames.has(DATABASE_SETTING_INPUTS[field]);
+      : !!mappings?.[field] || (!preview || preview.inputFile === overrideFile?.path) && overrideNames.has(DATABASE_SETTING_INPUTS[field]);
   };
   const settingSource = (field: keyof DatabaseSettings) => {
     const mapping = mappings?.[field];
     const selected = sourceOf(field);
     const variable = selected?.variable ?? DATABASE_SETTING_INPUTS[field];
-    const override = selected ? selected.kind === "override" : overrideNames.has(variable);
+    const override = selected ? selected.kind === "override" : (!preview || preview.inputFile === overrideFile?.path) && overrideNames.has(variable);
     const context = selected?.kind === "context" ? selected.contextKey : undefined;
     const mappedFallback = selected?.input === mapping && (selected?.kind === "literal" || selected?.kind === "default");
     if (!mapping && !override && !context) return null;
@@ -106,7 +116,7 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
       <span data-slot="database-setting-source">
         {mapping ? (
           <span className="block">
-            {mappedFallback ? "Unset mapping" : "Mapped input"}{" "}
+            {mappedFallback ? "Unset mapping" : override || context ? "Shadowed mapping" : "Mapped input"}{" "}
             <button type="button" className={buttonClasses({ variant: "link", className: "wrap-anywhere" })} onClick={() => select(mapping)}>
               {mapping.replace(/^resource:/, "")}
             </button>
@@ -115,9 +125,11 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
         {override ? (
           <span className="block">
             CDK override{" "}
-            <button type="button" className={buttonClasses({ variant: "link", className: "wrap-anywhere" })} onClick={() => openEnvironmentVariable(select, "prod", variable)}>
-              {variable}
-            </button>
+            {preview && preview.inputFile !== overrideFile?.path ? <code>{variable}</code> : (
+              <button type="button" className={buttonClasses({ variant: "link", className: "wrap-anywhere" })} onClick={() => openEnvironmentVariable(select, "prod", variable)}>
+                {variable}
+              </button>
+            )}
           </span>
         ) : null}
         {context ? <span className="block">CDK context override <code>{context}</code></span> : null}
@@ -125,6 +137,15 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
     );
   };
   const logExportSource = settingSource("logExports");
+  const createMapping = (field: keyof DatabaseSettings) => {
+    const value = settings[field];
+    draft.requestNavigation(() => draft.beginCreation("input", {
+      id: field, group: "database", linkedToEnv: true,
+      envName: DATABASE_SETTING_INPUTS[field].replace(/^DATABASE_/, "APP_DB_"),
+      ...(value === undefined || Array.isArray(value) && !value.length ? {} : { defaultValue: String(value) }),
+      databaseId: database.id, databaseField: field,
+    }));
+  };
   const connectionsUseFallback = usesExternalSource("proxyEnabled") || usesExternalSource("readReplicaCount");
   const summaryUsesFallback = (["engineVersion", "instanceClass", "allocatedStorage", "maxAllocatedStorage"] as const).some(usesExternalSource);
   const update = (key: keyof DatabaseSettings, value: unknown) => {
@@ -133,7 +154,8 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
     else next[key] = value;
     draft.setDatabase(database.id, next as DatabaseSettingsInput);
   };
-  const inputs = (group: Group) => (
+  // Extra rows join the same ruled list, so the first of them keeps its rule and padding.
+  const inputs = (group: Group, extra?: ReactNode) => (
     <div data-slot="fields">
       {fields
         .filter((field) => field.group === group)
@@ -231,50 +253,125 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
                   />
                 )}
               </span>
-              {unavailable || overridden || source ? (
+              {unavailable || overridden || source || sourceOf(field.key) || mappings ? (
+                // Facts first (availability, resolution, mapping), then the field's actions on
+                // one wrapping row so adjacent actions never run together.
                 <span
-                  className={
-                    field.type === "boolean" ? inspectorFullWidthHelpClasses : inspectorHelpClasses
-                  }
+                  className={cx(
+                    field.type === "boolean" ? inspectorFullWidthHelpClasses : inspectorHelpClasses,
+                    "grid gap-1",
+                  )}
                   data-slot="note"
                 >
-                  {unavailable ? <span>{unavailable} </span> : null}
+                  {unavailable ? <span>{unavailable}</span> : null}
+                  {preview ? <DatabaseSettingResolution field={field.key} concise /> : null}
                   {source}
-                  {overridden ? (
-                    <button
-                      className={cx(buttonClasses({ variant: "link" }), "text-caption")}
-                      type="button"
-                      disabled={disabled}
-                      aria-label={`Use framework default for ${fieldName(field)}`}
-                      onClick={() => update(field.key, undefined)}
-                    >
-                      Use default
-                    </button>
+                  {(mappings && !mappings[field.key] && !unavailable) || overridden ? (
+                    <span className={inspectorRowActionsClasses}>
+                      {mappings && !mappings[field.key] && !unavailable ? (
+                        <button className={inspectorActionLinkClasses} disabled={disabled}
+                          type="button" aria-label={`Create and map input for ${fieldName(field)}`} onClick={() => createMapping(field.key)}>
+                          Create and map input
+                        </button>
+                      ) : null}
+                      {overridden ? (
+                        <button
+                          className={inspectorActionLinkClasses}
+                          type="button"
+                          disabled={disabled}
+                          aria-label={`Remove inline fallback for ${fieldName(field)}`}
+                          onClick={() => update(field.key, undefined)}
+                        >
+                          Remove inline fallback
+                        </button>
+                      ) : null}
+                    </span>
                   ) : null}
                 </span>
               ) : null}
             </div>
           );
         })}
+      {extra}
+    </div>
+  );
+  const logNames = preview && !preview.unavailable && preview.values ? ["postgresql", "upgrade", "iam-db-auth-error"] : ["postgresql", "upgrade"];
+  const logLabel = (name: string) => name === "postgresql" ? "PostgreSQL logs" : name === "upgrade" ? "Upgrade logs" : "IAM authentication errors";
+  const logActions = Object.hasOwn(authored, "logExports") || (mappings && !mappings.logExports);
+  const logSupport = logActions || logExportSource || preview ? (
+    <span className={cx(inspectorHelpClasses, "grid gap-1")} data-slot="note">
+      {preview ? <DatabaseSettingResolution field="logExports" concise /> : null}
+      {logExportSource}
+      {logActions ? (
+        <span className={inspectorRowActionsClasses}>
+          {mappings && !mappings.logExports ? (
+            <button type="button" className={inspectorActionLinkClasses} disabled={disabled}
+              aria-label="Create and map input for Log exports" onClick={() => createMapping("logExports")}>
+              Create and map input
+            </button>
+          ) : null}
+          {Object.hasOwn(authored, "logExports") ? (
+            <button type="button" className={inspectorActionLinkClasses} disabled={disabled} onClick={() => update("logExports", undefined)}>
+              Remove inline log exports
+            </button>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  ) : null;
+  // Log exports are one setting: a composite field whose control is a switch per log, with the
+  // setting's mapping and actions as its support row.
+  const logFields = (
+    <div className={inspectorWideFieldClasses} data-slot="field">
+      <span className={inspectorLabelClasses} id={`${prefix}-logs`} data-slot="field-label">Log exports</span>
+      <div className="grid min-w-0" role="group" aria-labelledby={`${prefix}-logs`}>
+        {logNames.map((name) => (
+          <div key={name} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <label className="min-w-0 text-label wrap-anywhere" htmlFor={`${prefix}-logs-${name}`}>{logLabel(name)}</label>
+            <InspectorSwitch
+              id={`${prefix}-logs-${name}`}
+              label={logLabel(name)}
+              disabled={disabled}
+              checked={settings.logExports.includes(name)}
+              onChange={(checked) =>
+                update(
+                  "logExports",
+                  checked
+                    ? [...settings.logExports, name]
+                    : settings.logExports.filter((item) => item !== name),
+                )
+              }
+            />
+          </div>
+        ))}
+      </div>
+      {logSupport}
     </div>
   );
   return (
     <>
-      <InspectorSection
-        title="Production RDS"
+      {/* The database's configuration is one Settings disclosure, as on workloads and gateways: it
+          starts closed, keeps its pending-change status when closed, and opens on an error. */}
+      <InspectorDisclosure
+        title="Settings"
+        status={settingsInvalid ? "invalid" : settingsModified ? "modified" : undefined}
+        open={error || previewIssue ? true : undefined}
         data-slot="database-production-settings"
-        actions={hasParameters ? (
-          <button type="button" className={buttonClasses({ variant: "link", size: "compact" })} onClick={() => select(parametersId)}>
-            Database parameters
-          </button>
-        ) : undefined}
       >
-        <p className="mt-0 mb-3 text-caption text-graphite" data-slot="database-policy-summary">
-          {summaryUsesFallback ? "Inline fallback · " : ""}
-          PostgreSQL {settings.engineVersion} · {settings.instanceClass} ·{" "}
-          {settings.allocatedStorage}
-          {settings.maxAllocatedStorage > settings.allocatedStorage ? `–${settings.maxAllocatedStorage}` : ""} GiB
-        </p>
+        <div className="mb-3 grid min-w-0 gap-2" data-slot="database-settings-intro">
+          <p className={inspectorNoteClasses} data-slot="database-policy-summary">
+            Applies to production RDS. Development uses local PostgreSQL.
+            {summaryUsesFallback ? " Values shown here are fallbacks where a parameter or override is mapped." : ""}
+          </p>
+          {hasParameters ? (
+            <div className={inspectorRowActionsClasses}>
+              <button type="button" className={inspectorActionLinkClasses} onClick={() => select(parametersId)}>
+                Database parameters
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {preview ? <DatabaseSettingsTargetPicker /> : null}
         {error ? (
           <p
             id={`${prefix}-error`}
@@ -286,7 +383,7 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
         ) : null}
         {previewIssue ? (
           <p id={`${prefix}-preview`} role="alert" className="mt-0 mb-2 text-refuse wrap-anywhere text-caption">
-            {preview?.settingsPreview?.inputFile} preview. {previewIssue.message}
+            {preview?.inputFile} preview. {previewIssue.message}
           </p>
         ) : null}
         {children}
@@ -306,8 +403,8 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
             }
             data-slot="database-policy-group"
           >
-            <p className="mt-0 mb-2 text-caption text-graphite">{group.help}</p>
-            {inputs(group.id)}
+            <p className={inspectorIntroClasses}>{group.help}</p>
+            {inputs(group.id, group.id === "maintenance" ? logFields : undefined)}
             {group.id === "resilience" && settings.multiAz && !database.settings.multiAz ? (
               <p className="mt-2 mb-0 text-caption">Multi-AZ upgrade staged. Review production synth before deploying.</p>
             ) : null}
@@ -319,57 +416,13 @@ export function ManagedDatabaseControls({ children }: { readonly children?: Reac
                   : "the writer"}.
               </p>
             ) : null}
-            {group.id === "maintenance" ? (
-              <>
-                <div data-slot="fields">
-                  {(["postgresql", "upgrade"] as const).map((name) => (
-                    <div className={inspectorSwitchFieldClasses} key={name} data-slot="field">
-                      <label
-                        className={inspectorLabelClasses}
-                        htmlFor={`${prefix}-logs-${name}`}
-                        data-slot="field-label"
-                      >
-                        {name === "postgresql" ? "PostgreSQL logs" : "Upgrade logs"}
-                      </label>
-                      <span className={inspectorControlClasses} data-slot="control">
-                        <InspectorSwitch
-                          id={`${prefix}-logs-${name}`}
-                          label={name === "postgresql" ? "PostgreSQL logs" : "Upgrade logs"}
-                          disabled={disabled}
-                          checked={settings.logExports.includes(name)}
-                          onChange={(checked) =>
-                            update(
-                              "logExports",
-                              checked
-                                ? [...settings.logExports, name]
-                                : settings.logExports.filter((item) => item !== name),
-                            )
-                          }
-                        />
-                      </span>
-                    </div>
-                  ))}
-              </div>
-              {Object.hasOwn(authored, "logExports") ? (
-                <button
-                  className={cx(buttonClasses({ variant: "link" }), "text-caption")}
-                  disabled={disabled}
-                  onClick={() => update("logExports", undefined)}
-                >
-                  Use framework default for log exports
-                </button>
-              ) : null}
-              {logExportSource ? <div className="text-caption text-graphite">{logExportSource}</div> : null}
-            </>
-          ) : null}
         </InspectorDisclosure>
         ))}
-      </InspectorSection>
+      </InspectorDisclosure>
       <InspectorDisclosure title="Connection pool defaults" data-slot="database-pool-defaults">
         <SharedDefaults
           embedded
           families={["database"]}
-          title="Per-process pools"
           description="Limits apply per warm process and each writer or reader connection. Workloads can override them."
         />
       </InspectorDisclosure>

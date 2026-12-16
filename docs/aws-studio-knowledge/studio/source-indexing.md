@@ -66,6 +66,14 @@ parameter properties use resolved types; private, protected, static, `any` and
 inspected and used as endpoints for existing derived connections; additional
 authored permissions require a declared and linked `stack<T>()` reference.
 
+Studio reuses the CDK entry point's constructor sites and checks TypeScript
+inheritance to discover named `aws-cdk-lib.Stack` subclasses in `cdk-app/lib/`
+and `cdk-app/bin/`. Their classes and public fields appear under **Stacks** in
+both source views. The Inspector links to the class and the construction sites.
+Discovery groups constructors by class and source file. Consult the synthesized
+assembly for the actual instances and mode-specific availability. Cataloged
+classes retain their existing identities and authored connection workflow.
+
 `discoverPolicyRules` follows literal IAM arrays through relative const imports, object
 properties and supported spreads, retaining each statement's exact owner, source-bound
 identity and complete consumer list. Shared statements remain one rule, not copied

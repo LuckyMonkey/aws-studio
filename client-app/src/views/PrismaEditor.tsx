@@ -2,13 +2,14 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
 import {
   Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
-  hoverTooltip, keymap, lineNumbers, rectangularSelection,
+  hoverTooltip, keymap, lineNumbers, rectangularSelection, runScopeHandlers,
   type DecorationSet,
 } from "@codemirror/view";
 import { readClientAccess, type AccessModules, type readEditorAccess } from "aws-studio/database/client-access";
 import type { ModelLens, Reach } from "./access-lens";
-import { accessDecorations, setAccessDecorationOptions } from "./access-decorations";
+import { accessDecorations, accessWidgetTargets, findAccessOpener, setAccessDecorationOptions } from "./access-decorations";
 import type { FieldAccessAnchor } from "./access-presentation";
+import type { RoleMatrixSource } from "./access-matrix-changes";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, foldService, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
@@ -31,6 +32,7 @@ export interface PrismaEditorHandle {
   replace(from: number, to: number, text: string): void;
   replaceDocument(text: string): void;
   undo(): void;
+  undoIfCurrent(source: string): boolean;
   redo(): void;
   focus(): void;
   getSelection(): { from: number; to: number };
@@ -54,12 +56,14 @@ export interface PrismaEditorProps {
   /** Opens source review. This callback must never save without review. */
   readonly onSave?: () => void;
   /** Opens the access popup from a rule, declaration or the cursor's Ctrl/Cmd+. shortcut. */
-  readonly onFieldAccess?: (position: number, anchor: FieldAccessAnchor) => void;
+  readonly onFieldAccess?: (position: number, anchor: FieldAccessAnchor, restoreFocus: () => void) => void;
   readonly interactiveAccess?: boolean;
   readonly accessModules?: AccessModules;
   readonly readAccess?: typeof readEditorAccess;
   /** Source bytes accepted by the workbench's latest Prisma validation. */
   readonly validatedSource?: string;
+  /** The saved contract, read once per revision; the inline role matrix marks what differs. */
+  readonly savedAccess?: RoleMatrixSource;
   /** "View as": what one persona may do, from the engine, drawn over the source. */
   readonly lens?: EditorAccessLens;
   readonly className?: string;
@@ -81,12 +85,13 @@ const highlight = HighlightStyle.define([
 const theme = EditorView.theme({
   "&": { height: "100%", color: "var(--ink)", backgroundColor: "var(--sheet)", fontSize: "12px" },
   "&.cm-focused": { outline: "none" },
+  "&:not(:focus-within) .cm-access-hint": { display: "none" },
   ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.8", overflow: "auto" },
   ".cm-content": { padding: "12px 0", caretColor: "var(--ink)" },
   ".cm-line": { padding: "0 18px 0 8px" },
-  ".cm-gutters": { border: "none", borderRight: "1px solid var(--rule)", color: "var(--faint)", backgroundColor: "light-dark(var(--wash), var(--sheet))", paddingRight: "4px" },
-  ".cm-activeLineGutter, .cm-activeLine": { backgroundColor: "color-mix(in srgb, light-dark(var(--prod), var(--dev)) 5%, transparent)" },
-  ".cm-activeLineGutter": { color: "light-dark(var(--quiet), var(--faint))" },
+  ".cm-gutters": { border: "none", borderRight: "1px solid var(--rule)", color: "light-dark(var(--faint), var(--graphite))", backgroundColor: "light-dark(#f6f7f9, var(--sheet))", paddingRight: "4px" },
+  ".cm-activeLineGutter, .cm-activeLine": { backgroundColor: "color-mix(in srgb, light-dark(var(--ink), var(--dev)) 5%, transparent)" },
+  ".cm-activeLineGutter": { color: "light-dark(var(--quiet), var(--graphite))" },
   ".cm-lineNumbers .cm-gutterElement": { paddingLeft: "10px", minWidth: "32px" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ink)" },
   ".cm-selectionMatch": { backgroundColor: "color-mix(in srgb, var(--dev) 14%, transparent)", outline: "1px solid color-mix(in srgb, var(--dev) 30%, transparent)" },
@@ -100,6 +105,10 @@ const theme = EditorView.theme({
 });
 
 const externalChange = Transaction.userEvent.of("input.external");
+const accessHistoryScope = "access-history";
+const sourceHistoryKeys = historyKeymap.map(binding => binding.run === undo || binding.run === redo
+  ? { ...binding, scope: `editor ${accessHistoryScope}` }
+  : binding);
 /** Minimal splice lets CodeMirror map the cursor through formatting and external document changes. */
 export function editorChange(previous: string, next: string): { from: number; to: number; insert: string } | null {
   if (previous === next) return null;
@@ -157,10 +166,12 @@ const lensField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** Where the inspector anchors for the cursor's line: after its text. */
+/** Anchor the shortcut to the visible row of the caret, even in a wrapped declaration. */
 function lineAnchor(view: EditorView, position: number): FieldAccessAnchor {
-  const coords = view.coordsAtPos(view.state.doc.lineAt(position).to) ?? view.contentDOM.getBoundingClientRect();
-  return { left: coords.left, top: coords.top, bottom: coords.bottom };
+  const coords = view.coordsAtPos(position);
+  if (coords) return { left: coords.left, top: coords.top, bottom: coords.bottom };
+  const { left, top } = view.scrollDOM.getBoundingClientRect();
+  return { left, top, bottom: top + view.defaultLineHeight };
 }
 
 function diagnosticRanges(diagnostics: readonly PrismaEditorDiagnostic[], length: number): Diagnostic[] {
@@ -190,11 +201,20 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
     const editor = view.current;
     if (!editor || editor.state.readOnly) return;
     const changes = editorChange(editor.state.doc.toString(), text);
-    if (changes) editor.dispatch({ changes, annotations: [Transaction.userEvent.of("input.format"), isolateHistory.of("full")] });
+    if (!changes) return;
+    const focused = editor.dom.ownerDocument.activeElement;
+    const scroll = editor.dom.contains(focused) && focused?.closest(".cm-inline-role-matrix")
+      ? editor.scrollSnapshot().map(editor.state.changes(changes))
+      : undefined;
+    editor.dispatch({ changes, effects: scroll, annotations: [Transaction.userEvent.of("input.format"), isolateHistory.of("full")] });
   }, []);
   useImperativeHandle(ref, () => ({
     reveal, replace, replaceDocument,
     undo() { if (view.current) undo(view.current); },
+    undoIfCurrent(source) {
+      const editor = view.current;
+      return !!editor && !editor.state.readOnly && editor.state.doc.toString() === source && undo(editor);
+    },
     redo() { if (view.current) redo(view.current); },
     focus() { view.current?.focus(); },
     getSelection() { const selection = view.current?.state.selection.main; return { from: selection?.from ?? 0, to: selection?.to ?? 0 }; },
@@ -210,26 +230,48 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
     },
   }), [replaceDocument]);
 
-  const { interactiveAccess, accessModules, readAccess, validatedSource } = props;
+  const { interactiveAccess, accessModules, readAccess, validatedSource, savedAccess } = props;
   const accessOptions = useMemo(() => ({
-    interactive: interactiveAccess !== false, modules: accessModules, readAccess,
+    interactive: interactiveAccess !== false, modules: accessModules, readAccess, savedAccess,
     validatedSource: validatedSource?.replace(/\r\n?/g, "\n"), onApplySource: replaceDocument,
-  }), [interactiveAccess, accessModules, readAccess, validatedSource, replaceDocument]);
+  }), [interactiveAccess, accessModules, readAccess, savedAccess, validatedSource, replaceDocument]);
 
   useLayoutEffect(() => {
     if (!host.current) return;
-    const openAccess = (mark: Element, editor: EditorView) => {
+    const openAccess = (mark: HTMLButtonElement, editor: EditorView) => {
       if (!latest.current.onFieldAccess) return false;
       const line = Number(mark.getAttribute("data-access-line"));
       if (!line || line > editor.state.doc.lines) return false;
-      const target = editor.state.doc.line(line);
-      const position = mark.classList.contains("cm-access-hint") ? target.to : target.from;
-      const { left, top, bottom } = mark.getBoundingClientRect();
+      const openedDocument = editor.state.doc;
+      const target = openedDocument.line(line);
+      const hint = mark.classList.contains("cm-access-hint");
+      const position = hint ? target.to : target.from;
+      const { left, right, top, bottom } = mark.getBoundingClientRect();
+      const focusOpener = () => {
+        const opener = findAccessOpener(editor.dom, mark);
+        if (!opener?.getClientRects().length) return false;
+        opener.focus({ preventScroll: true });
+        return editor.dom.ownerDocument.activeElement === opener;
+      };
       editor.dispatch({ selection: EditorSelection.cursor(position) });
-      latest.current.onFieldAccess(position, { left, top, bottom, element: mark });
+      latest.current.onFieldAccess(position, { left, right, top, bottom, element: mark }, () => {
+        if (focusOpener()) return;
+        editor.focus();
+        if (hint) {
+          // Rebuild the caret hint now, before CodeMirror's deferred focus update.
+          const selection = editor.state.selection;
+          const effects = editor.state.doc.eq(openedDocument) ? undefined
+            : EditorView.scrollIntoView(selection.main.head, { y: "nearest", yMargin: 28 });
+          editor.dispatch({ selection, effects });
+          if (focusOpener()) return;
+        }
+        // Focusing the source can restore a widget that was hidden while the dialog had focus.
+        window.requestAnimationFrame(() => {
+          if (editor.dom.ownerDocument.activeElement === editor.contentDOM) focusOpener();
+        });
+      });
       return true;
     };
-    const accessTargets = ".cm-access-pill, .cm-access-annotation, .cm-access-hint, .cm-access-matrix-open, .cm-access-scope-chip";
     const editor = new EditorView({ parent: host.current, state: EditorState.create({ doc: latest.current.value, extensions: [
       lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), drawSelection(), dropCursor(),
       EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(),
@@ -245,13 +287,13 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
       lensField,
       EditorView.domEventHandlers({
         mousedown(event, editor) {
-          const mark = event.button === 0 && event.target instanceof Element ? event.target.closest(accessTargets) : null;
+          const mark = event.button === 0 && event.target instanceof Element ? event.target.closest<HTMLButtonElement>(accessWidgetTargets) : null;
           if (!mark || !latest.current.onFieldAccess) return false;
           event.preventDefault();
           return openAccess(mark, editor);
         },
         click(event, editor) {
-          const mark = event.detail === 0 && event.target instanceof Element ? event.target.closest(accessTargets) : null;
+          const mark = event.detail === 0 && event.target instanceof Element ? event.target.closest<HTMLButtonElement>(accessWidgetTargets) : null;
           if (!mark) return false;
           return openAccess(mark, editor);
         },
@@ -261,7 +303,7 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
         ...["Mod-.", "Ctrl-."].map(key => ({ key, run: (editor: EditorView) => {
           if (latest.current.interactiveAccess === false || !latest.current.onFieldAccess) return false;
           const head = editor.state.selection.main.head;
-          latest.current.onFieldAccess(head, lineAnchor(editor, head));
+          latest.current.onFieldAccess(head, lineAnchor(editor, head), () => editor.focus());
           return true;
         } })),
         { key: "Mod-s", run: () => { latest.current.onSave?.(); return true; } },
@@ -279,7 +321,7 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
         ...completionKeymap, ...closeBracketsKeymap, ...defaultKeymap,
         // Leave the browser's Find shortcut available while the editor is focused.
         ...searchKeymap.filter(binding => binding.key !== "Mod-f"),
-        ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab,
+        ...sourceHistoryKeys, ...foldKeymap, ...lintKeymap, indentWithTab,
       ]),
       hoverTooltip((editor, offset) => {
         const line = editor.state.doc.lineAt(offset);
@@ -336,7 +378,15 @@ export const PrismaEditor = forwardRef<PrismaEditorHandle, PrismaEditorProps>(fu
     if (editor && editor.state.field(accessLensField, false) !== props.lens) editor.dispatch({ effects: setAccessLens.of(props.lens) });
   }, [props.lens]);
   return <div data-prisma-editor data-ui="prisma-editor" className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${props.className ?? ""}`}>
-    <div data-ui="prisma-editor-host" className="min-h-0 min-w-0 flex-1 overflow-hidden" ref={host} />
+    <div data-ui="prisma-editor-host" className="min-h-0 min-w-0 flex-1 overflow-hidden" ref={host}
+      onKeyDown={event => {
+        const editor = view.current;
+        if (!editor || event.defaultPrevented || !(event.target instanceof Element) || !event.target.closest(accessWidgetTargets)) return;
+        if (runScopeHandlers(editor, event.nativeEvent, accessHistoryScope)) {
+          event.preventDefault();
+          editor.focus();
+        }
+      }} />
     <span id="prisma-editor-keyboard-help" className="sr-only">
       Prisma 8 source editor. Tab indents. Press Escape then Tab to leave. Control or Command Alt F opens editor find and replace. Control or Command S reviews source changes. {interactiveAccess !== false && "Control or Command period inspects access at the cursor."} F12 goes to a definition, including names in access directives.
     </span>

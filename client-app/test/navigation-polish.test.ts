@@ -7,6 +7,7 @@ import { after, afterEach, before, mock, test } from "node:test";
 import { createElement as h, useState, type ComponentType } from "react";
 import type { SnapshotResponse } from "../shared/api";
 import { SnapshotBuilder } from "../server/snapshot";
+import { studioTabTitle } from "../src/views/deploy/useJobNotices";
 
 let builder: SnapshotBuilder;
 let response: SnapshotResponse;
@@ -64,6 +65,16 @@ async function mount(Component: ComponentType, initial = response) {
     await ui.act(async () => updateResponse(next));
   };
 }
+
+test("tab titles read from the leaf route through its section to the application", () => {
+  const root = { staticData: { tabTitle: "Page not found" } };
+  const database = { staticData: { tabTitle: "Database" } };
+  const history = { staticData: { tabTitle: "History & migrations" } };
+  assert.equal(studioTabTitle([root, database, history], "sample"), "History & migrations · Database · sample — AWS Studio");
+  assert.equal(studioTabTitle([root], "sample"), "Page not found · sample — AWS Studio");
+  assert.equal(studioTabTitle([{ ...root, _notFound: true }, database], "sample"), "Page not found · sample — AWS Studio");
+  assert.equal(studioTabTitle([root, { staticData: { tabTitle: "Map" } }]), "Map · AWS Studio");
+});
 
 test("primary navigation retains one source toggle and no validation control across all destinations", async () => {
   await mount(() => h(shell.Shell, { children: h("p", null, "Workspace content") }));
@@ -251,17 +262,41 @@ test("creation chooser supports directional navigation and Escape returns focus 
   ui.fireEvent.click(trigger);
   const menu = ui.screen.getByRole("dialog", { name: "Add to application" });
   const options = ui.within(menu);
+  assert.equal(options.queryByRole("button", { name: /^Stack$/ }), null);
+  assert.equal(options.queryByRole("button", { name: "Authentication provider" }), null);
+  const buttons = ui.within(menu.querySelector('[data-ui="landscape-add-options"]') as HTMLElement).getAllByRole("button");
   const first = options.getByRole("button", { name: "Function" });
   first.focus();
   ui.fireEvent.keyDown(first, { key: "ArrowRight" });
-  assert.equal(document.activeElement, options.getByRole("button", { name: "Stack" }));
+  assert.equal(document.activeElement, options.getByRole("button", { name: "VPC" }));
   ui.fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-  assert.equal(document.activeElement, options.getByRole("button", { name: "Workflow" }));
+  assert.equal(document.activeElement, buttons[3]);
   ui.fireEvent.keyDown(document.activeElement!, { key: "End" });
-  assert.equal(document.activeElement, options.getByRole("button", { name: "Authentication provider" }));
+  assert.equal(document.activeElement, options.getByRole("button", { name: "Input parameter or secret" }));
   ui.fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   assert.equal(ui.screen.queryByRole("dialog"), null);
   assert.equal(document.activeElement, trigger);
+});
+
+test("each creation option lights in its resource's map colour, at one row height", async () => {
+  const { accentCss, ICON_TINT, ISLAND_TRIM } = await import("../src/scene/look");
+  await mount(add.AddMenu);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
+  const dialog = ui.screen.getByRole("dialog", { name: "Add to application" });
+  const menu = ui.within(dialog);
+  const tones: Record<string, string> = {
+    Function: ICON_TINT.lambda, VPC: ISLAND_TRIM["island:vpc"]!, Workflow: ICON_TINT.workflow, "Container service": ICON_TINT.service,
+    "Container task": ICON_TINT.task, API: ICON_TINT.gateway, Agent: ICON_TINT.agent, "Input parameter or secret": ISLAND_TRIM["island:inputs"]!,
+  };
+  for (const [name, tone] of Object.entries(tones)) {
+    const option = menu.getByRole("button", { name });
+    assert.equal(option.style.getPropertyValue("--resource"), accentCss(tone), `${name} carries the map's colour for what it creates`);
+    // Neutral at rest; hover and keyboard focus light it, and only colours and shadow change.
+    for (const state of ["enabled:hover:border-resource-rule", "enabled:hover:bg-resource-wash", "focus-visible:border-resource-rule", "focus-visible:bg-resource-wash", "border-map-tile-rule", "bg-map-tile"])
+      assert.ok(option.classList.contains(state), `${name}: ${state}`);
+    assert.ok(option.querySelector("svg")!.classList.contains("shrink-0"), `${name}: its glyph never narrows beside a two-line label`);
+  }
+  assert.ok(dialog.querySelector('[data-ui="landscape-add-options"]')!.classList.contains("auto-rows-fr"), "every option shares one row height");
 });
 
 test("unavailable creation explains the reason beside disabled resource choices", async () => {

@@ -1,5 +1,6 @@
+import { inspectorActionLinkClasses } from "../inspector-ui";
 import { Pencil } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { NameEntry } from "../draft";
 import type { IconKey } from "../icons";
 import { editorLink } from "../lookup";
@@ -9,7 +10,7 @@ import { iconButtonClasses } from "../ui/IconButton";
 import { TextInput } from "../ui/FormControls";
 import { cx } from "../ui/classes";
 import { useStudio } from "../studio";
-import { EntityIcon } from "./EntityIcon";
+import { EntityIcon, MapIconBadges } from "./EntityIcon";
 import { Identifier } from "./InspectorUI";
 
 /**
@@ -17,6 +18,7 @@ import { Identifier } from "./InspectorUI";
  * (a target ref, catalog path, config key or variable) directly beneath the name. The artwork
  * spans the pair, from the name's cap height to the identifier's baseline; beside a name alone it
  * centres on the name. Wrapped lines stay in the text column, never beneath the artwork.
+ * The artwork carries the entity's map badges (`MapIconBadges`), so the header icon matches the map's.
  * A name is staged in the same Inspector transaction as its settings.
  */
 export function EntityName({
@@ -31,6 +33,7 @@ export function EntityName({
   readonly reference?: string;
 }) {
   const { snapshot, model, draft, draftState, live } = useStudio();
+  const badges = useContext(MapIconBadges).get(entity);
   const capability = snapshot.namingCapabilities?.[entity];
   const id = useId();
   const action = useRef<HTMLButtonElement>(null);
@@ -77,10 +80,10 @@ export function EntityName({
   return (
     <div data-slot="entity-name" className="mt-1 mb-2.5 last:mb-0">
       <div className={cx("flex min-w-0 gap-3", reference ? "items-start" : "items-center")}>
-        {icon ? <EntityIcon size={32} icon={icon} className={reference ? "mt-2" : undefined} /> : null}
+        {icon ? <EntityIcon size={32} icon={icon} {...(badges ? { badges } : {})} className={reference ? "mt-2" : undefined} /> : null}
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start justify-between gap-2">
-            <h2 className="m-0 min-w-0 flex-1 font-sans text-[20px] leading-[1.3] font-semibold tracking-[-.025em] wrap-anywhere text-balance">
+            <h2 className="m-0 min-w-0 flex-1 font-sans text-title-inspector font-semibold wrap-anywhere text-balance">
               <Identifier>{displayName(model, entity, fallback)}</Identifier>
             </h2>
             {capability?.display ? (
@@ -215,7 +218,7 @@ export function EntityName({
           )}
           {!capability?.code && source ? (
             <a
-              className="text-caption underline underline-offset-2"
+              className={inspectorActionLinkClasses}
               href={editorLink(snapshot.repositoryRoot, source)}
             >
               Open code declaration in VS Code

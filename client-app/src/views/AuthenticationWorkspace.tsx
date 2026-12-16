@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 /** Owns Cognito subsection navigation and the source and AWS observations shared by its mounted panels. */
 import { usePublishSightline } from "../sightline/bridge";
 import { RetryNotice } from "./RetryNotice";
@@ -262,7 +263,10 @@ export function AuthenticationWorkspace() {
       providerNames: cog?.providers.map(provider => provider.name), identityPoolIds: pools?.pools.map(pool => pool.id) },
   }));
   return (
-    <div className="h-full w-full min-w-0 overflow-auto text-ink">
+    <div
+      className="h-full w-full min-w-0 overflow-auto scroll-pb-[var(--document-draft-footer-height,0px)] text-ink"
+      data-slot="document-draft-scroll"
+    >
       {/* The navbar already names the page; the section strip is GraphQL's flush-left workspace toolbar. */}
       <h1 className="sr-only">Cognito</h1>
       <div data-ui="workspace-toolbar cognito-navigation" className={cx(workspaceToolbarClasses, "flex items-center")}>
@@ -275,7 +279,7 @@ export function AuthenticationWorkspace() {
               search={(previous: { select?: string }) => previous}
               aria-current={section === entry.id ? "page" : undefined}
             >
-              <entry.icon size={15} aria-hidden />
+              <entry.icon size={iconSize.label} aria-hidden />
               {entry.label}
             </Link>
           ))}
@@ -383,7 +387,7 @@ export function AuthenticationWorkspace() {
                 </>
               ) : null}
             </p>
-            <details className="min-w-0 [&_p]:max-w-250 [&[open]>:not(summary)]:mt-3">
+            <details className="min-w-0 [&[open]>:not(summary)]:mt-3">
               <summary className={documentSummaryClasses}>Evidence and action boundaries</summary>
               <p className={documentSupportClasses}>
                 Inspect reads verified deployment-owned AWS resources. Source actions propose
@@ -461,7 +465,7 @@ export function AuthenticationWorkspace() {
             ) : null,
           )}
           {cog?.warnings.length ? (
-            <details className="min-w-0 [&_p]:max-w-250 [&[open]>:not(summary)]:mt-3">
+            <details className="min-w-0 [&[open]>:not(summary)]:mt-3">
               <summary className={documentSummaryClasses}>User-pool inspection notes ({cog.warnings.length})</summary>
               {cog.warnings.map((warning) => (
                 <p className={documentSupportClasses} key={warning}>{warning}</p>
@@ -469,7 +473,7 @@ export function AuthenticationWorkspace() {
             </details>
           ) : null}
           {pools?.warnings.length ? (
-            <details className="min-w-0 [&_p]:max-w-250 [&[open]>:not(summary)]:mt-3">
+            <details className="min-w-0 [&[open]>:not(summary)]:mt-3">
               <summary className={documentSummaryClasses}>Identity-pool inspection notes ({pools.warnings.length})</summary>
               {pools.warnings.map((warning) => (
                 <p className={documentSupportClasses} key={warning}>{warning}</p>
@@ -872,7 +876,7 @@ export function AuthenticationWorkspace() {
           </p>
         ) : null}
         {draft.dirty ? (
-          <DraftFooter className="sticky bottom-0 rounded-md border border-rule bg-sheet" />
+          <DraftFooter context="document" />
         ) : null}
       </div>
       {creation ? <CreationWizard entry={creation} back={() => draft.discard()} /> : null}

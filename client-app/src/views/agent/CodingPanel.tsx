@@ -108,15 +108,22 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     && selectedProvider?.available === true && (!model || !!selectedModel && !modelProblem)
     && !busy && !validation.problem && (!includeContext || context !== undefined);
   const handledRequest = useRef<string | undefined>(undefined);
+  const focusPrepared = useRef(false);
+  useLayoutEffect(() => {
+    if (focusPrepared.current && visible && showComposer && composer.current && !busy) {
+      composer.current.focus({ preventScroll: true });
+      focusPrepared.current = false;
+    }
+  });
   const incoming = prepared?.repository === repository && prepared.request.id !== handledRequest.current ? prepared.request : undefined;
   const applyPrepared = () => {
     if (!incoming || busy) return;
     handledRequest.current = incoming.id;
+    focusPrepared.current = true;
     setDraft(incoming.prompt);
     submission.current = undefined;
     setComposeOpen(true);
     onPreparedHandled?.(incoming.id);
-    requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
   };
   useEffect(() => {
     if (!visible || !incoming || busy) return;
@@ -180,7 +187,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
       {incoming ? <Notice tone="warning" role="status">
         <p className="mt-0">Use the suggested prompt or keep your draft.</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy} onClick={applyPrepared}>Use suggested prompt</Button>
+          <Button key={incoming.id} autoFocus type="button" disabled={busy} onClick={applyPrepared}>Use suggested prompt</Button>
           <Button type="button" disabled={busy} onClick={() => {
             handledRequest.current = incoming.id; onPreparedHandled?.(incoming.id);
             requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));

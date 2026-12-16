@@ -199,6 +199,8 @@ After admission, check the selected app runtime and negotiate the capabilities
 required for the requested action. During transition, retain the current release
 guard for legacy artifacts. Use verified compatibility to expand support.
 
+ADR-010 records the architecture and existing contracts.
+
 ### Invariants for contributors
 
 1. **Opening preserves existing project state.** Preserve installed dependencies,
@@ -244,10 +246,9 @@ prepares Studio's locked dependencies when missing, and selects the host and
 project toolchains independently. A supported missing pair is installed from a
 checksum-pinned Node.js archive into the user's runtime cache. The project's
 installed manifest supplies the minimum Studio release, protocol and capabilities.
-The public Framework 1.0.0 requires
-Studio 1.0.0. Evaluation starts a worker under the selected project Node and
+The retained 1.0.0 framework declares a minimum Studio version of 1.0.0. Match each artifact’s digest and required exports before admission. Evaluation starts a worker under the selected project Node and
 verifies the worker handshake.
-Missing deployment inputs have an explicit setup action. [Launcher](../../../client-app/launch.mjs) · [Packer](../../../scripts/pack-studio.ts) · [Admission](../../../client-app/server/project-release.ts) · [Evaluator](../../../client-app/server/evaluator/pool.ts)
+Interactive launch can initialize missing conventional dev/prod input files from their templates. Existing files are preserved. [Launcher](../../../client-app/launch.mjs) · [Packer](../../../scripts/pack-studio.ts) · [Admission](../../../client-app/server/project-release.ts) · [Evaluator](../../../client-app/server/evaluator/pool.ts)
 
 Reviewed feature adoption stages the installed target framework before source
 planning. Apply activates the verified dependency tree with the source, lock and

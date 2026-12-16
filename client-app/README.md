@@ -20,11 +20,9 @@ Declarations use the same [code-first layout and tags](../docs/framework-studio/
 when authored by hand or created in Studio. Tag edits use source review. Isometric always keeps topology; its tag filter fades
 nonmatches without changing placement, identity or source.
 
-The shared navigation has seven workspaces. **GraphQL** (`/graphql`),
-immediately after Deploy, currently shows a placeholder page. The shared top-right navbar
+The shared navigation has seven workspaces. **GraphQL** opens the Schema, Explorer and Client sections. The Explorer sends supported requests to the configured loopback API. Test deployed authorization through the actual application endpoint. The shared top-right navbar
 exposes the **Source** Development/Production selector on every route. Switching source
-mode retains the unsaved-draft guard. When the configuration does not load, the canvas
-banner's **Show why** opens Configuration health; AWS credentials, deployments and
+mode retains the unsaved-draft guard. When configuration fails to load, open **Configuration health** from the navigation indicator. AWS credentials, deployments and
 runtime health are inspected separately. Domains edits Production domain intent;
 named deployments keep their own target/profile/account context. See the
 [UI design system](../docs/framework-studio/ui-design-system.md).
@@ -72,10 +70,7 @@ guards and CLI parity are documented in the [stateful lifecycle guide](../docs/f
 The **Deploy** tab (`/deploy`) consumes shared deployment observations and provides reviewed
 operations and local development controls. See the current [operational lifecycle](../docs/aws-studio-knowledge/deployment/lifecycle.md)
 and the historical [Deploy & Run design](../docs/framework-studio/deploy-and-run.md).
-Its deployment detail also offers reviewed **Development & production deployment
-names** and **Client environment & frontend release** controls: public env generation
-without Docker, configurable static frontend builds, exact S3 publication review and
-separate CloudFront invalidation. See the [frontend release guide](../docs/framework-studio/frontend-release.md).
+The current Deploy workspace omits the frontend publication card. Use the [app publication procedure](../docs/PROD-DEPLOYMENT.md#publish-the-client) for the private workflow. The [frontend release reference](../docs/framework-studio/frontend-release.md) describes the retained service and component.
 
 The **Cognito** tab (`/cognito`) is one authentication workspace with directly
 linked User Pools, Identity Pools, Providers and Permissions & RBAC subsections.
@@ -124,7 +119,6 @@ the existing Inspector edits, for every resource family.
 | Entry | Authored source | Supported creation choices |
 | --- | --- | --- |
 | Function | Existing `framework-config/workloads/events.ts`, `http.ts` or `websocket.ts` map; registration only if absent; `compute/<category>/<id>/index.ts` | Event, HTTP and WebSocket; Node 22/24 zip; memory, timeout, architecture, subnet; authenticated HTTP wrapper and pool binding; optional input/secret binding |
-| Stack | `cdk-app/lib/app/<class-name>.ts`, typed catalog entry, import and instantiation in `cdk-app/lib/application.ts` | SQS queue, encrypted/private/retained S3 bucket or Cognito identity pool exposed as a typed public field, `linkResources`, deployment-prefixed stack/output identity; both/dev/prod scope |
 | VPC | New `framework-config/networks/<id>.ts` and a literal registry reference | Independent VPCs with private /16, two/three zones, NAT, IPv6 egress and endpoints; unused VPCs appear as blueprints |
 | Workflow | Existing workflows.ts map; registration only if absent | Executable pass-through workflow, or a sequence of existing event Lambdas/tasks; deployment lanes and execution timeout; native workflow DSL and IR |
 | Container service | Existing services.ts section, `compute/services/<id>/{index.mjs,Dockerfile,package.json}` | Node HTTP server and health endpoint; mount, port, gateway auth, CPU/memory, architecture, subnet, input/secret binding; local-only default |
@@ -134,7 +128,13 @@ the existing Inspector edits, for every resource family.
 | Agent tool | Existing tools.ts section, configured Lambda directory with `{index,contract}.ts` | Validated Zod request/response, authenticated tool wrapper by default; exposed through declared AgentCore gateways |
 | Input parameter | Resource catalog; optional consumer section/import; commented template keys only when linked to an environment file | Standalone public value or environment-linked string/enum with default and required policy, description, group, existing consumer mapping |
 | Secret | Resource catalog; commented keys in both input templates; optional consumer section/import | Declaration only, required flag, description, group, existing consumer mapping; automatic ARN/read permissions for Lambdas/agents and startup-value delivery for containers |
-| Authentication provider | Literal `framework-config/auth/additional-providers.ts`; OIDC secret declaration when required | OIDC/SAML source proposal with explicit graph scope and attribute mappings; provider-side setup and sign-in remain separate |
+
+Author application stacks in native CDK and instantiate them from the CDK entry
+point, typically in `cdk-app/lib/application.ts`. On refresh, the Map shows
+discovered stack classes and their inspectable public fields under **Stacks**.
+Use a typed `stack<T>()` catalog entry with `linkResources` when a workload
+needs to reference those fields. Federation configuration is handled separately
+from the Map, in [Cognito](../docs/framework-studio/identity-and-domains.md).
 
 The framework's real generator runs in a disposable source copy before review.
 Changes to framework IDs, browser contracts, agent contracts, service environment
@@ -198,7 +198,7 @@ an exact text source archive under `archived-workloads/`; shared folders, enviro
 linked or binary source folders require manual ownership review. This source action
 does not remove deployed infrastructure or data. Use Git to restore saved source.
 
-The design, history and roadmap are in [docs/framework-studio](../docs/framework-studio/README.md).
+[Studio design notes](../docs/framework-studio/README.md) document the implementation and its history.
 
 The isometric map arranges islands using weighted dependencies and projected crossing,
 length, obstacle and viewport costs. Small edits retain nearby positions; major workspace
@@ -571,6 +571,8 @@ branches, loops, dynamic member names and runtime behavior remain unresolved.
 tests and the browser console.
 
 ## WebSockets
+
+Private qualification restricts the authenticated tester launch. Its current launch link can combine a caller-supplied WebSocket destination and an authentication token. Keep that operation unavailable at its entry point pending destination binding and credential redaction. The behaviors below describe the implementation.
 
 `/websockets` owns the WebSocket tester. One panel connects from the browser, chosen by
 the Source mode: local-ws-dev-server in Development, the deployed API Gateway WebSocket

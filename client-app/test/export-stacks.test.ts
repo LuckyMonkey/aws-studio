@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ROOT_ENV_STACK_OUTPUTS } from "aws-studio/cli/root-env-outputs";
 import type { ModeModel } from "../shared/model";
-import { readExportStacks, withExportStacks } from "../server/source/export-stacks";
+import { readExportStacks, withSourceStacks } from "../server/source/export-stacks";
 
 test("only mapped CfnOutputs are projected, aliases work, and literals/templates never enter symbolic values", () => {
   const root = mkdtempSync(path.resolve(__dirname, "../../.cache/export-stacks-"));
@@ -30,7 +30,7 @@ test("only mapped CfnOutputs are projected, aliases work, and literals/templates
     assert.equal(stacks[0]?.usage?.status, "referenced");
     const custom = { id: "resource:custom", path: ["custom"], kind: "stack", absent: false, stackClass: "DevLambdaReplayStack", stackFile: "cdk-app/lib/custom-replay.ts" } as const;
     const graph: ModeModel = { mode: "dev", status: "ok", resources: [custom], targets: [], workflows: [], routes: [], edges: [], fields: {}, diagnostics: [], evaluatedInMs: 0 };
-    const projected = withExportStacks(graph, stacks);
+    const projected = withSourceStacks(graph, stacks);
     assert.equal(projected.resources.find(resource => resource.id === custom.id)?.stackOutputs, undefined);
     assert.equal(projected.resources.find(resource => resource.id === "framework-stack:DevLambdaReplayStack")?.stackFile, "node_modules/aws-studio/cdk/dev-lambda-replay-stack.ts");
     assert.deepEqual(stacks[0]?.outputs.map((output) => [output.name, output.envName, output.symbol]), [

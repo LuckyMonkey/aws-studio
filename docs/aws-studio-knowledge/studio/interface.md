@@ -76,7 +76,7 @@ related:
 
 This is a source-verified map of the current application. Runtime verification is separate:
 being able to render a control does not establish that its AWS or database operation has
-completed. Start Studio with `npm run studio`, then open `http://127.0.0.1:4590/`.
+completed. From the Studio installation, run `npm run studio -- --project "<app-path>"` and open its printed loopback URL.
 `--port <number>` or `STUDIO_PORT` selects another local port.
 
 ## Navigation and state
@@ -266,6 +266,11 @@ for target resolution, background scheduling and refresh policy.
 | DNS / Domains | `/domains` | Production domain input settings, selected-deployment observations and separately approved domain operations |
 | WebSockets | `/websockets` | One connection panel for the Source mode: local-ws-dev-server in Development, the API Gateway stage in Production; connecting or sending is an explicit runtime action |
 
+If Data retention cannot load its policy, **Retry retention policy** reads it again
+for the active Source mode without staging a change. If WebSockets cannot load its
+defaults, **Retry WebSocket settings** reads them again. You can enter a URL while
+the defaults are unavailable. Retrying preserves any URL you have entered.
+
 Database opens with the Prisma source at full width. **Interactive** renders valid directives
 as badges above models and enums and beside fields; a role value's settings (`protected`,
 `...LOWER`) render as quiet annotations aligned in one column after the enum's values.
@@ -312,7 +317,9 @@ Loading stays visible until those hashes arrive. An upstream output that matches
 input is **In sync**, and a matching saved approval can display **Approved**. A mismatch applies
 at its handoff and later stages wait for upstream. **Check again** runs independent checks.
 The stage's draft or generation button is disabled when it is **In sync** or **Approved**.
-**Draft full contract task** is disabled when all three stages are in sync or approved.
+**Draft full contract task** is disabled while the initial chain or its hashes are pending,
+and when all three stages are in sync or approved. A client error reading task history pauses
+automatic reads until **Retry task history** in the chain header or **Retry** in Coding.
 Approval evidence and renewal are available in the stage details.
 The stage details report end-to-end confidence and any blocked predecessors. Independent backend,
 client, consumer and integration checks are required; hashes alone cannot establish correctness.
@@ -396,11 +403,19 @@ required predecessor proofs and independently passing checks.
 
 Authentication deep links are `/cognito/user-pools`, `/cognito/identity-pools`,
 `/cognito/providers` and `/cognito/permissions`. `/identity` and `/identity-pools` redirect
-to the identity-pool workspace; `/isometric` redirects to `/`.
+to the identity-pool workspace. `/isometric` redirects to `/`. These redirects preserve
+the shared `select` query parameter.
+
+Browser tab titles identify the workspace, its section when present, and the app name.
+An unknown path opens **Page not found** inside Studio, with the requested path and
+links to the Map and the closest workspace. If the path has no matching section, the
+page offers the primary workspace links.
 
 `?select=<canonical-id>` identifies the shared Inspector selection. `StudioProvider`
 owns source mode, selection/navigation, the snapshot-derived lookup and one Inspector
-draft. The draft retains its baseline if newer source arrives; it becomes conflicted
+draft. When the Inspector cannot resolve a resource, it names the source mode and
+offers **Clear selection** to remove the query parameter. The draft retains its baseline
+if newer source arrives; it becomes conflicted
 instead of silently accepting a new baseline. Source-mode changes, selecting another
 resource and route navigation use the unsaved-change guard. Database text editing has its
 own exact-text session and navigation protection.
@@ -504,8 +519,9 @@ Colour comes from what a line says (`operations/log-lines.ts`), because tools wr
 progress to stderr. Tools are Filter (`/`), Problems, Time, Wrap and Copy, which copies the lines
 showing. Bundling output folds without hiding a problem. URLs, CloudFormation stack ARNs and
 source locations inside the checkout are links, outside the tab order; other ARNs stay plain text
-because no console address is guessed. In a background tab the title reports running work and
-what finished, and a live region announces finished jobs.
+because no console address is guessed. In a background tab, Activity prefixes the
+current workspace title with running work or the completed job. A live region
+announces finished jobs.
 **Agent** opens the same tray on every workspace. Studio remembers the selected tab
 and whether the tray is open across page reloads. Contextual actions go directly to
 their destination in **Conversation** or **Coding**. The **Context** tab opens the
@@ -596,9 +612,12 @@ an unused declared VPC without asserting that it has been provisioned.
 
 Use **Resources** for a keyboard-accessible list of canonical entities and connections.
 Selection opens the same Inspector used by canvas hits. Contextual Back retraces accepted
-Inspector visits; Resources restores the list context. Search and tags change emphasis,
-not source, graph identity or deployment intent. In the focused entity navigator, arrows
-and Home/End browse, Enter inspects and Escape returns to the canvas. See
+Inspector visits and Resources restores the list context. Search and tags change emphasis
+while preserving source, graph identity and deployment intent. The map's entity navigator
+has one Tab stop. Up/Down and Home/End browse, and Enter inspects. Escape dismisses an
+open preview and returns to the canvas when the preview is closed. The background connection
+toolbar also has one Tab stop. Left/Right and Home/End move between filters. Space or Enter
+toggles the focused filter. See
 [rendering](rendering.md) for picking, narrow-screen placement and focus restoration.
 
 Connections retain individual members even when visually bundled. Declared references,

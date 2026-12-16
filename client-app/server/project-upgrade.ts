@@ -1,3 +1,4 @@
+import { frameworkArchivePath, releaseVersion } from "../../scripts/release-compatibility";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -6,6 +7,7 @@ import path from "node:path";
 import { readCIObservation } from "aws-studio/contract-chain/ci-observation";
 import { dependencyContentIdentity } from "aws-studio/contract-chain/dependencies";
 import { runtimeContractHash } from "aws-studio/contract-chain/evaluation";
+import { repositoryTargets } from "aws-studio/deploy/node";
 import { EditError, sourceContents } from "aws-studio/source/io";
 import { withSourceRead, ownsSourceGate, restrictedSourceEvaluationRequired } from "aws-studio/source/source-gate";
 import { assertAgentSourcePath, prepareAgentWorkspace, readSourceManifest } from "aws-studio/source/workspace";
@@ -30,6 +32,7 @@ export interface ProjectInstallationReview {
   readonly source: string;
   readonly generated: string | null;
   readonly inputs: string;
+  readonly inputPaths: readonly string[];
   readonly dependencies: string;
   readonly candidateSource: string;
   readonly candidateDependencies: string;
@@ -45,6 +48,22 @@ export interface ProjectUpgrade extends ProjectInstallationReview {
   readonly archive: ReviewArchive;
   readonly changes: readonly UpgradeChange[];
   readonly outcome: "verified" | "pending";
+  readonly statefulInfrastructure: StatefulUpgradeImpact;
+}
+
+export interface StatefulUpgradeImpact {
+  readonly status: "unverified";
+  readonly reason: "no-production-target" | "target-configuration" | "exact-target-comparison-required";
+}
+
+/** Source and contract checks do not qualify the before/after stateful assemblies. */
+export function statefulUpgradeImpact(before: string, candidate: string): StatefulUpgradeImpact {
+  const productionTargets = (root: string) => existsSync(path.join(root, "cdk-app/cdk.json"))
+    ? repositoryTargets(root).filter(target => target.mode === "prod") : [];
+  try {
+    const targets = [...productionTargets(before), ...productionTargets(candidate)];
+    return { status: "unverified", reason: !targets.length ? "no-production-target" : targets.some(target => !target.account || !target.region) ? "target-configuration" : "exact-target-comparison-required" };
+  } catch { return { status: "unverified", reason: "target-configuration" }; }
 }
 
 export function projectUpgradeFile(root: string, relative: string): string {
@@ -58,7 +77,8 @@ export function projectUpgradeFile(root: string, relative: string): string {
 }
 
 export function upgradeArchivePath(root: string, relative: string): string {
-  if (!/^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*aws-studio-\d+\.\d+\.\d+\.tgz$/.test(relative)) throw new EditError(422, "The framework archive must use a versioned project-local filename.");
+  const version = frameworkArchivePath.exec(relative)?.groups?.version;
+  if (!version || !releaseVersion.test(version)) throw new EditError(422, "The framework archive must use a versioned project-local filename.");
   const physical = realpathSync(root);
   let file = physical;
   for (const part of relative.split("/")) {
@@ -79,9 +99,21 @@ export function archiveIntegrity(file: string): string | null {
   } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
 
-/** Bind the private inputs in memory without copying their values into the candidate or journal. */
-function deploymentInputsDigest(root: string): string {
-  const values = (["dev", "prod"] as const).map(mode => inputText(root, deploymentInputPath(mode)) ?? null);
+export function reviewedDeploymentInputPaths(root: string): readonly string[] {
+  const names = new Set([deploymentInputPath("dev"), deploymentInputPath("prod"), "cdk-app/cdk.context.json"]);
+  try {
+    for (const target of repositoryTargets(root)) {
+      if (!target.inputs) continue;
+      const name = path.relative(root, path.resolve(root, target.inputs));
+      if (name && name !== ".." && !name.startsWith(`..${path.sep}`) && !path.isAbsolute(name)) names.add(name.split(path.sep).join("/"));
+    }
+  } catch { /* Invalid target declarations remain a separate preflight error. */ }
+  return [...names].sort();
+}
+
+/** Bind project-local private inputs without copying their values into the candidate or journal. */
+function deploymentInputsDigest(root: string, names: readonly string[]): string {
+  const values = names.map(name => [name, inputText(root, name) ?? null]);
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 
@@ -101,7 +133,7 @@ export function assertCurrentProjectInstallation(root: string, review: ProjectIn
   if (readSourceManifest(root).digest !== review.source || databaseArtifactsDigest(root) !== review.generated) {
     throw new EditError(409, "Project source or generated files changed after installation review. Review the edit again.");
   }
-  if (deploymentInputsDigest(root) !== review.inputs) throw new EditError(409, "Private deployment inputs changed after review. Review the installation again.");
+  if (deploymentInputsDigest(root, review.inputPaths) !== review.inputs) throw new EditError(409, "Private deployment inputs or cached lookup context changed after review. Review the installation again.");
   if (JSON.stringify(projectRuntime(root)) !== JSON.stringify(review.runtime)) throw new EditError(409, "The selected project Node or npm changed after review. Review the edit again.");
   const archive = review.archive;
   if (archive && (archiveIntegrity(archive.source) !== archive.integrity || archiveIntegrity(upgradeArchivePath(root, archive.file)) !== (archive.alreadyPresent ? archive.integrity : null))) {
@@ -230,7 +262,7 @@ export async function prepareProjectUpgrade<T = undefined>(
   const supplied = studioReleaseArchive(installation);
   if (!releaseIsOlder(pin.version, supplied.version)) return;
   if (!pin.spec.startsWith("file:")) throw new EditError(422, "Reviewed framework upgrades require a project-local vendored framework pin.");
-  const relative = pin.spec.slice(5).replace(/aws-studio-[\d.]+\.tgz$/, `aws-studio-${supplied.version}.tgz`);
+  const relative = pin.spec.slice(5).replace(/aws-studio-[\d.]+(?:-mvp\.\d+)?\.tgz$/, `aws-studio-${supplied.version}.tgz`);
   const archiveFile = upgradeArchivePath(root, relative), current = archiveIntegrity(archiveFile);
   if (current !== null && current !== supplied.integrity) throw new EditError(422, `${relative} contains different bytes. Preserve that archive and resolve the collision before upgrading.`);
   const archive: ReviewArchive = { file: relative, source: supplied.file, integrity: supplied.integrity, alreadyPresent: current !== null };
@@ -243,7 +275,8 @@ export async function prepareProjectUpgrade<T = undefined>(
     }
   }
   const generated = runtimeContractHash(root);
-  const inputs = deploymentInputsDigest(root);
+  const inputPaths = reviewedDeploymentInputPaths(root);
+  const inputs = deploymentInputsDigest(root, inputPaths);
   const dependencies = await dependencyContentIdentity(root);
   return inCandidate(root, async (cwd, directory, source) => {
     const paths = changeFiles.map(name => projectUpgradeFile(root, name));
@@ -278,8 +311,8 @@ export async function prepareProjectUpgrade<T = undefined>(
     const changes = [manifest, lock].map((file, index): UpgradeChange => ({ file: paths[index]!, before: previous[index]!, after: readFileSync(file, "utf8") }));
     if (tracking) changes.push(tracking);
     const upgrade: ProjectUpgrade = {
-      previous: pin.version, version: supplied.version, release: next, releaseIntegrity: archive.integrity, source, generated, inputs, dependencies, candidateSource, candidateDependencies, runtime, archive, outcome,
-      changes,
+      previous: pin.version, version: supplied.version, release: next, releaseIntegrity: archive.integrity, source, generated, inputs, inputPaths, dependencies, candidateSource, candidateDependencies, runtime, archive, outcome,
+      changes, statefulInfrastructure: statefulUpgradeImpact(root, cwd),
     };
     assertCurrentProjectInstallation(root, upgrade);
     return { upgrade, result: prepared.result };
@@ -293,7 +326,8 @@ export async function prepareProjectDependencies(root: string, changes: readonly
   const releaseIntegrity = frameworkLockIntegrity(root);
   const runtime = projectRuntime(root);
   const generated = databaseArtifactsDigest(root);
-  const inputs = deploymentInputsDigest(root);
+  const inputPaths = reviewedDeploymentInputPaths(root);
+  const inputs = deploymentInputsDigest(root, inputPaths);
   const dependencies = await dependencyContentIdentity(root);
   return inCandidate(root, async (cwd, directory, source) => {
     applyCandidateEdits(root, cwd, changes);
@@ -302,7 +336,7 @@ export async function prepareProjectDependencies(root: string, changes: readonly
     assertReviewedReleasePin(cwd, { release, releaseIntegrity });
     await installCandidate(cwd, runtime, run, generated);
     const candidateDependencies = await dependencyContentIdentity(cwd);
-    const review = { source, generated, inputs, dependencies, candidateSource, candidateDependencies, runtime, release, releaseIntegrity };
+    const review = { source, generated, inputs, inputPaths, dependencies, candidateSource, candidateDependencies, runtime, release, releaseIntegrity };
     assertInstalledRelease(cwd, review);
     await validate(cwd);
     if (readSourceManifest(cwd).digest !== candidateSource || databaseArtifactsDigest(cwd) !== generated || await dependencyContentIdentity(cwd) !== candidateDependencies) {
@@ -353,7 +387,7 @@ export async function withReviewedProjectInstallation<T>(root: string, review: P
 
 export async function assertActivatedProjectInstallation(root: string, review: ProjectInstallationReview): Promise<void> {
   assertInstalledRelease(root, review);
-  if (readSourceManifest(root).digest !== review.candidateSource || databaseArtifactsDigest(root) !== review.generated || deploymentInputsDigest(root) !== review.inputs || await dependencyContentIdentity(root) !== review.candidateDependencies || JSON.stringify(projectRuntime(root)) !== JSON.stringify(review.runtime)) {
+  if (readSourceManifest(root).digest !== review.candidateSource || databaseArtifactsDigest(root) !== review.generated || deploymentInputsDigest(root, review.inputPaths) !== review.inputs || await dependencyContentIdentity(root) !== review.candidateDependencies || JSON.stringify(projectRuntime(root)) !== JSON.stringify(review.runtime)) {
     throw new EditError(409, "The activated source, project runtime or installed dependencies differ from the review.");
   }
 }

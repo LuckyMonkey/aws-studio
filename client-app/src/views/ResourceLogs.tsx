@@ -19,6 +19,7 @@ import {
 import { developmentLogsApi } from "../development-logs";
 import { useStudio } from "../studio";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { Select, TextInput } from "../ui/FormControls";
 import { Notice } from "../ui/Surface";
 import { InspectorDisclosure, InspectorSummary } from "./InspectorUI";
@@ -312,9 +313,10 @@ function DevelopmentLogContent({
         </details>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-end gap-2">
-        <label className="grid min-w-0 flex-[1_1_160px] gap-1 text-caption">
+        <label className="grid min-w-0 flex-[1_1_160px] gap-1 text-label font-medium">
           Run
           <Select
+            controlSize="panel"
             aria-label="Development log run"
             value={runId}
             onChange={(event) => {
@@ -334,8 +336,7 @@ function DevelopmentLogContent({
         <Button
           type="button"
           variant="quiet"
-          size="compact"
-          aria-pressed={follow}
+                    aria-pressed={follow}
           onClick={() => {
             if (follow) setFollow(false);
             else {
@@ -350,8 +351,7 @@ function DevelopmentLogContent({
         <Button
           type="button"
           variant="quiet"
-          size="compact"
-          disabled={query.isFetching}
+                    disabled={query.isFetching}
           onClick={() => {
             reset();
             setFollow(false);
@@ -362,9 +362,10 @@ function DevelopmentLogContent({
         </Button>
       </div>
       <div className="flex min-w-0 flex-wrap gap-2">
-        <label className="grid min-w-0 flex-[1_1_160px] gap-1 text-caption">
+        <label className="grid min-w-0 flex-[1_1_160px] gap-1 text-label font-medium">
           Search logs
           <TextInput
+            controlSize="panel"
             type="search"
             aria-label="Search resource logs"
             maxLength={128}
@@ -376,9 +377,10 @@ function DevelopmentLogContent({
             }}
           />
         </label>
-        <label className="grid min-w-0 flex-[1_1_100px] gap-1 text-caption">
+        <label className="grid min-w-0 flex-[1_1_100px] gap-1 text-label font-medium">
           Level
           <Select
+            controlSize="panel"
             aria-label="Resource log level"
             value={level}
             onChange={(event) => {
@@ -414,17 +416,17 @@ function DevelopmentLogContent({
           window. Follow logs to return to the latest entries.
         </Notice>
       ) : null}
-      <Button
-        type="button"
-        variant="quiet"
-        size="compact"
-        disabled={
-          loadingOlder || !(hasLoadedOlder ? olderCursor : page?.olderCursor)
-        }
-        onClick={() => void loadOlder()}
-      >
-        {loadingOlder ? "Loading older logs…" : "Load older logs"}
-      </Button>
+      {/* Offered only while older history exists; an empty or complete history has nothing to load. */}
+      {loadingOlder || (hasLoadedOlder ? olderCursor : page?.olderCursor) ? (
+        <Button
+          type="button"
+          variant="quiet"
+          disabled={loadingOlder}
+          onClick={() => void loadOlder()}
+        >
+          {loadingOlder ? "Loading older logs…" : "Load older logs"}
+        </Button>
+      ) : null}
       {olderProblem ? <Notice role="alert">{olderProblem}</Notice> : null}
       {querySearch || level ? (
         <p className="m-0 text-meta text-graphite">
@@ -443,7 +445,11 @@ function DevelopmentLogContent({
         role="region"
         aria-label="Resource log entries"
         tabIndex={0}
-        className="max-h-[420px] min-w-0 overflow-auto overscroll-contain rounded-md border border-rule"
+        // With no entries the framed region would collapse to a doubled rule, so it waits for its first entry.
+        className={cx(
+          "max-h-[420px] min-w-0 overflow-auto overscroll-contain rounded-md border border-rule",
+          !events.length && "hidden",
+        )}
         onScroll={() => {
           const element = log.current!;
           previous.current = {

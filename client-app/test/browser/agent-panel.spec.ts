@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, assertAccessible, type Handler } from "./support/test";
+import { dockerStatus } from "./support/scenarios";
 
 type Replies = { reply(method: string, pathname: string, handler: Handler): void };
 const availability = (available = true) => ({
@@ -30,6 +31,27 @@ async function openAgent(page: Page) {
   await expect(agentPanel(page)).toBeVisible();
   await expect(question(page)).toBeVisible();
 }
+
+test("Docker installation controls leave the Agent tabs readable and clickable at narrow widths", async ({ page, studio }) => {
+  installAgents(studio);
+  studio.reply("GET", "/api/machine/docker", route => route.fulfill({ json: dockerStatus({ engine: "missing", desktop: false }) }));
+  studio.reply("GET", "/api/agent-tasks/recovery", route => route.fulfill({ json: { coordination: { status: "ready", epoch: "fixture" }, recoveries: [] } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await studio.goto("/graphql");
+  await openAgent(page);
+  const views = tray(page).getByRole("tablist", { name: "Agent view" });
+  const docker = tray(page).locator('[data-ui="docker-status"]');
+  await expect(docker.getByRole("link", { name: "Install Docker" })).toBeVisible();
+  for (const width of [320, 390, 480, 600, 701, 761, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    const tabsBox = (await views.boundingBox())!;
+    const dockerBox = (await docker.boundingBox())!;
+    expect(dockerBox.y >= tabsBox.y + tabsBox.height || dockerBox.x >= tabsBox.x + tabsBox.width, `Controls overlap at ${width}px`).toBeTruthy();
+    await views.getByRole("tab", { name: "Coding" }).click();
+    await expect(tray(page).getByRole("tabpanel", { name: "Coding", exact: true })).toBeVisible();
+    await views.getByRole("tab", { name: "Conversation" }).click();
+  }
+});
 /** Steps the drawer with its separator; the height must be a 24px step from the current one. */
 async function resizeDrawer(page: Page, height: number) {
   const separator = tray(page).getByRole("separator", { name: "Resize bottom panel" });

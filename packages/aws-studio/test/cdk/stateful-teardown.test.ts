@@ -7,6 +7,15 @@ import test from "node:test";
 import { statefulTeardownConsequences } from "../../cli/stateful-teardown";
 import { readRetainedResources, recordRetainedResources, retainedResourcesFile } from "../../cli/retained-resources";
 
+test("snapshot teardown warns before deleting any stack when RDS deletion protection is deployed", () => {
+  const templates = new Map([["Rds", { Resources: { Database: {
+    Type: "AWS::RDS::DBInstance", DeletionPolicy: "Snapshot", Properties: { DeletionProtection: true },
+  } } }]]);
+  assert.match(statefulTeardownConsequences(templates).blockers.join(" "), /Rds\/Database: deployed deletion protection/);
+  templates.get("Rds")!.Resources.Database.DeletionPolicy = "Retain";
+  assert.deepEqual(statefulTeardownConsequences(templates).blockers, []);
+});
+
 test("deployed retained database refuses deleted network/security/secret dependencies", () => {
   const resources: Record<string, any> = {
     Database: { Type: "AWS::RDS::DBInstance", DeletionPolicy: "Retain", Properties: { DBSubnetGroupName: { Ref: "Subnets" }, VPCSecurityGroups: [{ "Fn::GetAtt": ["Group", "GroupId"] }], MasterUserPassword: { "Fn::Sub": "{{resolve:secretsmanager:${Secret}:SecretString:password}}" } } },

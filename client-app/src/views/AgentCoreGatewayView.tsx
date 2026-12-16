@@ -71,7 +71,7 @@ export function AgentCoreGatewayView({ gateway }: { readonly gateway: AgentCoreG
             data-slot="gateway-tool"
             icon={<EntityIcon size={26} icon={target ? targetIcon(target) : "lambda"} />}
             title={<button className={buttonClasses({ variant: "link" })} onClick={() => select(`lambda:${tool}`)}>{target?.title ?? tool}</button>}
-            trailing={<button className={iconButtonClasses()} disabled={toolsDisabled} aria-label={`Remove tool ${tool}`} title="Remove" onClick={() => { draft.setGatewayTools(gateway.id, tools.filter(item => item !== tool)); picker.current?.focus(); }}><Trash2 size={14} aria-hidden /></button>}
+            trailing={<button className={iconButtonClasses({ variant: "quiet", tone: "danger" })} disabled={toolsDisabled} aria-label={`Remove tool ${tool}`} title="Remove" onClick={() => { draft.setGatewayTools(gateway.id, tools.filter(item => item !== tool)); picker.current?.focus(); }}><Trash2 size={14} aria-hidden /></button>}
           />;
         })}
       </ul> : <p className={inspectorNoteClasses}>No tools attached. Add a tool to make it available through this gateway.</p>}

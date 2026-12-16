@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { codingTaskActive, type CodingTask, type CodingTaskRequest } from "../shared/agent-runtime";
 import { agentTasksApi, type CodingEventPage } from "./agent-tasks-api";
+import { ApiError } from "./http";
 import { mergeCodingEvents } from "./coding-presentation";
 import { codingTaskSelectionKey, OPEN_CODING_TASK_EVENT, type CodingTaskNavigation } from "./coding-task-navigation";
 import type { ContractDecision } from "../shared/contract-propagation";
@@ -39,7 +40,12 @@ export function useCodingTasks(visible: boolean, repository: string, options: { 
   const [pending, setPending] = useState<string>();
   const action = useRef(false);
   const taskHistory = { queryKey: taskListKey, queryFn: ({ signal }: { signal: AbortSignal }) => agentTasksApi.list(signal), retry: false } as const;
-  const list = useQuery({ ...taskHistory, enabled: visible,
+  const list = useQuery({ ...taskHistory,
+    // A rejected list read needs an explicit retry, including after a route change or reconnect.
+    enabled: query => {
+      const error = query.state.error;
+      return visible && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+    },
     refetchInterval: query => visible ? query.state.data?.tasks.some(task => task.contract && (codingTaskActive(task) || task.contract.approval?.status === "checking")) ? 1000 : 5000 : false,
     refetchOnWindowFocus: false,
   });

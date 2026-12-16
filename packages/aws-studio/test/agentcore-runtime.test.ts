@@ -284,7 +284,7 @@ test("serveAgent starts the adapter its environment describes, and refuses anoth
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const reply = await invoke(url, { conversationId: "c", input: {} }, service("c"));
-      assert.deepEqual(await reply.json(), { result: { names: ["add-numbers", "multiply-numbers", "test"] } });
+      assert.deepEqual(await reply.json(), { result: { names: ["add-numbers", "multiply-numbers"] } });
     } finally {
       server.close();
     }

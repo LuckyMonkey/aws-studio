@@ -131,7 +131,7 @@ export class LocalLambdaExecutor {
         if (this.config.privateHostedZones?.some(zone => zone.enabled)) assertPrivateDnsLocalExecution(this.config, target, getFrameworkTargets(this.config));
         if (!this.allowedTargets.has(target)) {
           throw new Error(
-            `Local Lambda target "${target}" is not declared under http, webSocket, events or tools in the framework config.`,
+            `Local Lambda target "${target}" is not declared in the framework config.`,
           );
         }
 

@@ -2,7 +2,6 @@
  * Launches a declared task in AWS and waits for it to finish.
  *
  *   npm run task:cloud -- <task-id> --profile <PROFILE>
- *   npm run db:migrate:cloud -- --profile <PROFILE>
  *
  * The launch is the one a workload's runsTask(...) makes: the same descriptor,
  * published as an output of the deployment's tasks stack, through the same
@@ -28,6 +27,7 @@ function option(name: string): string | undefined {
 async function main(): Promise<void> {
   const taskId = process.argv.slice(2).find((argument, index, all) => !argument.startsWith("--") && !all[index - 1]?.startsWith("--"));
   if (!taskId) throw new Error("Usage: npm run task:cloud -- <task-id> [--profile <PROFILE>] [--region <REGION>]");
+  if (taskId === "db-migrate") throw new Error("Production database tasks require the reviewed db:migrate:cloud plan and apply commands or Studio's Database status review.");
   const inputs = readAuthoredInputs();
   // Cloud tasks exist only in production deployments: the named one, or the
   // production target cdk.json declares.

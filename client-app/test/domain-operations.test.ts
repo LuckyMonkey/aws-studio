@@ -1,5 +1,5 @@
 import assert from "./support/assert";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { DomainHealthService, publicAddress, publicHostname } from "../server/identity/domain-health";
@@ -105,5 +105,15 @@ test("managed DNS refuses advanced/non-CNAME routing, apex records and caller-su
     assert.throws(() => readDomainDnsRequest({ ...f.request, changeBatch: { Changes: [] } }), /derived on the server/);
     assert.throws(() => readDomainDnsRequest({ zoneId: "ZOWNED123", purpose: "frontend" }), /explicit profile/);
     assert.ok(f.calls.every(call => call.args[1] !== "change-resource-record-sets"));
+  } finally { f.cleanup(); }
+});
+
+
+test("empty offline DNS history leaves the opened project untouched", () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(f.service.history(), []);
+    assert.equal(existsSync(path.join(f.root, ".cache/framework-studio/domain-dns")), false);
+    assert.equal(f.calls.length, 0);
   } finally { f.cleanup(); }
 });

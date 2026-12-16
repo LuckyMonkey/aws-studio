@@ -31,7 +31,9 @@ export function InspectorSwitch({
       type="button"
       data-slot="inspector-switch"
       className={cx(
-        "group/switch inline-flex min-h-(--panel-icon-target) cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent p-1 font-semibold text-graphite aria-checked:text-accept disabled:cursor-default disabled:opacity-55 aria-disabled:cursor-progress",
+        // No trailing padding, so the track ends on the same line as the inputs, selects and pills
+        // above it while the control stays inside its row. The state reads at the label's size.
+        "group/switch inline-flex min-h-(--panel-icon-target) cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent py-1 pr-0 pl-1 text-label font-semibold text-graphite aria-checked:text-accept disabled:cursor-default disabled:opacity-55 aria-disabled:cursor-progress",
         className,
       )}
       role="switch"
@@ -47,7 +49,7 @@ export function InspectorSwitch({
         className="relative h-6 w-11 shrink-0 rounded-full border border-field-rule bg-wash transition-[background-color,border-color] duration-180 ease-[ease] group-aria-checked/switch:border-accept group-aria-checked/switch:bg-accept group-enabled/switch:group-hover/switch:border-graphite group-enabled/switch:group-aria-checked/switch:group-hover/switch:border-accept group-enabled/switch:group-aria-checked/switch:group-hover/switch:brightness-[1.08] motion-reduce:transition-none"
         aria-hidden
       >
-        <span className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-faint shadow-[0_1px_3px_rgb(0_0_0/.35)] transition-[transform,background-color] duration-180 ease-[ease] group-aria-checked/switch:translate-x-5 group-aria-checked/switch:bg-white motion-reduce:transition-none" />
+        <span className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-switch-knob shadow-[0_1px_3px_rgb(0_0_0/.35)] theme-light:shadow-(--switch-knob-shadow) transition-[transform,background-color] duration-180 ease-[ease] group-aria-checked/switch:translate-x-5 group-aria-checked/switch:bg-white theme-light:group-aria-checked/switch:shadow-(--switch-knob-shadow-on) motion-reduce:transition-none" />
       </span>
     </button>
   );
@@ -282,6 +284,14 @@ export function InspectorCount({
   );
 }
 
+/**
+ * A section or disclosure whose content ends with an embedded disclosure yields its bottom padding
+ * to that row, which already ends the way a top-level disclosure does: 8 px under a closed summary,
+ * 16 px under open content. Without this the two paddings stack (24 and 32 px). The embedded row is
+ * a conditional child, so its presence is read from the DOM rather than passed by every caller.
+ */
+const yieldsToTrailingDisclosure = "has-[>[data-slot=section-content]>[data-inspector-disclosure]:last-child]:pb-0";
+
 /** One heading and content rhythm across every inspector and configuration form.
  * A heading action keeps its 32 px target without lowering the title, so every section title sits
  * the same distance below its rule. A description belongs to its title (4 px below it, in the
@@ -312,12 +322,16 @@ export function InspectorSection({
     <section
       data-inspector-section
       data-slot={slot ?? "inspector-section"}
-      className={cx(appearance === "inspector" && !embedded && inspectorSectionClasses, className)}
+      className={cx(
+        appearance === "inspector" && !embedded && cx(inspectorSectionClasses, yieldsToTrailingDisclosure),
+        className,
+      )}
       aria-labelledby={id}
     >
       <div
         data-slot="section-heading"
-        className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3"
+        // A heading keeps 12 px from its content, and none when the section has no content.
+        className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 has-[+[data-slot=section-content]:empty]:mb-0"
       >
         <h3
           id={id}
@@ -388,7 +402,11 @@ export function InspectorDisclosure({
       data-inspector-section
       data-slot={slot ?? "inspector-disclosure"}
       className={cx(
-        appearance === "inspector" && cx(!embedded && "border-b border-rule px-5", "py-2"),
+        appearance === "inspector" &&
+          cx(
+            !embedded && "border-b border-rule px-5",
+            "py-2 has-[>details[open]>[data-slot=section-content]>[data-inspector-disclosure]:last-child]:pb-0",
+          ),
         className,
       )}
     >
@@ -417,14 +435,15 @@ export function InspectorDisclosure({
               {status === "invalid" ? "Needs attention" : "Modified"}
             </span>
           ) : null}
-          {count !== undefined ? (
+          {/* A count of zero is omitted: the empty section says so when opened. */}
+          {count ? (
             <InspectorCount className={status ? "ml-0" : "ml-auto"}>{count}</InspectorCount>
           ) : null}
         </summary>
         <div
           data-slot="section-content"
           className={cx(
-            "min-w-0 group-open/disclosure:pt-3 group-open/disclosure:pb-2 [&>:first-child]:mt-0 [&>:last-child]:mb-0",
+            "min-w-0 group-open/disclosure:pt-3 group-open/disclosure:pb-2 has-[>[data-inspector-disclosure]:last-child]:pb-0 [&>:first-child]:mt-0 [&>:last-child]:mb-0",
             contentClassName,
           )}
         >

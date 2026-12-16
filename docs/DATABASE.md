@@ -79,6 +79,18 @@ surface to the caller, without automatic writer fallback or query retries. Reads
 stale, including immediately after a successful write. Use the writer for read-after-write
 consistency, transactions and authentication. Replica connections bypass RDS Proxy.
 
+Use `database: { readers: true, readerFallback: "refuse" }` when a workload must
+have a replica. Production synthesis requires at least one replica on the
+selected target. Reader calls in local Compose fail with a replica-required
+diagnostic. Explicit writer calls continue to work. Reader selection controls
+endpoint routing. The workload keeps its SQL login and grants.
+
+Local Compose uses a separate PostgreSQL 16 volume and development login.
+Rehearse a different major in a disposable app with a fresh volume and the
+Compose `postgres` service override. Plan the retained volume's own upgrade
+before switching its PostgreSQL major. Verify production SQL role grants in
+the database qualification environment. [Compose overrides](FRAMEWORK.md#local-service-containers)
+
 `database: { connection: "direct" }` bypasses Proxy for the writer. The existing `db-migrate`
 task uses this setting; `databaseUrl()` also resolves only the declared writer. Object
 options can combine, for example `{ readers: true, connection: "direct", pool: { maxConnections: 4 } }`.

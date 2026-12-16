@@ -48,6 +48,8 @@ function requireExternalProject(root: string): void {
 
 interface ProjectRequest { readonly args: readonly string[]; readonly env: Readonly<Record<string, string | undefined>>; readonly cwd: string }
 
+export class NoProjectError extends IncompatibleProjectError {}
+
 export function resolveStudioProjectRoot(input: ProjectRequest, options: { readonly recovery?: boolean } = {}): string {
   const requested = named(input.args, input.env);
   let root: string;
@@ -63,7 +65,7 @@ export function resolveStudioProjectRoot(input: ProjectRequest, options: { reado
       if (!existsSync(path.join(root, marker))) throw new IncompatibleProjectError(`${root} is not an AWS Studio project: it has no ${marker}.`);
     }
   } else {
-    const noProject = () => new IncompatibleProjectError(`No AWS Studio project contains ${input.cwd}. Choose a project with --project <dir>.`);
+    const noProject = () => new NoProjectError(`No AWS Studio project contains ${input.cwd}. Choose a project with --project <dir>.`);
     let cwd: string;
     try { cwd = realpathSync(input.cwd); }
     catch { throw noProject(); }
@@ -77,13 +79,17 @@ export function resolveStudioProjectRoot(input: ProjectRequest, options: { reado
 export function resolveStudioProject(input: ProjectRequest): StudioProject {
   const root = resolveStudioProjectRoot(input);
   try {
-    const journal = new SourceJournal(root);
-    if (journal.installationInProgress()) throw new IncompatibleProjectError("Another AWS Studio instance is applying project dependencies. Wait for Apply to finish before opening this project.");
-    if (journal.interruptedInstallations().length) throw new IncompatibleProjectError("A project dependency change was interrupted. Run Studio with --recover-upgrade --project <directory> to restore the previous installation before opening it.");
+    checkProjectJournal(root);
     return resolveProjectInstallation(root);
   }
   catch (error) {
     if (error instanceof IncompatibleProjectError) throw error;
     throw new IncompatibleProjectError(error instanceof Error ? error.message : "The project's AWS Studio release could not be established.");
   }
+}
+
+export function checkProjectJournal(root: string): void {
+  const journal = new SourceJournal(root);
+  if (journal.installationInProgress()) throw new IncompatibleProjectError("Another AWS Studio instance is applying project dependencies. Wait for Apply to finish before opening this project.");
+  if (journal.interruptedInstallations().length) throw new IncompatibleProjectError("A project dependency change was interrupted. Run Studio with --recover-upgrade --project <directory> to restore the previous installation before opening it.");
 }

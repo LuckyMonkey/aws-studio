@@ -89,7 +89,13 @@ export function ProfileStatusLine({
               : "text-graphite",
       )}
     >
-      <span className="size-1.5 flex-none rounded-full bg-current" aria-hidden />
+      <span
+        className={cx(
+          "size-1.5 flex-none rounded-full",
+          tone === "accept" ? "bg-accept-signal" : tone === "refuse" ? "bg-refuse-signal" : tone === "local" ? "bg-local-signal" : "bg-current",
+        )}
+        aria-hidden
+      />
       <span className="min-w-0 wrap-anywhere">{children}</span>
     </p>
   );

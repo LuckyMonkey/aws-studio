@@ -3,10 +3,16 @@ import { deployLanes } from "aws-studio/config";
 import type { DeployValue } from "../../shared/api";
 import { COGNITO_AUTHORIZER_FIELDS, cognitoAuthorizerOptions, webSocketAuthorizerOptions, type ModelApiGateway, type ModelGateway } from "../../shared/gateways";
 import { deploymentSettingLabel } from "../deployment";
-import { inspectorHelpClasses, inspectorLabelClasses, inspectorStackedFieldClasses, inspectorSwitchFieldClasses } from "../inspector-ui";
+import {
+  inspectorActionLinkClasses,
+  inspectorHelpClasses,
+  inspectorLabelClasses,
+  inspectorRowActionsClasses,
+  inspectorStackedFieldClasses,
+  inspectorStackedSwitchFieldClasses,
+} from "../inspector-ui";
 import { titleOf } from "../lookup";
 import { useStudio } from "../studio";
-import { buttonClasses } from "../ui/Button";
 import { Select, TextInput } from "../ui/FormControls";
 import { InspectorDisclosure, InspectorSwitch } from "./InspectorUI";
 
@@ -74,7 +80,7 @@ function GatewayAuthorization({ gateway, disabled, sourceOwned }: { readonly gat
   const lambdaHelp = lambdaSourceOwned ? "Use a literal $connect authorizer setting to edit it here."
     : "Only Lambdas declared as WebSocket authorizers in the same file as $connect are eligible.";
   return <div className="grid min-w-0 gap-3" data-slot="gateway-authorization-control">
-    <div className={inspectorSwitchFieldClasses}>
+    <div className={inspectorStackedSwitchFieldClasses}>
       <label className={inspectorLabelClasses} htmlFor={id}>{label}</label>
       <InspectorSwitch id={id} label={label} checked={enabled} disabled={disabled || sourceOwned || (!reference && !enabled)} describedBy={`${id}-help`} onChange={value => draft.setGatewayAuthorization(gateway.id, value)} />
       <p id={`${id}-help`} className={`${inspectorHelpClasses} col-span-full`}>{help}</p>
@@ -99,7 +105,11 @@ function GatewayAuthorization({ gateway, disabled, sourceOwned }: { readonly gat
       </Select>
       <span id={`${id}-lambda-help`} className={inspectorHelpClasses}>{lambdaHelp}</span>
     </div>}
-    {reference ? <button type="button" className={buttonClasses({ variant: "link", className: "w-fit" })} onClick={() => select(reference)}>{titleOf(index, reference)}</button> : null}
+    {reference ? (
+      <div className={inspectorRowActionsClasses}>
+        <button type="button" className={inspectorActionLinkClasses} onClick={() => select(reference)}>Inspect {titleOf(index, reference)}</button>
+      </div>
+    ) : null}
   </div>;
 }
 

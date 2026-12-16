@@ -153,6 +153,7 @@ test("oversized source refuses bounded reads and malformed source remains an exp
 test("the actual repository inventories six operations and real TanStack exports from saved source", () => {
   const root = testProjectRoot, value = readGraphQLWorkspace(root);
   assert.equal(value.schema.status, "available"); assert.equal(value.client.status, "available");
+  assert.deepEqual(value.schema.tableTypes, { Project: ["Project"], Task: ["Task"] });
   assert.equal(value.client.documents.filter(document => document.kind !== "fragment").length, 6);
   assert.deepEqual(value.client.features.find(feature => feature.file.endsWith("projects/operations.ts"))!.mutationOptions, ["deleteProjectMutation", "createProjectMutation", "setProjectArchivedMutation"]);
   assert.equal(readFileSync(path.join(root, SCHEMA), "utf8"), value.schema.sdl);
@@ -171,4 +172,21 @@ test("table exposure evidence follows registered aliases and is unavailable for 
   assert.equal(readGraphQLWorkspace(root).schema.tableTypes, undefined);
   put(root, feature, registration.replace('"Case"', '"CaseIntake"'));
   assert.deepEqual(readGraphQLWorkspace(root).schema.tableTypes, { CaseIntake: ["Draft"] });
+});
+
+test("literal Access Graph object bindings appear in the saved table inventory without a legacy _access field", () => {
+  const root = fixture(), entry = "compute/http/graphql-api/schema/index.ts", feature = "compute/http/graphql-api/schema/cases.ts";
+  put(root, SCHEMA, "type Query { draft: Draft } type Draft { id: ID }");
+  put(root, entry, 'import "./cases";');
+  const registration = 'import { builder as api } from "./builder"; api.objectRef<Record>("Draft").implement({ access: { model: "Case" }, fields: () => ({}) });';
+  put(root, feature, registration);
+  assert.deepEqual(readGraphQLWorkspace(root).schema.tableTypes, { Case: ["Draft"] });
+  put(root, feature, registration.replace('"Draft"', '"Unpublished"'));
+  assert.equal(readGraphQLWorkspace(root).schema.tableTypes, undefined);
+  put(root, feature, registration.replace('{ model: "Case" }', 'runtimeBinding'));
+  assert.equal(readGraphQLWorkspace(root).schema.tableTypes, undefined);
+  put(root, feature, registration.replace('model: "Case"', 'model: "Case", ...extraOptions'));
+  assert.equal(readGraphQLWorkspace(root).schema.tableTypes, undefined);
+  put(root, feature, registration.replace('access: { model: "Case" }, ', ""));
+  assert.deepEqual(readGraphQLWorkspace(root).schema.tableTypes, {});
 });

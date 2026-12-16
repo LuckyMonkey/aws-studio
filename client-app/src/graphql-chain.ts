@@ -79,6 +79,19 @@ export function ledgerStatus(linkId: LinkId, nodes: readonly ChainNode[] | undef
   return handoff;
 }
 
+/** The renewal service needs exact saved hashes, even when the rail recognizes a legacy equivalent. */
+export function codegenProofRecovery(chain: GraphQLChain | undefined): "regenerate" | "renew" | undefined {
+  if (chain?.inspection?.status !== "ready" || chain.fingerprints !== "ready") return;
+  const generated = chain.links.find(link => link.id === "pothos-generated");
+  const receipt = chain.proof.stages.find(stage => stage.stage === "codegen");
+  if (chain.proof.stages.find(stage => stage.stage === "api")?.status !== "verified" || receipt?.status !== "stale"
+    || !receipt.recorded?.checks.length || receipt.recorded.checks.some(check => check.outcome !== "passed")
+    || generated?.state.status !== "current" || Object.values(generated.checks).some(check => check.status !== "passed")) return;
+  const input = chain.nodes.find(node => node.id === "pothos"), output = chain.nodes.find(node => node.id === "generated");
+  if (input?.fingerprint.status !== "available" || output?.fingerprint.status !== "available") return;
+  return output.reviewedAgainst === input.fingerprint.value && output.recordedOutput === output.fingerprint.value ? "renew" : "regenerate";
+}
+
 function codegenNeedsRegeneration(chain: GraphQLChain | undefined): boolean {
   const link = chain?.links.find(item => item.id === "pothos-generated");
   if (link?.id === "pothos-generated") {
@@ -134,6 +147,7 @@ export function stageStatus(chain: GraphQLChain | undefined, linkId: LinkId, { a
 /** Why a ledger standing reads as it does, for a card whose live check has not run since the last save or restart. */
 export function standingExplanation(status: ChainStatus): string | undefined {
   switch (status.label) {
+    case "Reading hashes…": return "Reading the saved fingerprints to compare this stage with its source.";
     case "Approved": return "Approved in graphql-chain.review.json for the current saved source. That approval is committed with the source, so it holds across restarts and fresh checkouts. Check again re-runs the independent checks on this machine.";
     case "In sync": return "The current upstream output matches the input recorded for this stage. See Proof lineage for approvals and check results.";
     case "Waiting for upstream": return "An earlier handoff needs attention before this stage can be in sync.";

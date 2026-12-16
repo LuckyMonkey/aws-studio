@@ -1,6 +1,6 @@
 import assert from "./assert";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -143,6 +143,10 @@ export async function exerciseRealContractPropagation(repository: string, run = 
           await modify(input.cwd, repositoryTest, source => source.replace('name: "Example",', 'name: "Example", summary: "Important",') + '\ntest("the repository preserves the new projected summary", async () => { const {repository}=fixture(); assert.equal((await repository.listByOwner("owner"))[0]!.summary,"Important"); });\n');
         } else if (input.prompt.includes("Own only the Client operations contract stage")) {
           await modify(input.cwd, operations, source => source.replace("    name\n", "    name\n    summary\n"));
+          const contextSetup = existsSync(path.join(input.cwd, "compute/http/graphql-api/test-support/project-policy.ts"))
+            ? `const { projectFixtureContext } = await import("../../../../compute/http/graphql-api/test-support/project-policy");
+  const contextValue = projectFixtureContext("subject", users, repository, [project]);`
+            : 'const contextValue = {session:{payload:{sub:"subject"}},database:{users,projects:repository}};';
           await modify(input.cwd, operationTest, source => source.replace('.toEqual(["id", "name",', '.toEqual(["id", "name", "summary",').replace('      name: "Example",', '      name: "Example",\n      summary: "Important",') + `
 it("the new summary reaches Query options through the assembled schema and actual repository", async () => {
   const { createRequire } = await import("node:module");
@@ -151,9 +155,10 @@ it("the new summary reaches Query options through the assembled schema and actua
   const { schema } = await import("../../../../compute/http/graphql-api/schema/index");
   const { createProjectRepository } = await import("../../../../packages/database/src/projects");
   const filters: unknown[] = [];
-  const project = { id:"project",ownerId:"owner",name:"Example",summary:"Important",archived:false,createdAt:"2026-01-01",updatedAt:"2026-01-01" };
+  const project = { id:"project",ownerId:"owner",name:"Example",summary:"Important",description:null,archived:false,createdAt:"2026-01-01",updatedAt:"2026-01-01" };
   const repository = createProjectRepository({orm:{public:{Project:{where:(filter:unknown)=>{filters.push(filter);return{all:async()=>[project]};}}}}} as unknown as import("../../../../packages/database/src/client").DatabaseClient);
-  const contextValue = {session:{payload:{sub:"subject"}},database:{users:{findByCognitoSub:async()=>({id:"owner"})},projects:repository}};
+  const users = {findByCognitoSub:async()=>({id:"owner"})};
+  ${contextSetup}
   execute.mockImplementation(async (document, variables) => { const result=await graphql({schema,source:String(document),variableValues:variables as Record<string,unknown>,contextValue}); expect(result.errors).toBeUndefined(); return result.data; });
   const queryClient = client(); const results = await queryClient.fetchQuery(projectsQuery);
   expect(results[0]!.summary).toBe("Important"); expect(filters).toEqual([{ownerId:"owner"}]); queryClient.clear();
@@ -196,7 +201,12 @@ it("the new summary reaches Query options through the assembled schema and actua
     const afterApply = await chain.load(true);
     const savedSourceInitiallyRejected = afterApply.links.some(link => link.confidence.status !== "verified");
     assert.equal(savedSourceInitiallyRejected, true, "candidate proof cannot accept saved-source evidence");
-    await assert.rejects(accept({ kind: "client" }), /Database|checks|predecessor|API|Codegen/i);
+    const reviewsBeforeRecheck = await readFile(path.join(root, "graphql-chain.review.json"), "utf8");
+    await assert.rejects(accept({ kind: "client" }), {
+      status: 422,
+      message: /Database|checks|predecessor|API|Codegen|Client documents must validate against the current SDL/i,
+    });
+    assert.equal(await readFile(path.join(root, "graphql-chain.review.json"), "utf8"), reviewsBeforeRecheck);
     const sourceScratch = path.join(directory, "source-emit"); await mkdir(sourceScratch);
     const emitted = await run({ provider: "codex", cwd: root, scratchDir: sourceScratch, command: { file: process.execPath, args: [projectCliEntry(root), "db:generate"] }, signal: AbortSignal.timeout(300_000), onEvent: async () => {}, timeoutMs: 300_000 });
     assert.equal(emitted.exitCode, 0, emitted.stderr);

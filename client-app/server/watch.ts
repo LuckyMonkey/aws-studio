@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, watch, type FSWatcher
 import path from "node:path";
 import type { SourceWatchState } from "../shared/watch";
 import { databaseConfigurationSourceFiles } from "./database-workbench";
+import { databaseTargetInputs } from "./database-settings-preview";
 import { watchFileStamp } from "./graphql-chain/watch-inputs";
 
 interface Watched {
@@ -86,7 +87,13 @@ export function watchRepository(repositoryRoot: string, onChange: (files: readon
     checkedAt: new Date().toISOString(), pollIntervalMs, problems: [...failures.values(), ...scanErrors],
   });
   const reconcile = (retry = false) => {
-    specs = [...targets, ...dependencies()];
+    const deploymentInputs = new Set(databaseTargetInputs(repositoryRoot).flatMap(target => target.inputFile ? [target.inputFile] : []));
+    deploymentInputs.delete("cdk-app/.env.prod");
+    const deploymentFiles = [...deploymentInputs].map(file => ({
+      directory: path.join(repositoryRoot, path.dirname(file)), recursive: false, identity: file,
+      accept: (name: string) => name === path.basename(file),
+    }));
+    specs = [...targets, ...dependencies(), ...deploymentFiles];
     const wanted = new Set(specs.map(key));
     for (const [id, watcher] of watchers) if (!wanted.has(id)) { watcher.close(); watchers.delete(id); failures.delete(id); }
     for (const id of failures.keys()) if (id !== "configuration" && !wanted.has(id)) failures.delete(id);

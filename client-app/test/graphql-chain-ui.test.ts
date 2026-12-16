@@ -567,6 +567,65 @@ test("matching hashes show In sync independently of saved approval on the rail a
   assert.ok(ui.within(card).getByRole("button", { name: "Draft Pothos task" }));
 });
 
+function staleCodegenProof(exactLedger: boolean): GraphQLChain {
+  const fixture = graphqlChainFixture(), nodes = staleLedgerChain(false).nodes;
+  const upstream = nodes.find(node => node.id === "pothos")!.fingerprint;
+  assert.ok(upstream.status === "available");
+  return { ...fixture, fingerprints: "ready", inspection: { status: "ready" },
+    nodes: nodes.map(node => node.id !== "generated" || exactLedger ? node : { ...node, reviewedAgainst: "legacy-input", normalizedReviewedAgainst: upstream.value }),
+    proof: { ...fixture.proof, stages: fixture.proof.stages.map(stage => stage.stage === "codegen" ? { ...stage, status: "stale" } : stage) },
+    links: fixture.links.map(link => link.id === "pothos-generated" ? { ...link, confidence: { ...link.confidence, status: "stale" } } : link),
+  };
+}
+
+test("a legacy in-sync Codegen handoff regenerates exact hashes before explicit stage-only renewal", async () => {
+  chain = staleCodegenProof(false);
+  const { api: commands } = await import("../src/api");
+  const generate = mock.method(commands, "command", async (command: string, confirmed?: boolean) => {
+    assert.equal(command, "graphql:regenerate"); assert.equal(confirmed, true);
+    chain = { ...staleCodegenProof(true), revision: "after-regeneration" };
+    return { command, exitCode: 0, output: "", durationMs: 1 };
+  });
+  const renew = mock.method(api.graphqlChainApi, "renew", async (request: { expectedRevision: string }) => {
+    assert.deepEqual(request, { expectedRevision: "after-regeneration", stage: "codegen", run: "stage", onlySelectedStage: true });
+    chain = graphqlChainFixture();
+    return { status: "recorded", message: "Codegen approval recorded." };
+  });
+  mount(); await details();
+  const codegen = await ui.screen.findByRole("button", { name: "Codegen: In sync" }); ui.fireEvent.click(codegen);
+  ui.fireEvent.click(ui.screen.getAllByRole("button", { name: "Regenerate GraphQL" })[0]!);
+  const renewButtons = await ui.screen.findAllByRole("button", { name: "Renew Codegen proof" });
+  assert.equal(renew.mock.callCount(), 0);
+  ui.fireEvent.click(renewButtons[0]!);
+  await ui.screen.findByText("Codegen approval recorded.");
+  assert.equal(generate.mock.callCount(), 1); assert.equal(renew.mock.callCount(), 1);
+  assert.equal(accepts.length, 0); assert.ok(calls.filter(mode => mode === "fresh").length >= 2);
+});
+
+for (const response of ["remediation", "stale revision"] as const) test(`Codegen renewal reports ${response} without claiming approval`, async () => {
+  chain = staleCodegenProof(true);
+  mock.method(api.graphqlChainApi, "renew", async () => {
+    if (response === "stale revision") throw new http.ApiError(409, "Saved source changed before approval.");
+    return { status: "remediation-required" };
+  });
+  mount(); await details();
+  ui.fireEvent.click((await ui.screen.findAllByRole("button", { name: "Renew Codegen proof" }))[0]!);
+  await ui.screen.findByText(response === "remediation" ? /Codegen proof needs remediation/ : "Saved source changed before approval.");
+  await ui.waitFor(() => assert.ok(calls.includes("fresh")));
+  assert.equal(accepts.length, 0); assert.equal(ui.screen.queryByText("Codegen approval recorded."), null);
+});
+
+test("Codegen proof recovery requires current independent checks and a verified predecessor", async () => {
+  const { codegenProofRecovery } = await import("../src/graphql-chain");
+  const current = staleCodegenProof(true);
+  assert.equal(codegenProofRecovery(current), "renew");
+  assert.equal(codegenProofRecovery({ ...current, inspection: { status: "checking" } }), undefined);
+  assert.equal(codegenProofRecovery({ ...current, proof: { ...current.proof, stages: current.proof.stages.map(stage => stage.stage === "api" ? { ...stage, status: "stale" } : stage) } }), undefined);
+  assert.equal(codegenProofRecovery({ ...current, links: current.links.map(link => link.id === "pothos-generated" ? { ...link, checks: { ...link.checks, documents: { status: "failed", diagnostics: [] } } } : link) }), undefined);
+  assert.equal(codegenProofRecovery({ ...current, nodes: current.nodes.map(node => node.id === "generated" ? { ...node, recordedOutput: "older-output" } : node) }), "regenerate");
+  assert.equal(codegenProofRecovery(graphqlChainFixture()), undefined);
+});
+
 for (const reason of ["changed input", "unrecorded output", "missing files"] as const) test(`Codegen requests regeneration for ${reason} while Pothos stays in sync`, async () => {
   chain = staleLedgerChain(false);
   chain = { ...chain, nodes: chain.nodes.map(node => node.id !== "generated" ? node

@@ -217,7 +217,12 @@ test("framework input groups distinguish defaults from unset required values", (
     assert.equal(withDatabase.get("framework:database")!.absent, true, "development holds the database group as absent");
     assert.deepEqual(withDatabase.get("framework:database.multiAz")!.values, ["true", "false"]);
     assert.ok(wires(managed, { dev, prod: managed }).includes("envfile:prod DATABASE_MULTI_AZ configured"));
-    assert.ok(wires(managed, { dev, prod: managed }).includes("envfile:prod DATABASE_INSTANCE_CLASS missing"));
+    const instanceClass = project(managed, { dev, prod: managed }).resources.find(resource => resource.id === "framework:database.instanceClass")!;
+    const requiresInstanceClass = REQUIRED_FRAMEWORK_INPUTS.prod.includes("DATABASE_INSTANCE_CLASS");
+    assert.equal(instanceClass.inputRequirement!.status, requiresInstanceClass ? "missing" : "optional");
+    assert.equal(wires(managed, { dev, prod: managed }).includes("envfile:prod DATABASE_INSTANCE_CLASS missing"), requiresInstanceClass, "only required settings have a missing supply edge");
+    writeFileSync(path.join(root, "cdk-app/.env.prod"), "DATABASE_MULTI_AZ=true\nDATABASE_INSTANCE_CLASS=db.t3.small\n");
+    assert.ok(wires(managed, { dev, prod: managed }).includes("envfile:prod DATABASE_INSTANCE_CLASS configured"));
   } finally { remove(root); }
 });
 

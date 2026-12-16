@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import {
   dialogPrimaryActionClasses,
   dialogClasses,
@@ -22,6 +23,7 @@ import { deployApi } from "../../deploy/api";
 import { DeploymentBadge } from "../DeploymentBadge";
 import { shortStack } from "./format";
 import { RuntimeMutationNotice, type RuntimeMutationGate } from "./RuntimeMutationNotice";
+import { StackHooks } from "./StackHooks";
 
 /**
  * Deleting a deployment: first what AWS says it consists of and what deletion
@@ -90,11 +92,7 @@ export function Teardown(props: {
     <dialog
       ref={dialog}
       data-ui="teardown"
-      className={cx(
-        dialogClasses(),
-        "[&_code]:wrap-anywhere",
-        props.mode === "prod" ? "border-t-4 border-t-prod" : "border-t-4 border-t-dev",
-      )}
+      className={dialogClasses({ className: "[&_code]:wrap-anywhere" })}
       aria-labelledby="teardown-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -133,7 +131,7 @@ export function Teardown(props: {
         {plan ? (
           <>
             <p className={planBannerClasses("bad")}>
-              <AlertOctagon size={15} aria-hidden /> Deleting removes these stacks and everything
+              <AlertOctagon size={iconSize.label} aria-hidden /> Deleting removes these stacks and everything
               they created{plan.mode === "prod" ? ", including production data not kept below" : ""}
               . It cannot be undone.
             </p>
@@ -157,6 +155,7 @@ export function Teardown(props: {
                 {message}
               </p>
             ))}
+            <StackHooks hooks={plan.stackHooks} deleting />
             <section aria-label="Deletion order">
               <h3 className={sectionTitleClasses}>Deleted in this order</h3>
               <ol className="m-0 grid gap-1 pl-5 wrap-anywhere">
@@ -174,7 +173,7 @@ export function Teardown(props: {
                     ) : null}
                     {stack.terminationProtection ? (
                       <span data-ui="flag" className={flagClasses("warn")}>
-                        <Lock size={11} aria-hidden /> termination protection enabled
+                        <Lock size={iconSize.caption} aria-hidden /> termination protection enabled
                       </span>
                     ) : null}
                     {stack.importedBy.length ? (

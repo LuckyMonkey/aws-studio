@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import type { DockerPresence } from "../../../shared/machine";
@@ -29,7 +30,7 @@ export function DockerStatus({ presence, onStart, onCheck, className }: {
     <div data-ui="docker-status" className={cx("flex items-center gap-2", className)}>
       <span role="status" title={presence.detail} className={cx("inline-flex items-center gap-1.5 text-step-minus1 whitespace-nowrap", TEXT[presence.tone])}>
         {presence.tone === "busy"
-          ? <LoaderCircle size={13} className="flex-none animate-spin motion-reduce:animate-none" aria-hidden />
+          ? <LoaderCircle size={iconSize.caption} className="flex-none animate-spin motion-reduce:animate-none" aria-hidden />
           : <StatusDot tone={presence.tone} />}
         {presence.label}
       </span>

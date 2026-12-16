@@ -34,6 +34,7 @@ export function planImplementation(root: string, target: ModelTarget) {
       template = target.role === "tool" ? target.auth ? "tool/authenticated" : "tool/public"
         : target.role === "http" ? target.auth ? "lambda/http-authenticated" : "lambda/http"
         : target.role === "webSocket" ? "lambda/websocket"
+        : target.role === "customResource" ? "lambda/custom-resource"
         : compute.localReplay ? "lambda/event" : "lambda/event-result";
     }
   } else throw new EditError(422, "This workload has no supported implementation template.");

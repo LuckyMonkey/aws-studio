@@ -1,10 +1,11 @@
-import { testProjectRoot } from "./support/test-project";
+import { testProjectModule, testProjectRoot } from "./support/test-project";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { resolveDatabaseSettings } from "aws-studio/cdk/database-settings";
-import { DATABASE_SETTING_INPUTS } from "aws-studio/config/database";
+import { defineInputs, type ResourceDeclaration, type ResourceReference } from "aws-studio/config";
+import { DATABASE_SETTING_INPUTS, type FrameworkDatabase } from "aws-studio/config/database";
 import { resolveDeploymentInputs } from "aws-studio/cdk/deployment";
 const settings = (env: Record<string, string | undefined> = {}, context: Record<string, unknown> = {}) => resolveDatabaseSettings({ env, getContext: key => context[key] });
 
@@ -52,7 +53,7 @@ test("every infrastructure option supports deliberate overrides", () => {
     DATABASE_READ_REPLICA_COUNT: "2", DATABASE_READ_REPLICA_INSTANCE_CLASS: "db.r7g.large",
     DATABASE_READ_REPLICA_MULTI_AZ: "true", DATABASE_PROXY_ENABLED: "true",
     DATABASE_PROXY_MAX_CONNECTIONS_PERCENT: "75", DATABASE_PROXY_BORROW_TIMEOUT_SECONDS: "30",
-    DATABASE_PROXY_IDLE_CLIENT_TIMEOUT_SECONDS: "600", DATABASE_CLOUDWATCH_LOGS_EXPORTS: "postgresql,upgrade",
+    DATABASE_PROXY_IDLE_CLIENT_TIMEOUT_SECONDS: "600", DATABASE_CLOUDWATCH_LOGS_EXPORTS: "postgresql,upgrade,iam-db-auth-error",
     DATABASE_LOG_RETENTION_DAYS: "90",
   }), {
     instanceClass: "db.m7g.large", engineVersion: "16.4", allowMajorVersionUpgrade: true, multiAz: true,
@@ -61,7 +62,7 @@ test("every infrastructure option supports deliberate overrides", () => {
     autoMinorVersionUpgrade: false, applyImmediately: false, readReplicaCount: 2,
     readReplicaInstanceClass: "db.r7g.large", readReplicaMultiAz: true, proxyEnabled: true,
     proxyMaxConnectionsPercent: 75, proxyBorrowTimeoutSeconds: 30, proxyIdleClientTimeoutSeconds: 600,
-    logExports: ["postgresql", "upgrade"], logRetentionDays: 90,
+    logExports: ["postgresql", "upgrade", "iam-db-auth-error"], logRetentionDays: 90,
   });
 });
 
@@ -77,26 +78,59 @@ test("storage validation follows PostgreSQL gp3 and io2 requirements", () => {
   assert.throws(() => settings({ ...io2, DATABASE_STORAGE_IOPS: "100001" }), /ratio/);
 });
 
-test("both authored templates document all resolver settings with production defaults", () => {
+test("the authored templates document their resolver inputs without changing production defaults", () => {
   const prod = readFileSync(path.join(testProjectRoot, "cdk-app/.env.prod.template"), "utf8");
   const dev = readFileSync(path.join(testProjectRoot, "cdk-app/.env.dev.template"), "utf8");
-  const names = Object.values(DATABASE_SETTING_INPUTS);
-  for (const name of names) {
-    assert.match(prod, new RegExp(`^#? ?${name}=`, "m"), name);
-    assert.match(dev, new RegExp(`^# ${name}=`, "m"), name);
+  const { applicationDatabase } = testProjectModule<{ applicationDatabase: FrameworkDatabase }>("framework-config/databases/application.ts");
+  const legacyNames = Object.values(DATABASE_SETTING_INPUTS);
+  for (const name of legacyNames) assert.match(dev, new RegExp(`^# ${name}=`, "m"), name);
+
+  const authoredInputs = Object.values(applicationDatabase.settingsInputs ?? {});
+  if (authoredInputs.length === 0) {
+    for (const name of legacyNames) assert.match(prod, new RegExp(`^#? ?${name}=`, "m"), name);
+    const env = Object.fromEntries([...prod.matchAll(/^(DATABASE_[A-Z0-9_]+)=(.*)$/gm)].map(([, name, value]) => [name, value]));
+    assert.deepEqual(settings(env), settings());
+    return;
   }
-  const env = Object.fromEntries(prod.split(/\r?\n/).filter(line => /^DATABASE_/.test(line)).map(line => line.split("=")));
-  assert.deepEqual(settings(env), settings());
+
+  const mappedNames = authoredInputs.map(input => {
+    assert.ok(input?.fromEnv);
+    return input.fromEnv;
+  });
+  const documentedNames = [...prod.matchAll(/^#? ?(APP_DB_[A-Z0-9_]+)=/gm)].map(([, name]) => name);
+  assert.deepEqual(documentedNames.sort(), mappedNames.sort());
+  const env = Object.fromEntries([...prod.matchAll(/^((?:APP_DB_|DATABASE_)[A-Z0-9_]+)=(.*)$/gm)].map(([, name, value]) => [name, value]));
+  const { database } = testProjectModule<{
+    database: Record<string, ResourceDeclaration<ResourceReference<"string">>>;
+  }>("framework-config/inputs/database.ts");
+  const inputs = defineInputs({ database }, { mode: "prod" }).database;
+  const resolve = (overrides: Record<string, string> = {}) => resolveDatabaseSettings({
+    env: { ...env, ...overrides }, getContext: () => undefined, defaults: applicationDatabase.settings, inputs,
+  });
+  assert.deepEqual(resolve(), settings());
+  assert.equal(resolve({ APP_DB_INSTANCE_CLASS: "db.m7g.large" }).instanceClass, "db.m7g.large");
+  assert.equal(resolve({ APP_DB_INSTANCE_CLASS: "db.m7g.large", DATABASE_INSTANCE_CLASS: "db.r7g.large" }).instanceClass, "db.r7g.large");
 });
 
 
 test("application deployment validates overrides against authored database defaults", () => {
   const deployment = resolveDeploymentInputs({
     env: { CDK_DEFAULT_ACCOUNT: "111122223333", CDK_DEFAULT_REGION: "us-east-1", DATABASE_STORAGE_IOPS: "2000" },
+    target: { name: "example-prod", mode: "prod" },
     getContext: key => key === "databaseMultiAz" ? true : undefined,
     databaseSettings: { multiAz: false, storageType: "io2", allocatedStorage: 100, maxAllocatedStorage: 1000, iops: 1000 },
   });
   assert.equal(deployment.database.storageType, "io2");
   assert.equal(deployment.database.iops, 2000);
   assert.equal(deployment.database.multiAz, true);
+});
+
+test("development deployment ignores production database inputs and context", () => {
+  const deployment = resolveDeploymentInputs({
+    env: { CDK_DEFAULT_ACCOUNT: "111122223333", CDK_DEFAULT_REGION: "us-east-1", DATABASE_STORAGE_TYPE: "invalid" },
+    target: { name: "example-dev", mode: "dev" },
+    getContext: key => key === "databaseMultiAz" ? "invalid" : undefined,
+  });
+  assert.equal(deployment.database.storageType, "gp2");
+  assert.equal(deployment.database.multiAz, false);
 });

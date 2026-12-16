@@ -115,8 +115,8 @@ class Evaluator {
         } else if (message.type === "conditions" && message.conditions) {
           try {
             const databaseRequest = mode === "prod" ? message.database : undefined;
-            if (databaseRequest) this.previewDatabaseInputs = text => databaseSettingsPreview(conditionInputRoot, repositoryRoot, databaseRequest, text);
-            const databasePreview = databaseRequest ? databaseSettingsPreview(conditionInputRoot, repositoryRoot, databaseRequest) : undefined;
+            if (databaseRequest) this.previewDatabaseInputs = text => databaseSettingsPreview(conditionInputRoot, databaseRequest, text);
+            const databasePreview = databaseRequest ? databaseSettingsPreview(conditionInputRoot, databaseRequest) : undefined;
             child.send({ type: "conditions", outcomes: resolveDeployOutcomes(conditionInputRoot, message.conditions), databasePreview });
           }
           catch (error) { child.send({ type: "conditions", error: error instanceof Error ? error.message : "Unable to resolve deployment conditions." }); }

@@ -22,7 +22,7 @@ export function SourceDiff({
 }) {
   return (
     <div
-      className="border border-rule rounded-md overflow-auto font-mono text-[0.8rem]"
+      className="border border-rule rounded-md overflow-auto font-mono text-code"
       role="region"
       tabIndex={0}
       aria-label={`Changes to ${file}`}

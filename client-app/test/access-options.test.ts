@@ -80,7 +80,7 @@ test("both modes contribute destinations and existing cloud permissions", () => 
   assert.equal(queueOption.reason, undefined, "new scoped rules remain available alongside existing native grants");
   assert.equal(accessConnectionExists({ kind: "connection", target: caller.ref, connection: "grant", enabled: true, destination: queue.id, grant: "grantSendMessages" }, snapshot(dev, prod)), true);
   const workflowOption = options.find(option => option.id === workflow.ref)!;
-  assert.match(workflowOption.warning!, /unavailable.*local caller/, "cross-mode calls explain readiness independently of duplicate detection");
+  assert.match(workflowOption.warning!, /runs locally\..*unavailable in local development/, "cross-mode calls explain readiness independently of duplicate detection");
   assert.equal(workflowOption.reason, "Already configured.");
   assert.equal(workflowOption.actions[0]!.existing, true);
 });
@@ -102,7 +102,7 @@ test("permission picker includes unfinished bindings and structural blockers but
   assert.ok(options.some(option => option.id === "resource:token"));
   assert.ok(options.some(option => option.id === caller.ref && option.invokeTarget));
   assert.equal(options.find(option => option.id === worker.ref)!.reason, undefined);
-  assert.match(options.find(option => option.id === worker.ref)!.warning!, /local caller/);
+  assert.match(options.find(option => option.id === worker.ref)!.warning!, /runs locally\..*unavailable in local development/);
   assert.match(options.find(option => option.id === workflow.ref)!.reason!, /built before the orchestration stack/);
   assert.ok(options.every(option => !option.id.startsWith("island:") && ![service.ref, "resource:region", "resource:empty", "resource:empty.count"].includes(option.id)));
 });

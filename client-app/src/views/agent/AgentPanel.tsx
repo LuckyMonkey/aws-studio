@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, Copy, LoaderCircle, Plus, RefreshCw, Sparkles, Square } from "lucide-react";
 import Markdown from "react-markdown";
@@ -120,12 +121,12 @@ export function AgentPanel({ chat, visible, context }: { chat: AgentChat; visibl
         </div> : <div className="grid gap-4">
           {chat.messages.map(message => <article key={message.id} className="min-w-0" aria-label={message.role === "user" ? "Your question" : `${message.provider === "codex" ? "Codex" : "Claude"} answer`}>
             <div className="mb-1 flex min-h-7 items-center gap-2 text-caption">
-              {message.role === "assistant" ? <Sparkles size={13} aria-hidden /> : null}
+              {message.role === "assistant" ? <Sparkles size={iconSize.label} aria-hidden /> : null}
               <span className="font-semibold">{message.role === "user" ? "You" : message.provider === "codex" ? "Codex" : "Claude"}</span>
               {message.role === "assistant" && message.modelLabel ? <span className="text-graphite">{message.modelLabel}</span> : null}
               {message.replyState ? <span className="text-graphite">{message.replyState === "stopped" ? "Reply stopped" : "Reply failed"}</span> : null}
               {message.role === "assistant" ? <IconButton type="button" variant="quiet" size="compact" className="ml-auto" aria-label={copied === message.id ? "Answer copied" : "Copy answer"} title="Copy answer" onClick={() => void copy(message.id, message.content)}>
-                {copied === message.id ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                {copied === message.id ? <Check size={iconSize.label} aria-hidden /> : <Copy size={iconSize.label} aria-hidden />}
               </IconButton> : null}
             </div>
             <div className="text-body leading-relaxed wrap-anywhere">

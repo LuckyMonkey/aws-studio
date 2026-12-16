@@ -1,7 +1,7 @@
 import { createSnapshotFixture } from "./support/source-fixture";
 import { applicationVpc as fixtureVpc } from "../../scripts/test-project-declarations";
 import assert from "./support/assert";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { defineDatabase, defineFrameworkConfig, INTERFACE_ENDPOINT_SERVICES, defineNetwork, defineStacks, dynamodb, invokeLambda, invokesAgent, stack, runsTask, sequence, startsWorkflow, trigger, workflow, type FrameworkConfig } from "aws-studio/config";
@@ -15,11 +15,12 @@ import { SnapshotBuilder, type StudioState } from "../server/snapshot";
 import { fieldEditability, SourceFiles } from "../server/source";
 import { locateConfigSource } from "aws-studio/source-index";
 import { ROOT_ENV_STACK_OUTPUTS } from "aws-studio/cli/root-env-outputs";
-import { withExportStacks } from "../server/source/export-stacks";
+import { withSourceStacks } from "../server/source/export-stacks";
 import { developmentLogScope } from "../shared/development-log-scope";
 import { indexModel } from "../src/lookup";
 import { aggregateConnections } from "../src/connections";
 import { presentConnection, presentRelationship } from "../src/connection-presentation";
+import { buildScene } from "../src/scene/build";
 
 /**
  * The model is the framework's answers, reshaped. These tests hold it to the
@@ -79,7 +80,13 @@ test("managed output stacks match the root exporter, reuse catalog ids, and carr
     assert.equal(stacks.find((item) => item.stackClass === "HttpApiGatewayStack")?.absent, model.mode !== "prod");
     const webSocketBuilt = model.targets.some((target) => (target.role === "webSocket" || target.role === "webSocketAuthorizer") && (model.mode === "dev" ? target.lanes.dev : target.lanes.prod));
     assert.equal(stacks.find((item) => item.stackClass === "WebSocketApiStack")?.absent, !webSocketBuilt);
-    assert.ok(stacks.every((item) => item.frameworkManaged && snapshot.source.entities[item.id]?.key));
+    for (const item of stacks) {
+      assert.ok(item.frameworkManaged, `${item.stackClass} remains framework-managed`);
+      const database = model.managedDatabase;
+      const sourceId = item.stackClass === "RdsStack" && database?.provisioning === "framework"
+        ? `database:${database.id}` : item.id;
+      assert.ok(snapshot.source.entities[sourceId]?.key, `${item.stackClass} has an inspectable source at ${sourceId}`);
+    }
     assert.ok(!model.resources.some((item) => item.stackClass === "AsynchronousLambdaFunctionsStack" || item.stackClass === "EcsTasksStack"));
     assert.ok(!stacks.flatMap((item) => item.stackOutputs!).some((output) => output.name === "ReplayDeadLetterQueueUrl" || output.name === "FrontendWebsiteBucketArn"));
   }
@@ -91,13 +98,58 @@ test("declaring a displayed framework stack in the catalog reuses its resource i
   assert.equal(original.frameworkStack, true);
   const { frameworkStack: _origin, ...catalogFields } = original;
   const catalogEntry = { ...catalogFields, id: "resource:replay", path: ["replay"] };
-  const projected = withExportStacks({ ...model, resources: model.resources.map((item) => item.id === original.id ? catalogEntry : item) }, state.built.exportStacks);
+  const projected = withSourceStacks({ ...model, resources: model.resources.map((item) => item.id === original.id ? catalogEntry : item) }, state.built.stackSources);
   const matches = projected.resources.filter((item) => item.stackClass === "DevLambdaReplayStack");
   assert.equal(matches.length, 1);
   assert.equal(matches[0]!.id, "resource:replay");
   assert.equal(matches[0]!.frameworkStack, undefined);
   assert.equal(matches[0]!.stackUsage?.status, "referenced", "CDK construction is independent of catalog membership");
-  assert.equal(model.resources.find((item) => item.stackClass === "RdsStack")?.frameworkStack, undefined, "a development-absent database is still declared in the catalog");
+  const databaseStack = model.resources.find((item) => item.stackClass === "RdsStack")!;
+  assert.equal(databaseStack.frameworkStack, model.managedDatabase?.provisioning === "framework" ? true : undefined,
+    "factory provisioning projects a stack without a native catalog entry");
+});
+
+test("the map discovers wired native CDK stack classes and public members without catalog entries", async () => {
+  const native = createSnapshotFixture();
+  const nativeBuilder = new SnapshotBuilder(native.root);
+  const application = path.join(native.root, "cdk-app/lib/application.ts");
+  const original = readFileSync(application, "utf8");
+  const stackFile = "cdk-app/lib/app/studio-map-stack.ts";
+  writeFileSync(path.join(native.root, stackFile), `
+    import { Stack } from "aws-cdk-lib";
+    import { Queue } from "aws-cdk-lib/aws-sqs";
+    export class StudioMapStack extends Stack {
+      readonly queue = new Queue(this, "Queue");
+      private readonly internal = new Queue(this, "Internal");
+    }
+    export class UnwiredStack extends Stack {}
+    export class StackLookalike {}
+  `);
+  writeFileSync(application, `import { StudioMapStack as MapStack, StackLookalike } from "./app/studio-map-stack.js";\n${original.replace(
+    '//   new OrdersStack(app, stackId("OrdersStack"), { env: stackEnv });',
+    'new MapStack(app, stackId("StudioMapStack"), { env: stackEnv });\n  new StackLookalike();',
+  )}`);
+  try {
+    const { snapshot } = await nativeBuilder.refresh();
+    for (const model of Object.values(snapshot.models)) {
+      const stack = model.resources.find(resource => resource.stackClass === "StudioMapStack")!;
+      assert.equal(stack.stackFile, stackFile);
+      assert.equal(stack.frameworkManaged, undefined);
+      assert.equal(stack.stackUsage?.status, "referenced");
+      assert.equal(stack.stackUsage?.sites[0]?.file, "cdk-app/lib/application.ts");
+      assert.equal(snapshot.source.entities[stack.id]?.key.file, stackFile);
+      assert.deepEqual(model.resources.filter(resource => resource.parent === stack.id).map(resource => resource.path.at(-1)), ["queue"]);
+      assert.ok(buildScene(model).nodes.some(node => node.id === stack.id && node.island === "island:stacks"));
+      assert.ok(!model.resources.some(resource => ["UnwiredStack", "StackLookalike"].includes(resource.stackClass ?? "")));
+      assert.deepEqual(model.resources.filter(resource => resource.stackClass === "CognitoStack").map(resource => resource.id), ["resource:cognito"]);
+    }
+    writeFileSync(application, original);
+    const refreshed = (await nativeBuilder.refresh()).snapshot;
+    assert.ok(Object.values(refreshed.models).every(model => !model.resources.some(resource => resource.stackClass === "StudioMapStack")));
+  } finally {
+    await nativeBuilder.dispose();
+    native.dispose();
+  }
 });
 
 test("both modes of the real repository evaluate without a diagnostic", () => {
@@ -122,7 +174,7 @@ test("replay permissions point to the public bucket, including catalog stack ide
     assert.ok(members.every(member => member.absent === replay.absent && snapshot.source.entities[member.id]?.key));
     assert.equal(replay.absent, model.mode !== "dev");
     for (const target of model.targets) assert.equal(!!model.fields[target.ref]?.some((fact) => fact.field === "events.localReplay"), target.role === "event");
-    const projected = withExportStacks({ ...model, resources: model.resources.map((item) => item.id === replay.id ? { ...item, id: "resource:replay", frameworkStack: undefined } : item) }, state.built.exportStacks);
+    const projected = withSourceStacks({ ...model, resources: model.resources.map((item) => item.id === replay.id ? { ...item, id: "resource:replay", frameworkStack: undefined } : item) }, state.built.stackSources);
     assert.equal(projected.edges.filter((edge) => edge.relation === "localReplay").length, edges.length);
     assert.ok(projected.edges.filter((edge) => edge.relation === "localReplay").every((edge) => edge.to === "resource:replay.bucket"));
   }
@@ -254,12 +306,18 @@ test("the frontend task starter invokes the shared task directly", () => {
   }
 });
 
-test("an absent catalog entry is absent in the graph that leaves it out, and only there", () => {
+test("the database stack is absent from development and present in production for either declaration style", () => {
   const absent = (mode: "dev" | "prod", id: string) =>
     snapshot.models[mode].resources.find((resource) => resource.id === id)?.absent;
   assert.equal(absent("dev", "resource:rds"), true);
   assert.equal(absent("prod", "resource:rds"), false);
-  assert.equal(snapshot.source.catalog["resource:rds"]?.condition, "PROD_DEPLOYMENT");
+  const database = snapshot.models.prod.managedDatabase!;
+  if (database.provisioning === "framework") {
+    assert.equal(snapshot.source.catalog["resource:rds"], undefined);
+    assert.ok(snapshot.source.entities[`database:${database.id}`]?.key);
+  } else {
+    assert.equal(snapshot.source.catalog["resource:rds"]?.condition, "PROD_DEPLOYMENT");
+  }
 });
 
 test("a stack's members come from its class, including ones nothing reads yet", () => {
@@ -352,7 +410,9 @@ test("shared defaults locate imported source and keep computed defaults read-onl
   assert.equal(snapshot.source.editability[group][fact.field].kind, "literal");
   assert.ok(fact.usage!.inherited > 0);
   assert.equal(snapshot.models.dev.fields["defaults:webSocket"].find((fact) => fact.field.endsWith("timeoutSeconds"))!.effective, 3);
-  assert.equal(snapshot.models.dev.fields["defaults:database"].find((fact) => fact.field.endsWith("maxConnections"))!.effective, 10);
+  const maxConnections = defaults.database?.pool?.maxConnections;
+  assert.equal(typeof maxConnections, "number", "the starter authors a connection-pool default");
+  assert.equal(snapshot.models.dev.fields["defaults:database"].find((fact) => fact.field.endsWith("maxConnections"))!.effective, maxConnections);
   const file = path.join(repositoryRoot, source.file);
   const original = readFileSync(file, "utf8");
   assert.ok(original.includes("minify: true"));

@@ -7,11 +7,11 @@ export function StatusDot({
   ...props
 }: Omit<ComponentPropsWithRef<"span">, "children"> & { tone: string }) {
   const colors: Record<string, string> = {
-    ok: "bg-accept",
+    ok: "bg-accept-signal",
     done: "bg-faint",
-    busy: "bg-local animate-deploy-pulse motion-reduce:animate-none",
-    warn: "bg-local",
-    bad: "bg-refuse",
+    busy: "bg-local-signal animate-deploy-pulse motion-reduce:animate-none",
+    warn: "bg-local-signal",
+    bad: "bg-refuse-signal",
     none: "border border-rule-strong bg-transparent",
   };
   return (
@@ -45,13 +45,14 @@ export const factsClasses =
 export const sectionTitleClasses =
   "mt-0 mb-2 font-sans text-label font-semibold leading-[1.5] text-graphite";
 export const logClasses =
-  "m-0 overflow-auto border-t border-rule bg-paper px-4 py-3 font-mono text-[0.76rem] leading-[1.5] whitespace-pre-wrap wrap-anywhere vp-900:max-h-75";
+  "m-0 overflow-auto border-t border-rule bg-paper px-4 py-3 font-mono text-code leading-[1.5] whitespace-pre-wrap wrap-anywhere vp-900:max-h-75";
 export function planBannerClasses(tone: "ok" | "warn" | "bad") {
   return cx(
     "m-0 flex items-start gap-2 rounded-md border border-rule p-3 wrap-anywhere [&>svg]:mt-0.5 [&>svg]:flex-none",
     {
       ok: "bg-accept-wash",
-      warn: "bg-[color-mix(in_srgb,var(--local)_12%,var(--sheet))]",
+      // Light takes the caution wash beside its siblings; amber mixed into white turns a dusty tan.
+      warn: "bg-[light-dark(var(--caution-wash),color-mix(in_srgb,var(--local)_12%,var(--sheet)))]",
       bad: "bg-refuse-wash text-refuse",
     }[tone],
   );

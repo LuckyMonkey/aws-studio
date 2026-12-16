@@ -4,11 +4,12 @@ import path from "node:path";
 import { projectCliEntry } from "./project-cli";
 import { IncompatibleProjectError } from "./project-errors";
 import { readFrameworkArchive } from "../../scripts/framework-archive";
-import { frameworkCompatibility, projectProtocol, releaseIsOlder, stableVersion, studioDistribution, type FrameworkCompatibility } from "../../scripts/release-compatibility";
+import { frameworkArchivePath, frameworkCompatibility, projectProtocol, releaseIsOlder, releaseVersion, studioDistribution, type FrameworkCompatibility } from "../../scripts/release-compatibility";
 import release from "../../scripts/studio-release.json";
 import studioPackage from "../../package.json";
 
 export { projectProtocol, releaseIsOlder, type FrameworkCompatibility };
+export const isStudioDistribution = studioPackage.name === "aws-studio-distribution";
 export const studioDistributionMetadata = studioDistribution({ ...release, version: studioPackage.version });
 export const studioRelease = studioDistributionMetadata.version;
 export const bundledFrameworkVersion = studioDistributionMetadata.frameworkVersion;
@@ -68,20 +69,21 @@ export function readProjectRelease(root: string): ProjectRelease | undefined {
   const production = manifest.dependencies?.["aws-studio"], development = manifest.devDependencies?.["aws-studio"];
   if (production === undefined && development === undefined) return;
   const spec = production ?? development;
-  const tarball = typeof spec === "string" && /^file:(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*aws-studio-([\d.]+)\.tgz$/.exec(spec);
-  const version = tarball ? tarball[1] : spec;
-  if (production !== undefined && development !== undefined || typeof spec !== "string" || typeof version !== "string" || !stableVersion.test(version)) {
+  const tarball = typeof spec === "string" && spec.startsWith("file:") && frameworkArchivePath.exec(spec.slice(5));
+  const version = tarball ? tarball.groups?.version : spec;
+  if (production !== undefined && development !== undefined || typeof spec !== "string" || typeof version !== "string" || !releaseVersion.test(version)) {
     throw new Error("Pin aws-studio once in package.json using an exact release or a project-local AWS Studio tarball.");
   }
   return { version, spec, section: production !== undefined ? "dependencies" : "devDependencies" };
 }
 
-export function assertProjectReleaseLock(root: string, pin: ProjectRelease): void {
+export function assertProjectReleaseLock(root: string, pin: ProjectRelease): string {
   const lock = parseManifest(root, "package-lock.json") as { lockfileVersion?: unknown; packages?: Record<string, { version?: unknown; resolved?: unknown; link?: unknown; integrity?: unknown } & Partial<Record<ProjectRelease["section"], Record<string, unknown>>>> };
   const installed = lock.packages?.["node_modules/aws-studio"];
   if (lock.lockfileVersion !== 3 || lock.packages?.[""]?.[pin.section]?.["aws-studio"] !== pin.spec || installed?.version !== pin.version || installed.link || typeof installed.integrity !== "string" || pin.spec.startsWith("file:") && installed.resolved !== pin.spec) {
     throw new Error("The AWS Studio pin in package.json must match package-lock.json. Restore the project's pinned toolchain using npm.");
   }
+  return installed.integrity;
 }
 
 /** Opening a project and evaluating it use the same installed release and version policy. */

@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import type { RefObject } from "react";
 import {
   Crosshair,
@@ -100,7 +101,7 @@ export function MapToolbar({ search, tags, camera, resources }: MapToolbarProps)
       >
         <div
           data-ui="landscape-search"
-          className="flex min-h-(--control-height) w-[280px] max-w-full items-center gap-2 rounded-md border border-rule-strong bg-paper px-3 text-graphite focus-within:outline-2 focus-within:outline-prod focus-within:outline-offset-2 map-band:flex-[1_1_240px] vp-700:flex-[1_1_200px]"
+          className="flex min-h-(--control-height) w-[280px] max-w-full items-center gap-2 rounded-md border border-rule-strong bg-paper px-3 text-graphite focus-within:outline-2 focus-within:outline-focus focus-within:outline-offset-2 map-band:flex-[1_1_240px] vp-700:flex-[1_1_200px]"
           role="search"
           aria-label="Map search"
         >
@@ -132,7 +133,7 @@ export function MapToolbar({ search, tags, camera, resources }: MapToolbarProps)
               {matches.nodes.size + matches.props.size === 1 ? "match" : "matches"}
               {selected ? (
                 <>
-                  <Pause size={11} aria-hidden />
+                  <Pause size={iconSize.caption} aria-hidden />
                   <span className="sr-only"> · Search resumes when selection clears</span>
                 </>
               ) : null}

@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { databaseStartupProblem } from "./local-startup-diagnostics.mjs";
+import { composeStartupProblem, databaseStartupProblem } from "./local-startup-diagnostics.mjs";
 import { assertComposeContainerOwnership, assertComposeVolumeOwnership, composeProjectName, parseComposeOwnershipLabels } from "./compose-project-ownership.mjs";
 import { refreshDevelopmentObservation } from "./dev-observation-lifecycle.mjs";
 
@@ -109,9 +109,10 @@ function recordObservation(value) {
   }
   input.write(JSON.stringify(value) + "\n");
 }
-function teeOutput(child, phase = "generator") {
+function teeOutput(child, phase = "generator", onOutput) {
   for (const stream of ["stdout", "stderr"]) child[stream]?.on("data", chunk => {
     if (!process[stream].write(chunk)) { child[stream].pause(); process[stream].once("drain", () => child[stream]?.resume()); }
+    onOutput?.(stream, chunk);
     for (let offset = 0; offset < chunk.length; offset += 8192) recordObservation({ stream, phase, chunk: chunk.subarray(offset, offset + 8192).toString("base64") });
   });
 }
@@ -321,12 +322,16 @@ catch (error) {
 // Existing database migrations and identity changes remain explicit operations.
 // --detach returns after creation; Studio separately verifies application readiness.
 const startupAt = new Date().toISOString();
+const captureCompose = observation || prepareDatabase || detach;
+const outputTail = { stdout: "", stderr: "" };
 const child = spawn(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(compose)], {
   cwd: repositoryRoot,
-  stdio: observation ? ["inherit", "pipe", "pipe"] : "inherit",
+  stdio: captureCompose ? ["inherit", "pipe", "pipe"] : "inherit",
   env,
 });
-if (observation) teeOutput(child, "compose");
+if (captureCompose) teeOutput(child, "compose", (stream, chunk) => {
+  outputTail[stream] = (outputTail[stream] + chunk.toString("utf8")).slice(-64 * 1024);
+});
 child.on("error", (error) => {
   console.error(`Unable to start Docker Compose: ${error.message}`);
   process.exitCode = 1;
@@ -357,15 +362,20 @@ child.on("close", async (upCode, upSignal) => {
     }
   }
   if (code !== 0 && !signal) {
-    // Detached Compose reports only that its prerequisite exited. Read the
-    // bounded verification log to recover the cause without starting anything
-    // or exposing raw connection values, SQL or Prisma's unsafe adoption advice.
-    const verification = spawnSync(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(["compose", "logs", "--no-color", "--no-log-prefix", "--since", startupAt, "--tail", "80", "prisma-verify"])], {
-      cwd: repositoryRoot, env, encoding: "utf8", timeout: 10_000, maxBuffer: 256 * 1024, windowsHide: true,
-    });
-    const problem = verification.status === 0 ? databaseStartupProblem(verification.stdout) : undefined;
+    let problem = composeStartupProblem(outputTail.stdout + "\n" + outputTail.stderr, prepareDatabase);
+    if (!problem) {
+      // Detached Compose reports only that its prerequisite exited. Use the
+      // bounded verification envelope for a safe diagnostic of database errors.
+      const verification = spawnSync(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(["compose", "logs", "--no-color", "--no-log-prefix", "--since", startupAt, "--tail", "80", "prisma-verify"])], {
+        cwd: repositoryRoot, env, encoding: "utf8", timeout: 10_000, maxBuffer: 256 * 1024, windowsHide: true,
+      });
+      if (verification.status === 0) problem = databaseStartupProblem(verification.stdout);
+    }
+    const fallback = prepareDatabase
+      ? "Prepare local database could not start its containers. Review the Compose output and the logs for PostgreSQL and prisma-verify before retrying."
+      : "Local containers could not start. Review the Compose output and failed service logs before retrying.";
     console.error("Local startup is incomplete. Containers already started and their data are preserved. No migrations or identity changes were requested.");
-    console.error(`Error: ${problem ?? "Local containers could not start. Inspect the failed service's container logs, resolve its reported prerequisite, then retry local runtime."}`);
+    console.error(`Error: ${problem ?? fallback}`);
   }
   recordObservation({ kind: code === 0 && !signal ? "startup.completed" : "startup.failed", message: code === 0 && !signal ? "Development Compose startup completed. Application readiness is checked separately." : "Development Compose exited before successful startup." });
   await closeObservation();

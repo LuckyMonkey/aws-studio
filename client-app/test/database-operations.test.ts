@@ -81,6 +81,37 @@ export default defineFrameworkConfig({ defaults: ${JSON.stringify(defaults)}, ne
   }
 });
 
+test("a database input creation reviews the catalog and exact RDS mapping together", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "studio-rds-create-mapping-"));
+  try {
+    const write = (relative: string, text: string) => {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      return file;
+    };
+    write("framework.config.ts", `import { defineFrameworkConfig } from "aws-studio/config";
+import { applicationDatabase } from "./framework-config/databases/application";
+import { inputs } from "./framework-config/inputs";
+export default defineFrameworkConfig({ defaults: ${JSON.stringify(defaults)}, database: applicationDatabase, inputs, http: [], webSocket: [], events: [], services: [] });
+`);
+    write("framework-config/inputs/index.ts", 'import { defineInputs } from "aws-studio/config";\nexport const inputs = defineInputs({});\n');
+    const source = 'import { defineDatabase } from "aws-studio/config";\nexport const applicationDatabase = defineDatabase({ id: "application", vpc: applicationVpc, settings: { instanceClass: "db.t3.micro" } });\n';
+    const file = write("framework-config/databases/application.ts", source);
+    const config = defineFrameworkConfig({ defaults, networks: [vpc], database: defineDatabase({ id: "application", vpc, settings: { instanceClass: "db.t3.micro" } }), http: [], webSocket: [], events: [], services: [] });
+    const models = { dev: withOwnership(projectModel(config, { mode: "dev" })), prod: withOwnership(projectModel(config, { mode: "prod" })) };
+    const built = buildSourceIndex(root, models.dev);
+    const state = { snapshot: { models, source: built.index }, built } as unknown as StudioState;
+    const request = readCreationRequest({ kind: "input", id: "writerClass", group: "database", linkedToEnv: true, envName: "APP_DB_INSTANCE_CLASS", databaseId: "application", databaseField: "instanceClass" });
+    const proposal = planCreation(root, state, request);
+    assert.deepEqual(proposal.expected.databaseInput, { id: "application", field: "instanceClass", input: "resource:database.writerClass" });
+    assert.match(proposal.overrides.get(file) ?? "", /settingsInputs: \{ instanceClass: inputs\.database\.writerClass \}/);
+    assert.match(proposal.overrides.get(file) ?? "", /instanceClass: "db\.t3\.micro"/);
+    assert.match(proposal.overrides.get(path.join(root, "framework-config/inputs/database-writer-class.ts")) ?? "", /input\.fromEnv\("APP_DB_INSTANCE_CLASS"\)/);
+    assert.equal(readFileSync(file, "utf8"), source);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("production parameter wiring preserves canonical sources and the addressable group in both maps", () => {
   const root = mkdtempSync(path.join(tmpdir(), "studio-rds-parameter-wiring-"));
   try {
@@ -104,6 +135,9 @@ test("production parameter wiring preserves canonical sources and the addressabl
     assert.equal(links[1]!.source?.file, "cdk-app/.env.prod");
     assert.doesNotMatch(JSON.stringify(links), /fixture-value/);
     assert.equal(dev.edges.some(edge => edge.relation === "databaseSetting"), false);
+    const stale = withDeploymentInputs(root, { ...prod, stale: true }, { dev, prod });
+    assert.equal(stale.resources.filter(resource => resource.id === group).length, 1);
+    assert.equal(stale.resources.filter(resource => resource.id === `${group}.instanceClass`).length, 1);
 
     for (const model of [dev, prod]) {
       const scene = buildScene(model, { layoutModels: [dev, prod] });

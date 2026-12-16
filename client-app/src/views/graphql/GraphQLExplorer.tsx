@@ -6,6 +6,7 @@ import { graphqlWorkspaceApi } from "../../graphql-workspace-api";
 import { Compass, Play, RefreshCw } from "lucide-react";
 import type { ChainStatus } from "../../graphql-chain";
 import { Button } from "../../ui/Button";
+import { cx } from "../../ui/classes";
 import { Select, Textarea, TextInput } from "../../ui/FormControls";
 import { Notice } from "../../ui/Surface";
 import { documentProseClasses, documentSupportClasses, documentCardTitleClasses } from "../DocumentUI";
@@ -81,11 +82,16 @@ export function GraphQLExplorer({ client, repositoryRoot, visible, prepared }: {
     <section aria-label="Local API connection" className={workbenchCardClasses}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <WorkbenchStatusHeading subject="Local GraphQL API" tone={connection.status.tone === "accept" ? "accept" : connection.status.tone === "caution" ? "caution" : "neutral"} status={<><ChainStatusIcon shape={connection.status.shape} tone={connection.status.tone} size={16} />{connection.status.label}</>} />
-        <Button type="button" variant="quiet" disabled={runtime.isFetching} aria-busy={runtime.isFetching} onClick={() => void runtime.refetch()}><RefreshCw size={14} aria-hidden />{runtime.isFetching ? "Checking runtime…" : "Check runtime"}</Button>
+        <Button type="button" variant="quiet" disabled={runtime.isFetching} aria-busy={runtime.isFetching} onClick={() => void runtime.refetch()}><RefreshCw size={14} aria-hidden />
+          <span className="grid">
+            <span aria-hidden={runtime.isFetching} className={cx("col-start-1 row-start-1", runtime.isFetching && "invisible")}>Check runtime</span>
+            <span aria-hidden={!runtime.isFetching} className={cx("col-start-1 row-start-1", !runtime.isFetching && "invisible")}>Checking runtime…</span>
+          </span>
+        </Button>
       </div>
       <div className="grid gap-1">
-        <p className={documentProseClasses}>{connection.message}</p>
-        {runtime.data?.endpoint ? <p className="m-0 font-mono text-caption text-graphite wrap-anywhere">{runtime.data.endpoint}</p> : null}
+        <p className={cx(documentProseClasses, "min-h-[2lh] vp-560:min-h-16")}>{connection.message}</p>
+        <p aria-hidden={!runtime.data?.endpoint || undefined} className="m-0 min-h-lh font-mono text-caption text-graphite wrap-anywhere">{runtime.data?.endpoint}</p>
       </div>
       <div className="grid gap-1 border-t border-rule pt-3">
         <div className="flex flex-wrap items-end gap-2"><label className="grid min-w-0 flex-[1_1_320px] gap-1 text-label" htmlFor="graphql-explorer-token">Cognito ID token<TextInput id="graphql-explorer-token" type="password" value={idToken} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={20000} disabled={pending === "running"} onChange={event => { setIdToken(event.target.value); setConfirmation("unconfirmed"); }} aria-describedby="graphql-explorer-token-help" /></label><Button type="button" disabled={!idToken || pending === "running"} onClick={() => { setIdToken(""); setConfirmation("unconfirmed"); }}>Clear token</Button></div>

@@ -1,10 +1,12 @@
 import assert from "./support/assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { AgentTaskClient } from "../server/agent-runtime/client";
+import { AgentTaskStore } from "../server/agent-runtime/store";
 import { startAgentHost } from "../server/agent-runtime/host";
 import { agentEndpoint, callAgentHost, type AgentHostInfo } from "../server/agent-runtime/ipc";
 import { readAgentRuntimeUpgrade } from "../server/agent-runtime/runtime-upgrade";
@@ -49,12 +51,52 @@ test("client starts an owned host and recovers a stopped ready host from its ret
   assert.deepEqual(await client.list(), { tasks: [] });
 });
 
-test("a closed task observer cannot acquire new runtime state", t => {
+test("reading Coding history from GraphQL keeps a fresh project passive and a stopped host stopped", async t => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "studio-passive-history-")));
+  const root = path.join(directory, "project"), other = path.join(directory, "other"), state = path.join(directory, "state");
+  mkdirSync(root); mkdirSync(other);
+  const client = new AgentTaskClient(root, state), otherClient = new AgentTaskClient(other, state);
+  t.after(() => { client.close(); otherClient.close(); rmSync(directory, { recursive: true, force: true }); });
+  assert.deepEqual(await client.list(), { tasks: [] });
+  assert.equal(existsSync(state), false);
+  const store = new AgentTaskStore(state, root);
+  const task = store.accept({ requestKey: randomUUID(), provider: "codex", prompt: "Review the local handler" });
+  store.close();
+  assert.deepEqual((await client.list()).tasks.map(item => [item.id, item.status]), [[task.id, "queued"]]);
+  assert.equal(existsSync(path.join(state, "releases")), false);
+  await assert.rejects(otherClient.list(), /another checkout/);
+  await client.recovery();
+  assert.equal(existsSync(path.join(state, "releases")), false);
+});
+
+test("a busy host still exposes the committed task and its bounded event cursor", async t => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "studio-busy-history-")));
+  const root = path.join(directory, "project"), state = path.join(directory, "state");
+  mkdirSync(root);
+  const client = new AgentTaskClient(root, state), store = new AgentTaskStore(state, root);
+  const task = store.accept({ requestKey: randomUUID(), provider: "codex", prompt: "Check the prepared workspace" });
+  const prepared = store.transition(task.id, "preparing", "Copying dependencies");
+  const server = createServer(() => {}); // A preparing host has accepted the request but cannot answer yet.
+  t.after(async () => {
+    client.close(); server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    store.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  await new Promise<void>(resolve => server.listen(agentEndpoint(root, state), resolve));
+  const [detail, page] = await Promise.all([client.get(task.id), client.events(task.id, task.lastSeq)]);
+  assert.deepEqual(detail, prepared);
+  assert.deepEqual(page, store.events(task.id, task.lastSeq));
+  assert.equal(existsSync(path.join(state, "releases")), false);
+});
+
+test("a closed task observer cannot acquire new runtime state", async t => {
   const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "studio-client-closed-")));
   const root = path.join(directory, "project"), state = path.join(directory, "state"); mkdirSync(root);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const client = new AgentTaskClient(root, state);
   client.close(); client.close();
+  await assert.rejects(client.list(), /observer is closed/);
+  await assert.rejects(client.recovery(), /observer is closed/);
   assert.throws(() => client.runtimeUpgrade(), /observer is closed/);
   assert.equal(existsSync(state), false);
 });

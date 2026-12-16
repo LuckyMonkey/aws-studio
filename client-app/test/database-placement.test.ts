@@ -1,6 +1,6 @@
 import { copyStudioTestProject, sourceFixtureCheckpoint } from "./support/source-fixture";
 import assert from "./support/assert";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { SnapshotBuilder } from "../server/snapshot";
@@ -37,7 +37,10 @@ test("database placement coordinates all consumers, preserves database contracts
   const consumers = databaseConsumers(Object.values(baseline.models), database.id);
   assert.ok(consumers.length > 0);
   const compose = readFileSync(path.join(fixture, "docker-compose.yml"), "utf8");
-  const native = readFileSync(path.join(fixture, "cdk-app/lib/app/rds-stack.ts"), "utf8");
+  const authoredStack = path.join(fixture, "cdk-app/lib/app/rds-stack.ts");
+  const writer = existsSync(authoredStack) ? authoredStack : path.join(fixture, "node_modules/aws-studio/cdk/rds-stack.ts");
+  const nativeFiles = [writer, path.join(fixture, "cdk-app/lib/application.ts")];
+  const native = nativeFiles.map(file => readFileSync(file));
   const databaseFile = path.join(fixture, "framework-config/databases/application.ts");
   const sourceBeforePlan = readFileSync(databaseFile);
   const plan = await edits.planBatch([relocation()], baseline.revision);
@@ -65,7 +68,7 @@ test("database placement coordinates all consumers, preserves database contracts
   }
   assert.deepEqual(state().snapshot.models.dev.localServices, baseline.models.dev.localServices);
   assert.equal(readFileSync(path.join(fixture, "docker-compose.yml"), "utf8"), compose);
-  assert.equal(readFileSync(path.join(fixture, "cdk-app/lib/app/rds-stack.ts"), "utf8"), native);
+  assert.deepEqual(nativeFiles.map(file => readFileSync(file)), native);
   await restoreSource();
   for (const [file, text] of originals) assert.equal(readFileSync(path.join(fixture, file), "utf8"), text);
   await restoreSource();

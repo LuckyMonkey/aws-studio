@@ -152,7 +152,7 @@ for (const gateway of [
   const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
   if (gateway.category === "http") {
     await inspector.locator("summary").filter({ hasText: /^Settings$/ }).click();
-    await expect(inspector.getByRole("button", { name: "cognito.userPool", exact: true })).toBeVisible();
+    await expect(inspector.getByRole("button", { name: "Inspect cognito.userPool", exact: true })).toBeVisible();
   }
   await inspector.locator("summary").filter({ hasText: /^Routes/ }).click();
   const remove = inspector.getByRole("button", { name: `Remove route ${gateway.label}`, exact: true });
@@ -227,7 +227,8 @@ for (const gateway of [
   await expect(authorizer).toHaveAttribute("aria-checked", "true");
   await authorizer.click();
   await expect(authorizer).toHaveAttribute("aria-checked", "false");
-  await expect(inspector.getByRole("button", { name: gateway.link, exact: true })).toBeVisible();
+  // The authorizer resource stays reachable as an Inspect action while authorization is off.
+  await expect(inspector.getByRole("button", { name: `Inspect ${gateway.link}`, exact: true })).toBeVisible();
   const selection = gateway.id.startsWith("gateway:http")
     ? { kind: "gatewayCognito", gateway: gateway.id, selection: { userPoolId: fallbackPool, userPoolClientId: fallbackClient } }
     : { kind: "gatewayLambdaAuthorizer", gateway: gateway.id, authorizer: fallbackLambda };

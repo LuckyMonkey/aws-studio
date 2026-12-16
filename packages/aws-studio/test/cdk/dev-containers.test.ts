@@ -103,6 +103,23 @@ test("preparation diagnostics preserve occupied storage and never expose provide
   assert.equal(databaseStartupProblem(JSON.stringify({ kind: "result", commandId: "db.prepare-local", envelope: { ok: true } })), undefined);
 });
 
+test("database preflight identifies a failed image build before container logs exist", () => {
+  for (const [upFailure, message] of [
+    ["W: GPG error: At least one invalid signature was encountered.\nfailed to solve: apt-get update", /signature verification failed during Prepare local database/],
+    ["failed to solve: no space left on device", /storage ran out during Prepare local database/],
+  ] as const) {
+    const docker = engine({ services: [], upFailure });
+    try {
+      const result = docker.dev("--prepare-database", "--skip-generation", "--profile", "developer");
+      assert.equal(result.status, 1);
+      const summary = result.output.trim().split("\n").at(-1)!;
+      assert.match(summary, message);
+      assert.match(summary, /docker system df.*docker builder prune/);
+      assert.ok(!docker.calls().some((call: any) => call.args[1] === "logs"));
+    } finally { docker.dispose(); }
+  }
+});
+
 test("database preflight waits for preparation before any application services start", () => {
   for (const exitCode of [0, 4]) {
     const docker = engine({ services: [{ name: "postgres" }, { name: "prisma-verify", oneShot: true, exitCode }, { name: "api" }], logs: {

@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -111,7 +112,7 @@ export function ConfiguredResourcePicker({
       >
         <div className="relative flex items-center gap-2" data-slot="endpoint-search">
           <Search
-            size={15}
+            size={iconSize.control}
             aria-hidden
             className="pointer-events-none absolute left-2.5 text-graphite"
           />
@@ -242,7 +243,7 @@ export function ConfiguredResourcePicker({
                     aria-hidden
                     data-slot="endpoint-option-mark"
                   >
-                    {option.browseOnly ? <ChevronRight size={15} className={open ? "rotate-90" : undefined} /> : <ArrowRight size={15} />}
+                    {option.browseOnly ? <ChevronRight size={iconSize.control} className={open ? "rotate-90" : undefined} /> : <ArrowRight size={iconSize.control} />}
                   </span>
                 ) : null}
               </button>

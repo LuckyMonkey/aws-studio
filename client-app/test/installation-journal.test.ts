@@ -9,7 +9,7 @@ import { requireRestrictedSourceEvaluation, withSourceWriteSync } from "aws-stud
 import { activateInstallation, restoreInstallation, stageInstallation } from "../server/edits/installation-journal";
 import { resolveStudioProject, resolveStudioProjectRoot } from "../server/project";
 import { recoverInterruptedProjectUpgrades, SourceJournal } from "../server/edits/journal";
-import { archiveTrackingChange, prepareProjectDependencies, type ProjectUpgrade } from "../server/project-upgrade";
+import { archiveTrackingChange, prepareProjectDependencies, reviewedDeploymentInputPaths, statefulUpgradeImpact, type ProjectUpgrade } from "../server/project-upgrade";
 
 const archive = "vendor/aws-studio-2.1.0.tgz";
 const previousArchive = "vendor/aws-studio-2.0.0.tgz";
@@ -43,6 +43,23 @@ function plan(root: string, candidate: string) {
 }
 const contents = (root: string, name: string) => readFileSync(path.join(root, name), "utf8");
 const change = (root: string) => ({ file: path.join(root, framework), before: "before", after: "after" });
+
+test("upgrade review keeps production infrastructure unverified and binds repository-local named inputs", () => fixture((root, candidate) => {
+  assert.deepEqual(statefulUpgradeImpact(root, candidate), { status: "unverified", reason: "no-production-target" });
+  const cdk = path.join(root, "cdk-app");
+  mkdirSync(cdk);
+  const configure = (target: Record<string, unknown>) => writeFileSync(path.join(cdk, "cdk.json"), JSON.stringify({ context: {
+    "framework:app": "fixture", "framework:appId": "ad3d5e8d-8068-43e3-b060-09896f2bf139",
+    "framework:targets": { prod: target },
+  } }));
+  configure({ account: "111111111111", inputs: "cdk-app/.env.production" });
+  assert.deepEqual(statefulUpgradeImpact(root, candidate), { status: "unverified", reason: "target-configuration" });
+  configure({ account: "111111111111", region: "us-east-1", inputs: "cdk-app/.env.production" });
+  assert.deepEqual(statefulUpgradeImpact(root, candidate), { status: "unverified", reason: "exact-target-comparison-required" });
+  assert.deepEqual(reviewedDeploymentInputPaths(root), ["cdk-app/.env.dev", "cdk-app/.env.prod", "cdk-app/.env.production", "cdk-app/cdk.context.json"]);
+  configure({ account: "111111111111", region: "us-east-1", inputs: "../outside.env" });
+  assert.deepEqual(reviewedDeploymentInputPaths(root), ["cdk-app/.env.dev", "cdk-app/.env.prod", "cdk-app/cdk.context.json"]);
+}));
 
 test("the next vendored release inherits the exact Git exception without unignoring other tarballs", () => fixture((root, candidate) => {
   const ignore = path.join(candidate, ".gitignore");

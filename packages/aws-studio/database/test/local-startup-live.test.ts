@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { testProjectRoot } from "../../../../scripts/test-project";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -151,7 +152,7 @@ test("fresh local storage boots once and retained or incompatible storage stays 
       assert.equal(first.ok, true, JSON.stringify(first));
       assert.equal(first.status, "initialized");
       assert.equal(first.exitCode, 0);
-      const { getDatabase, disconnectDatabase } = await import("../src/index.js");
+      const { getDatabase, disconnectDatabase } = await import(pathToFileURL(path.join(root, "packages/database/src/index.ts")).href);
       try {
         const db = getDatabase({ connectionString: connection });
         const user = await db.users.create({ cognitoSub: "startup-fixture-sub", email: "startup@example.invalid", firstName: "Startup", lastName: "Fixture" });

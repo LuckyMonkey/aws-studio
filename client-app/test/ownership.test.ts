@@ -247,9 +247,9 @@ test("stack source is refused when its stack is platform maintained or unresolve
         ["cognitoNamed", { stack: { className: "HttpApiGatewayStack", location: { file: "cdk-app/lib/app/http-api-gateway-stack.ts" }, members: [] } }],
         ["extra", { stack: { className: "ProjectStack", location: { file: "cdk-app/lib/app/frontend-website-s3-stack.ts" }, members: [] } }],
       ]),
-      exportStacks: [
-        { className: "ExportOnlyStack", location: { file: "node_modules/aws-studio/cdk/export-only-stack.ts" } },
-        { className: "FrontendWebsiteS3Stack", location: { file: "cdk-app/lib/app/frontend-website-s3-stack.ts" } },
+      stackSources: [
+        { className: "ExportOnlyStack", location: { file: "node_modules/aws-studio/cdk/export-only-stack.ts" }, outputs: [] },
+        { className: "FrontendWebsiteS3Stack", location: { file: "cdk-app/lib/app/frontend-website-s3-stack.ts" }, outputs: [] },
       ],
     },
   } as unknown as StudioState;

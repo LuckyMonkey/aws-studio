@@ -1,6 +1,7 @@
 import { drawnAs } from "../src/drawn-as";
 import { CDK_ENVIRONMENT_ID } from "../shared/deployment-inputs";
 import { gatewaysOf } from "../shared/gateways";
+import { ownershipOf } from "../shared/framework-management";
 import assert from "./support/assert";
 import { createSnapshotFixture } from "./support/source-fixture";
 import path from "node:path";
@@ -15,7 +16,7 @@ import { acceptCards, distanceToPolyline, insidePolygon, pickEntity, pickIsland,
 import { buildIconShape, ICON_BADGE, NODE_SPACING } from "../src/scene/shapes";
 import { backgroundGrid } from "../src/scene/grid";
 import { islandFrame } from "../src/scene/frame";
-import { API_EDGE_COLOR, BAND_TRIM, COMPUTE_EDGE_COLOR, contrastRatio, DECK, EDGE_COLORS, GRAPHITE, GUARD_EDGE_COLOR, hexRgb, ICON_TINT, ISLAND_TRIM, LIGHT_TRIM_CONTRAST, LIGHT_WIRE_CONTRAST, MAP_LOOK, READ_EDGE_COLOR, ROLE_BADGE, ROLE_BADGE_PLATE, trimColor } from "../src/scene/look";
+import { accent, API_EDGE_COLOR, BAND_TRIM, COMPUTE_EDGE_COLOR, contrastRatio, DECK, EDGE_COLORS, GRAPHITE, GUARD_EDGE_COLOR, hexRgb, ICON_TINT, ISLAND_TRIM, LIGHT_TRIM_CONTRAST, LIGHT_WIRE_CONTRAST, MAP_LOOK, READ_EDGE_COLOR, ROLE_BADGE, ROLE_BADGE_PLATE, trimColor } from "../src/scene/look";
 import { behind, islandDrawOrder, islandSlabs, polygonArea, type IslandSlab } from "../src/scene/slabs";
 import { carriesOwnTile, ICONS } from "../src/icons";
 import { endpointServiceDetails } from "../src/endpoint-services";
@@ -978,7 +979,7 @@ test("the application database stands once and its stack and local implementatio
     assert.equal(database.island, "island:vpc:application");
     assert.equal(database.band, "band:vpc:application:isolated");
     assert.equal(database.icon, "database");
-    assert.equal(database.roleIcon, "managed");
+    assert.equal(database.roleIcon, ownershipOf(model, database.id).managedBy === "framework" ? "managed" : undefined);
     assert.equal(database.entity, "database");
     assert.equal(database.label, "Application database");
     assert.match(database.presenceText, model.mode === "dev" ? /Docker Compose/ : /Amazon RDS/);
@@ -1258,8 +1259,10 @@ test("both views draw the same connections; the other environment's own are mark
   const ids = (scene: Scene) => scene.edges.map((edge) => edge.id).sort();
   assert.deepEqual(ids(dev), ids(prod), "switching the view never makes a connection appear or vanish");
   const marked = (scene: Scene) => scene.edges.filter((edge) => edge.otherLens && edge.edge.relation !== "supplies").map((edge) => `${edge.otherLens}: ${edge.edge.from} -> ${edge.edge.to}`).sort();
+  const storageInput = snapshot.models.prod.managedDatabase?.settingsInputs?.allocatedStorage ?? "framework:database.allocatedStorage";
   assert.deepEqual(marked(dev), [
     "prod: framework-stack:FrontendWebsiteS3Stack -> client-envfile",
+    `prod: ${storageInput} -> database:application`,
   ]);
   // The client group's three development-only mappings share one arc from the group.
   assert.deepEqual(marked(prod), [
@@ -1571,8 +1574,20 @@ test("the map has a look per theme: dark is graphite unchanged, light keeps wire
     assert.ok(contrastRatio([r * 0.95 + shadeR * 0.05, g * 0.95 + shadeG * 0.05, b * 0.95 + shadeB * 0.05], [shadeR, shadeG, shadeB]) >= 3,
       `${color} keeps a 3:1 selected stroke near the edge of the light ground`);
   }
-  assert.deepEqual(light.wire.ink(ICON_TINT.workflow), hexRgb(ICON_TINT.workflow), "a colour that already holds is unchanged");
+  // Deepening keeps a colour that already holds, and darkens the rest only as far as legibility needs.
+  const holding = "#4b2ca0";
+  assert.ok(contrastRatio(hexRgb(holding), ground) >= LIGHT_WIRE_CONTRAST);
+  assert.deepEqual(light.wire.ink(holding), hexRgb(holding), "a colour that already holds is unchanged");
+  for (const color of wires) {
+    const ink = light.wire.ink(color);
+    if (ink.join() !== hexRgb(color).join()) assert.ok(contrastRatio(ink, ground) < LIGHT_WIRE_CONTRAST + 0.5, `${color} is deepened no further than it needs`);
+  }
   for (const trim of trims) assert.ok(contrastRatio(light.trimLine(trim), light.slab.top.dark) >= LIGHT_TRIM_CONTRAST);
+  // Light paints each trim as its hue's accent, one weight for every family, and no declared trim needs deepening past it.
+  for (const trim of trims) assert.deepEqual(light.trimLine(trim), accent(trim), `${trim.join()} is drawn as its accent`);
+  assert.deepEqual(accent(hexRgb("#01A88D")), hexRgb("#01A88D"), "a hue already at the accent's weight is unchanged");
+  const violet = hexRgb(ISLAND_TRIM["island:apis"]!);
+  assert.ok(contrastRatio(accent(violet), light.slab.top.dark) < contrastRatio(violet, light.slab.top.dark), "a heavy, saturated hue is softened");
   // Names are text: 4.5:1 on their plates, in both themes.
   for (const look of Object.values(MAP_LOOK)) {
     const plate = hexRgb(look.caption.plate);
@@ -1592,15 +1607,22 @@ test("an event badge is a black bolt on yellow, and every other role badge keeps
   assert.equal(event.artwork, "eventBadge");
   const bolt = readFileSync(path.join(repositoryRoot, "client-app/public/icons", `${ICONS.eventBadge[0]}.svg`), "utf8");
   assert.ok(!/#d9e6f2/i.test(bolt) && /stroke="#0b0f14"/.test(bolt), "the bolt on yellow is dark ink");
-  // The WebSocket badge is the "Not created in application.ts" badge's construction in blue: the dark plate, a blue glyph, a blue border.
+  // The WebSocket badge is a solid blue tile with white full-duplex arrows, framed in its own blue.
   assert.deepEqual(Object.keys(ROLE_BADGE).sort(), ["event", "webSocket"]);
   const blue = ICON_TINT.webSocket;
-  assert.deepEqual(ROLE_BADGE.webSocket, { fill: ROLE_BADGE_PLATE, artwork: "webSocketBadge" }, "the WebSocket badge keeps the plate, with its own blue artwork");
+  assert.deepEqual(ROLE_BADGE.webSocket, { fill: blue, artwork: "webSocketBadge" }, "the WebSocket badge is its own blue tile");
+  assert.notEqual(blue, ROLE_BADGE_PLATE);
   assert.equal(ICON_TINT.webSocketBadge, blue);
   const glyph = readFileSync(path.join(repositoryRoot, "client-app/public/icons", `${ICONS.webSocketBadge[0]}.svg`), "utf8");
-  assert.ok(glyph.includes(`stroke="${blue}"`), "the glyph is drawn in the badge's own blue");
+  assert.ok(/stroke="#ffffff"/i.test(glyph), "the arrows are white on the blue tile");
   const unattached = readFileSync(path.join(repositoryRoot, "client-app/public/icons", `${ICONS.unattached[0]}.svg`), "utf8");
-  assert.equal(glyph.replace(blue, ""), unattached.replace(ICON_TINT.unattached, ""), "the same glyph as the unattached badge, recoloured");
+  const shape = (svg: string) => svg.match(/ d="([^"]+)"/g)?.join("");
+  assert.notEqual(shape(glyph), shape(unattached), "a WebSocket never wears the \"Not created\" unplug");
+  // Legible where it stands: white arrows on the tile, and the tile on a light slab, both WCAG 4:1 or better.
+  const relative = (hexColor: string) => { const [r, g, b] = [1, 3, 5].map((at) => parseInt(hexColor.slice(at, at + 2), 16) / 255).map((c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+  const contrast = (a: string, b: string) => { const [x, y] = [relative(a), relative(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  assert.ok(contrast("#ffffff", blue) >= 4.5, "the arrows read on the tile");
+  assert.ok(contrast(blue, "#f5f4f3") >= 4, "the tile reads on a light slab");
   // Not the lock badge's steel, the dev environment's teal, or the agent badge's AgentCore green.
   for (const other of [ICON_TINT.managed, "#2fb3bc", ICON_TINT.agent]) assert.notEqual(blue.toLowerCase(), other.toLowerCase());
   assert.equal(ROLE_BADGE.agent, undefined, "the agent badge keeps the plate");

@@ -15,6 +15,7 @@ related:
 
 AWS Studio is a local, source-linked editor and architecture viewer for this AWS application framework. TypeScript declarations drive CDK, local execution, generated contracts, and Studio's graph. Source remains authoritative; reviewed Studio edits write source.
 
+Start with the [quick start](../../QUICKSTART.md) for project creation and first launch.
 For first-time orientation, read the [product and architecture overview](../AWS-STUDIO.md).
 The [documentation index](../README.md) lists the current guides and design references.
 For an engineering task, read this router, **one first page**, then only its relevant dependency links. Verify critical symbols against current source. [Architecture map](ARCHITECTURE-MAP.md) explains the connections; [repository map](REPOSITORY-MAP.md) locates owners.

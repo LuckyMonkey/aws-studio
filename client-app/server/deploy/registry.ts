@@ -109,6 +109,16 @@ function target(context: OperationContext, name: string): RepositoryTarget {
   return found;
 }
 
+export function assertPrivateDeployTarget(
+  declared: RepositoryTarget,
+  scope: { readonly account?: string; readonly region?: string; readonly mode: DeployMode },
+): void {
+  if (!declared.appId || !declared.stage || !declared.account || !declared.region
+    || declared.account !== scope.account || declared.region !== scope.region || declared.mode !== scope.mode) {
+    throw new OperationError(409, "Select this project's declared AWS target with its exact account, region, and mode.");
+  }
+}
+
 const cdkContext = (name: string, deployMode: DeployMode) => ["-c", `deployment=${name}`, "-c", `prodDeployment=${deployMode === "prod"}`];
 const awsArguments = (profileName: string, regionName: string | undefined) => ["--profile", profileName, ...(regionName ? ["--region", regionName] : [])];
 
@@ -159,13 +169,17 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
   async "deploy-plan"(context, params) {
     const name = deploymentName(params);
     const declared = target(context, name);
-    const credentials = await profile(context, params);
     const regionName = region(params) ?? declared.region;
     const review = text(params, "review") ?? (declared.mode === "prod" ? "change-set" : "template");
     if (review !== undefined && review !== "template" && review !== "change-set") throw new OperationError(400, "A review is template or change-set.");
     const createSecrets = flag(params, "createSecrets");
     const autoApply = flag(params, "autoApply");
     if (autoApply && declared.mode !== "dev") throw new OperationError(400, "Production is applied only after its review.");
+    if (autoApply || createSecrets || review === "change-set") {
+      assertPrivateDeployTarget(declared, { account: declared.account, region: regionName, mode: declared.mode });
+      if (autoApply) throw new OperationError(409, "Apply the separately saved and reviewed deployment plan.");
+    }
+    const credentials = await profile(context, params);
     const key = context.plans.allocate(name);
     const directory = context.plans.path(key);
     const env = studioEnvironment(context.env, { profile: credentials.name });
@@ -231,7 +245,16 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     const plan = context.plans.read(key);
     if (!plan) throw new OperationError(404, "That plan no longer exists. Plan again.");
     const name = plan.identity.deployment;
-    const credentials = await profile(context, { ...params, profile: text(params, "profile") ?? plan.profile });
+    const requestedProfile = text(params, "profile");
+    assertPrivateDeployTarget(target(context, name), plan.identity);
+    if (!requestedProfile || plan.profile !== requestedProfile || !plan.synthesis?.current) {
+      throw new OperationError(409, "Review the current project sources with the selected profile before applying.");
+    }
+    if (plan.identity.mode === "prod" && (plan.review !== "change-set" || plan.stacks.some(stack =>
+      stack.changes.some(change => change.action === "remove" || change.action === "modify" && change.replacement !== "False")))) {
+      throw new OperationError(409, "Production requires a reviewed change set without removals or replacements.");
+    }
+    const credentials = await profile(context, { ...params, profile: requestedProfile ?? plan.profile });
     if (credentials.name !== plan.profile) throw new OperationError(409, "The selected AWS profile differs from this plan's reviewed connection. Plan again with the selected connection.");
     if (plan.result) throw new OperationError(409, "This plan was already applied. Plan again for further changes.");
     if (plan.expired) throw new OperationError(409, `This plan expired at ${plan.expiresAt}. Plan again.`);
@@ -271,8 +294,11 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     const completed = context.plans.read(key);
     const plan = completed ?? context.plans.unfinished(key);
     if (!plan) throw new OperationError(404, "That plan no longer exists.");
-    const credentials = await profile(context, { ...params, profile: text(params, "profile") ?? plan.profile });
+    const selectedProfile = text(params, "profile") ?? plan.profile;
     const name = plan.identity.deployment;
+    assertPrivateDeployTarget(target(context, name), plan.identity);
+    if (!selectedProfile || selectedProfile !== plan.profile) throw new OperationError(409, "Choose the profile used to review this deployment plan.");
+    const credentials = await profile(context, { ...params, profile: selectedProfile });
     // A template review prepares no AWS change sets. Keep unknown/interrupted
     // preparation conservative, including older accepted operation records.
     const discardCloud = !(completed?.review === "template" && completed.stacks.every(stack => !stack.changeSet));
@@ -291,18 +317,26 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
   async destroy(context, params) {
     const name = deploymentName(params);
     const deployMode = mode(params);
-    const credentials = await profile(context, params);
+    const declared = target(context, name);
+    const requestedProfile = text(params, "profile");
     const regionName = region(params);
     const confirm = text(params, "confirm");
     if (confirm !== name) throw new OperationError(428, `Type ${name} to delete it.`);
     const review = text(params, "review");
     if (!review) throw new OperationError(428, "Review the exact deployed stack set before deleting it.");
     const reviewed = context.teardowns.read(review);
-    if (regionName && regionName !== reviewed.region) throw new OperationError(409, "The selected region differs from the reviewed deletion.");
-    if (reviewed.deployment !== name || reviewed.mode !== deployMode || !reviewed.digest || !reviewed.expiresAt || Date.parse(reviewed.expiresAt) < Date.now()) throw new OperationError(409, "This deletion review expired or names another destination. Review deletion again.");
+    if (!requestedProfile || !regionName || !declared.account || !declared.appId || !declared.stage
+      || declared.region !== regionName || declared.mode !== deployMode
+      || reviewed.account !== declared.account || reviewed.region !== regionName
+      || reviewed.scope?.root !== context.root || reviewed.scope?.profile !== requestedProfile
+      || reviewed.scope?.appId !== declared.appId || reviewed.scope?.stage !== declared.stage) {
+      throw new OperationError(409, "Teardown requires a current review for this project's exact profile, account, region, and target.");
+    }
+    if (reviewed.deployment !== name || reviewed.mode !== deployMode || !reviewed.digest || !reviewed.expiresAt || !(Date.parse(reviewed.expiresAt) >= Date.now())) throw new OperationError(409, "This deletion review expired or names another destination. Review deletion again.");
     if (reviewed.blockers?.length) throw new OperationError(409, reviewed.blockers.join("; "));
     const retainFailed = flag(params, "retainFailed");
     if (retainFailed !== Boolean(reviewed.policy?.retainFailed)) throw new OperationError(409, "Retained-resource policy changed. Review deletion again.");
+    const credentials = await profile(context, params);
     let stopFollowing: (() => void) | undefined;
     return {
       kind: "destroy", title: `Delete ${name}`, params: { deployment: name, mode: deployMode, profile: credentials.name, ...(retainFailed ? { retainFailed } : {}) },

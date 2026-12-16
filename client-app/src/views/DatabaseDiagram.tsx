@@ -1,7 +1,10 @@
+import { iconSize } from "../ui/iconSizes";
 import { workbenchNoticeClasses } from "./WorkbenchUI";
 import { cx } from "../ui/classes";
 import { buttonClasses } from "../ui/Button";
 import { iconButtonClasses } from "../ui/IconButton";
+import { wrapPopoverTab } from "../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../ui/Surface";
 import { Info, Lock, Minus, Plus, Scan, Search, Table2, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DeclaredSchema, SchemaRelation, SchemaRelationAccess, SchemaTable } from "../../shared/database";
@@ -164,7 +167,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
       >
         <div
           data-ui="schema-search"
-          className="flex min-w-0 max-w-full flex-[1_1_120px] items-center gap-2 rounded-md border border-[light-dark(var(--field-rule),var(--rule-strong))] bg-[light-dark(var(--field),var(--sheet))] px-2 focus-within:outline-2 focus-within:outline-prod focus-within:outline-offset-2"
+          className="flex min-w-0 max-w-full flex-[1_1_120px] items-center gap-2 rounded-md border border-[light-dark(var(--field-rule),var(--rule-strong))] bg-field-flush px-2 focus-within:outline-2 focus-within:outline-focus focus-within:outline-offset-2"
         >
           <Search size={14} className="flex-none" aria-hidden />
           <input
@@ -193,7 +196,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                 search.current?.focus();
               }}
             >
-              <X size={13} />
+              <X size={iconSize.label} />
             </button>
           ) : null}
         </div>
@@ -254,7 +257,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
       ) : null}
       <div
         data-ui="schema-viewport"
-        className={cx("relative min-h-[160px] flex-1 touch-none overflow-clip overscroll-contain border-0 bg-[radial-gradient(circle,var(--rule)_1px,transparent_1px)] bg-paper bg-size-[20px_20px] select-none focus-visible:-outline-offset-[3px] [--schema-edge:light-dark(#78879b,color-mix(in_oklab,var(--graphite)_45%,transparent))]", panning ? "cursor-grabbing" : "cursor-grab")}
+        className={cx("relative min-h-[160px] flex-1 touch-none overflow-clip overscroll-contain border-0 bg-[radial-gradient(circle,var(--rule)_1px,transparent_1px)] bg-paper bg-size-[20px_20px] select-none focus-visible:-outline-offset-[3px] [--schema-edge:light-dark(#80858d,color-mix(in_oklab,var(--graphite)_45%,transparent))]", panning ? "cursor-grabbing" : "cursor-grab")}
         style={{ backgroundPosition: `${camera.x}px ${camera.y}px` }}
         ref={viewport}
         tabIndex={0}
@@ -283,9 +286,9 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                   className="pointer-events-none absolute rounded-xl border border-rule bg-[light-dark(var(--wash),color-mix(in_oklab,var(--sheet)_25%,transparent))]"
                   style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
                 >
-                  <p className="m-0 flex h-[48px] items-center gap-3 px-[48px] text-[18px] text-graphite">
+                  <p className="m-0 flex h-[48px] items-center gap-3 px-[48px] text-step1 text-graphite">
                     <strong className="min-w-0 truncate font-semibold" title={group.title}>{group.title}</strong>
-                    <span className="shrink-0 text-[14px]">{group.tables.length} {group.tables.length === 1 ? "table" : "related tables"}</span>
+                    <span className="shrink-0 text-body">{group.tables.length} {group.tables.length === 1 ? "table" : "related tables"}</span>
                   </p>
                 </div>
               ))}
@@ -369,12 +372,12 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                 <article
                   key={table.id}
                   data-ui="schema-table"
-                  className={`absolute overflow-hidden rounded-lg border bg-sheet ${table.id === selected?.id || (relation && [relation.from, relation.to].includes(table.id)) ? "border-dev shadow-[0_0_0_2px_color-mix(in_srgb,var(--dev)_22%,transparent)]" : "border-rule-strong shadow-[0_4px_14px_light-dark(#17233212,#0000000a)]"} ${!matches.has(table.id) || (focus && selected && selected.id !== table.id && !related.has(table.id)) ? "opacity-25" : focus && selected && selected.id !== table.id ? "opacity-60" : ""}`}
+                  className={`absolute overflow-hidden rounded-lg border bg-sheet ${table.id === selected?.id || (relation && [relation.from, relation.to].includes(table.id)) ? "border-dev shadow-[0_0_0_2px_color-mix(in_srgb,var(--dev)_22%,transparent)]" : "border-rule-strong shadow-[0_4px_14px_light-dark(#11182712,#0000000a)]"} ${!matches.has(table.id) || (focus && selected && selected.id !== table.id && !related.has(table.id)) ? "opacity-25" : focus && selected && selected.id !== table.id ? "opacity-60" : ""}`}
                   style={{ left: x, top: y, width: TABLE_WIDTH }}
                 >
                   <button
                     data-ui="schema-table-heading"
-                    className="flex h-[69px] w-full items-center justify-between rounded-none border-0 bg-wash px-4 py-3 text-left hover:bg-[light-dark(color-mix(in_srgb,var(--prod)_6%,var(--wash)),var(--wash))] focus-visible:shadow-[inset_0_0_0_2px_light-dark(var(--prod),transparent)] aria-pressed:bg-selected [&>svg]:flex-none"
+                    className="flex h-[69px] w-full items-center justify-between rounded-none border-0 bg-wash px-4 py-3 text-left hover:bg-[light-dark(var(--selected),var(--wash))] focus-visible:shadow-[inset_0_0_0_2px_light-dark(var(--focus),transparent)] aria-pressed:bg-selected [&>svg]:flex-none"
                     aria-label={`Select table ${table.table}`}
                     aria-description={table.rows?.sentence}
                     aria-pressed={selected?.id === table.id}
@@ -382,7 +385,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                     title={`${table.namespace}.${table.table}${table.rows ? `\n${table.rows.sentence}` : ""}`}
                   >
                     <span className="min-w-0">
-                      <strong className="mb-0.75 block truncate font-condensed text-[20px] font-semibold [line-height:normal]">
+                      <strong className="mb-0.75 block truncate font-condensed text-title-inspector font-semibold tracking-normal [line-height:normal]">
                         {table.model}
                       </strong>
                       <span data-ui="small" className="block truncate text-meta text-graphite">
@@ -391,8 +394,8 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                     </span>
                     {table.rows ? (
                       table.rows.exposed
-                        ? <UsersRound data-ui="schema-table-rows" size={17} className="flex-none text-dev" aria-hidden />
-                        : <Lock data-ui="schema-table-rows" size={17} className="flex-none text-faint" aria-hidden />
+                        ? <UsersRound data-ui="schema-table-rows" size={iconSize.title} className="flex-none text-dev" aria-hidden />
+                        : <Lock data-ui="schema-table-rows" size={iconSize.title} className="flex-none text-faint" aria-hidden />
                     ) : <Table2 size={18} className="flex-none" aria-hidden />}
                   </button>
                   {table.columns.map((column) => {
@@ -410,7 +413,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                     return (
                       <button
                         data-ui="schema-column"
-                        className={`flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-none border-0 border-t border-rule px-3 py-0 text-left hover:bg-wash focus-visible:shadow-[inset_0_0_0_2px_light-dark(var(--prod),transparent)] ${highlighted ? "bg-[light-dark(var(--selected),color-mix(in_srgb,var(--dev)_15%,var(--sheet)))]" : "bg-transparent"}`}
+                        className={`flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-none border-0 border-t border-rule px-3 py-0 text-left hover:bg-wash focus-visible:shadow-[inset_0_0_0_2px_light-dark(var(--focus),transparent)] ${highlighted ? "bg-[light-dark(var(--selected),color-mix(in_srgb,var(--dev)_15%,var(--sheet)))]" : "bg-transparent"}`}
                         key={column.name}
                         aria-label={`Locate ${table.model}.${column.name}${summary ? ` · ${summary}` : ""}`}
                         aria-keyshortcuts={openAccess ? "Control+. Meta+." : undefined}
@@ -429,7 +432,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                       >
                         <span
                           data-ui="schema-key"
-                          className="w-[31px] shrink-0 font-mono text-[9px] font-semibold text-dev [line-height:normal]"
+                          className="w-[31px] shrink-0 font-mono text-micro font-semibold text-dev [line-height:normal]"
                         >
                           {[
                             column.primaryKey ? "PK" : "",
@@ -444,7 +447,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                           {column.nullable ? "?" : ""}
                         </code>
                         {AccessIcon ? (
-                          <AccessIcon data-ui="schema-access" size={11} className={cx("shrink-0", ACCESS_TONES[column.access!])} aria-hidden />
+                          <AccessIcon data-ui="schema-access" size={iconSize.caption} className={cx("shrink-0", ACCESS_TONES[column.access!])} aria-hidden />
                         ) : null}
                         <span
                           data-ui="schema-type"
@@ -505,6 +508,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
         popover="auto"
         role="dialog"
         aria-label="Schema details"
+        onKeyDown={wrapPopoverTab}
         onToggle={(event) => {
           const open = event.newState === "open";
           setDetailsOpen(open);
@@ -512,10 +516,10 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
         }}
         style={{ ...detailsPosition, maxHeight: `calc(100dvh - ${detailsPosition.bottom + 12}px)` }}
         data-ui="workbench-entity-details"
-        className="fixed top-auto right-auto z-30 m-0 box-border w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-lg border border-rule-strong bg-sheet p-3 text-meta text-ink shadow-popover"
+        className={`${overlayRadiusClass} fixed top-auto right-auto z-30 m-0 box-border w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-rule-strong bg-sheet p-3 text-meta text-ink shadow-popover`}
       >
-        <header className="mb-2 flex items-center justify-between gap-2">
-          <strong>Schema details</strong>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <strong className={popoverTitleClasses}>Schema details</strong>
           <button
             className={iconButtonClasses({ variant: "quiet", size: "compact" })}
             aria-label="Close schema details"
@@ -523,7 +527,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
           >
             <X size={14} aria-hidden />
           </button>
-        </header>
+        </div>
         <p id={navigationId} className="my-1.5 text-caption text-graphite">
           Drag or scroll to pan. Use arrow keys to pan, +/− to zoom and 0 to fit.
           100% shows the complete schema. Tables are grouped by their foreign-key relationships.
@@ -607,7 +611,7 @@ export const DatabaseDiagram = memo(function DatabaseDiagram({
                       const AccessIcon = ACCESS_ICONS[rule.kind];
                       return (
                         <div key={`${rule.side}.${rule.field}`} className="mt-1 flex items-start gap-1.5">
-                          <AccessIcon size={13} className="mt-0.5 shrink-0 text-dev" aria-hidden />
+                          <AccessIcon size={iconSize.caption} className="mt-0.5 shrink-0 text-dev" aria-hidden />
                           <div className="min-w-0">
                             <button
                               data-ui="schema-relation-access"

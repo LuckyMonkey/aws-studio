@@ -35,20 +35,24 @@ export const LAUNCH_URL_PARAMS = {
  * is ignored rather than prefilled.
  */
 export function launchConnectionUrl(param: string, fallback: string | undefined): string {
-  const value = new URLSearchParams(window.location.search).get(param)?.trim();
+  const query = new URLSearchParams(window.location.search);
+  const value = query.get(param)?.trim();
+  if (value && isUnauthenticatedSocketUrl(value)) return value;
   if (value) {
-    try {
-      if (["ws:", "wss:"].includes(new URL(value).protocol)) return value;
-    } catch {
-      // Not a URL: use the fallback.
-    }
+    query.delete(param);
+    const search = query.size ? `?${query}` : "";
+    window.history.replaceState(window.history.state, "", window.location.pathname + search + window.location.hash);
   }
-  return fallback?.trim() ?? "";
+  const candidate = fallback?.trim() ?? "";
+  return isUnauthenticatedSocketUrl(candidate) ? candidate : "";
 }
 
-export function connectionUrlWithToken(value: string, token: string | null): string {
-  if (!value || !token) return value;
-  const url = new URL(value);
-  url.searchParams.set("token", token);
-  return url.toString();
+export function isUnauthenticatedSocketUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return ["ws:", "wss:"].includes(url.protocol) && !url.username && !url.password && !url.hash
+      && [...url.searchParams].every(([key, value]) => key === "mode" && value === "local");
+  } catch {
+    return false;
+  }
 }

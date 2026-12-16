@@ -108,8 +108,14 @@ export function ResourceEditor({ resource }: { readonly resource: ModelResource 
                 onChange={setLinked}
               />
             </div>
-          ) : null}
-          <p id={`${help}-source`} className={`mb-0 text-caption text-graphite ${secret ? "mt-0" : "mt-2"}`}>
+          ) : (
+            // A secret is always environment-linked: the same heading row, with its fixed state in place of the switch.
+            <div className="flex min-w-0 items-center justify-between gap-3 text-label font-medium" data-slot="secret-source">
+              <span>Link to .env file</span>
+              <span className="text-label font-semibold text-graphite">Always on</span>
+            </div>
+          )}
+          <p id={`${help}-source`} className="mt-2 mb-0 text-caption text-graphite">
             {secret
               ? "Secret values come from a protected CDK environment file."
               : linked

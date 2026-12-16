@@ -14,6 +14,7 @@ import type { JobView } from "../shared/operations";
 
 const repository = path.resolve(__dirname, "../..");
 const deployment = "runner-fixture-prod";
+const appId = "0f9c2d1e-7b3a-4c5d-9e8f-1a2b3c4d5e6f";
 
 async function finish(client: OperationsClient, id: string): Promise<JobView> {
   const deadline = Date.now() + 40_000;
@@ -34,13 +35,14 @@ test("independent deployment uses the real reviewed CLI, preserves approvals and
   writeFileSync(path.join(root, "package.json"), '{"private":true}');
   installFixtureRelease(root);
   writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: {
-    "framework:app": "runner-fixture", "framework:appId": "0f9c2d1e-7b3a-4c5d-9e8f-1a2b3c4d5e6f",
+    "framework:app": "runner-fixture", "framework:appId": appId,
     "framework:targets": { prod: { mode: "prod", account: ACCOUNT, region: REGION } },
   } }));
   writeFileSync(path.join(root, "framework.config.ts"), `import { defaults } from "./framework-config/defaults"; export default { defaults, http:{}, webSocket:{}, events:{}, services:{} };`);
   const stack = frameworkStack(deployment, "Current", "prod", { template: { Resources: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`Bucket${index}`, { Type: "AWS::S3::Bucket" }])) } });
   writeFileSync(path.join(root, "cdk-app/.env.prod"), "PRIVATE_SHORT_VALUE=6\n");
-  const manifest = { artifacts: { Current: { type: "aws:cloudformation:stack", environment: `aws://${ACCOUNT}/${REGION}`, properties: { stackName: stack.StackName, templateFile: "Current.template.json" } } } };
+  const tags = { ...Object.fromEntries((stack.Tags ?? []).map(({ Key, Value }) => [Key, Value])), "framework:app-id": appId, "framework:stage": "prod" };
+  const manifest = { artifacts: { Current: { type: "aws:cloudformation:stack", environment: `aws://${ACCOUNT}/${REGION}`, properties: { stackName: stack.StackName, templateFile: "Current.template.json", tags } } } };
   const mini = path.join(root, "mini-cdk.mjs");
   writeFileSync(mini, `import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs'; import {spawnSync} from 'node:child_process';
 const args=process.argv.slice(2);
@@ -75,22 +77,41 @@ writeFileSync(directory+'/Current.template.json',${JSON.stringify(JSON.stringify
       assert.equal(journal.get(done.id)?.view.summary, masked, "read projection leaves the stored operation untouched");
     } finally { journal.close(); }
     assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), [], "template planning makes no cloud mutation, even in the fake account");
-    await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: done.planId, profile: "dev" }, requestKey: "missing-approval-request" }), /Type runner-fixture-prod/);
+    let applyPlan = done.planId!;
+    {
+      await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: applyPlan, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "template-apply-refusal" }), /Production requires a reviewed change set/);
+      assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), [], "refusing a template apply is read-only");
+      const changeSet = await client.submit({ kind: "deploy-plan", params: { deployment, profile: "dev", review: "change-set" }, requestKey: "real-cli-change-set-request" });
+      const prepared = await finish(client, changeSet.id);
+      assert.equal(prepared.status, "succeeded", (await client.log(prepared.id)).lines.map(line => line.text).join("\n"));
+      applyPlan = prepared.planId!;
+      const saved = plans.read(applyPlan)!;
+      assert.equal(saved.review, "change-set");
+      assert.equal(saved.synthesis?.current, true, saved.synthesis?.reason);
+      assert.deepEqual(saved.stacks.map(entry => [entry.changes.length, entry.changeSet?.status]), [[65, "CREATE_COMPLETE"]]);
+      assert.ok(account.read().regions[REGION].stacks.every((entry: { StackStatus: string }) => entry.StackStatus === "REVIEW_IN_PROGRESS"), "preparation only creates a review placeholder");
+    }
+    await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: applyPlan, profile: "dev" }, requestKey: "missing-approval-request" }), /Type runner-fixture-prod/);
     const source = path.join(root, "framework.config.ts"), originalSource = readFileSync(source, "utf8");
     writeFileSync(source, originalSource + "\n// deployment sources changed after synthesis\n");
-    await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: done.planId, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "stale-synthesis-request" }), /sources or connection changed/);
+    await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: applyPlan, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "stale-synthesis-request" }),
+      /Review the current project sources/);
     writeFileSync(source, originalSource);
-    const applyRequest = { kind: "deploy-apply" as const, params: { plan: done.planId, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "real-cli-apply-request" };
+    const applyRequest = { kind: "deploy-apply" as const, params: { plan: applyPlan, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "real-cli-apply-request" };
     const applying = await client.submit(applyRequest);
     const applied = await finish(client, applying.id);
     assert.equal(applied.status, "succeeded", (await client.log(applied.id)).lines.map(line => line.text).join("\n"));
     assert.equal(applied.outcome, "confirmed");
-    assert.equal(readFileSync(path.join(root, "synth-calls"), "utf8"), "synth\n", "deployment reuses the reviewed assembly without another synthesis");
-    const directory = plans.path(done.planId!);
+    assert.equal(readFileSync(path.join(root, "synth-calls"), "utf8"), "synth\nsynth\n", "deployment reuses the reviewed assembly without another synthesis");
+    const directory = plans.path(applyPlan);
     assert.ok(existsSync(path.join(directory, "operation.json")), "the CLI's own operation journal remains authoritative");
     assert.equal(JSON.parse(readFileSync(path.join(directory, "result.json"), "utf8")).verification.verified, true);
     assert.equal((await client.submit(applyRequest)).id, applying.id);
-    await assert.rejects(client.submit({ ...applyRequest, requestKey: "second-apply-request" }), /already|attempt/);
+    assert.equal(plans.read(applyPlan)?.result?.status, "succeeded");
+    const appliedWrites = account.calls().filter(call => !READ_VERB.test(call.key)).length;
+    await assert.rejects(client.submit({ ...applyRequest, requestKey: "second-apply-request" }),
+      /Review the current project sources/);
+    assert.equal(account.calls().filter(call => !READ_VERB.test(call.key)).length, appliedWrites, "another request cannot reuse a consumed review");
     assert.ok(account.read().regions[REGION].stacks.some((entry: { StackName: string }) => entry.StackName === stack.StackName));
     assert.doesNotMatch(JSON.stringify(await client.log(applying.id)), /sentinel-secret-never-print|AKIASENTINELNEVERPRINT/);
     assert.equal(existsSync(path.join(root, ".cache/deploy", `${deployment}.lock`)), false, "successful CLI cleanup releases its deployment lock");

@@ -123,7 +123,7 @@ defaults and DNS flags await AWS calibration.
 ## Offline AWS specimen and comparison
 
 The [CDK tests](../../packages/aws-studio/test/cdk/private-dns-parity.test.ts) synthesize the
-standalone specimen (`cdk-app/test/support/private-dns-parity-fixture.ts` in the app) in
+[platform test specimen](../../packages/aws-studio/test/cdk/support/private-dns-parity-fixture.ts) in
 two explicit fixture modes. It stages identical probe bytes and template VPCs,
 internal ALBs/ECS services, private zones and granted/denied Lambda callers. It
 does not import or change the application's CDK entrypoint.

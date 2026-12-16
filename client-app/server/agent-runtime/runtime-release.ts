@@ -18,7 +18,11 @@ export async function pinAgentRuntime(root: string, state: string): Promise<Agen
   const store = new AgentTaskStore(state, root); store.close(); // Validates private canonical state and checkout identity.
   const before = readSourceManifest(root).digest;
   const studioRoot = await realpath(path.resolve(__dirname, "../.."));
-  const buildRoot = path.dirname(studioRoot), buildBefore = readSourceManifest(buildRoot).digest;
+  const buildRoot = path.dirname(studioRoot);
+  // The installation's documentation is outside the executable control plane.
+  // App source capture above still rejects linked files throughout the project.
+  const installationDigest = () => readSourceManifest(buildRoot, name => name !== "docs").digest;
+  const buildBefore = installationDigest();
   const protocolSource = await readFile(path.join(studioRoot, "shared/agent-runtime.ts"), "utf8");
   const protocol = Number(/export const AGENT_RUNTIME_VERSION = (\d+) as const;/.exec(protocolSource)?.[1]);
   if (!Number.isSafeInteger(protocol) || protocol < 1) throw new Error("The target agent protocol could not be verified before pinning.");
@@ -46,7 +50,7 @@ export async function pinAgentRuntime(root: string, state: string): Promise<Agen
   ]);
   const imports = Object.values(host.metafile!.outputs).flatMap(output => output.imports.filter(item => item.external).map(item => item.path));
   if (imports.some(name => !name.startsWith("node:") && !builtinModules.includes(name) && name !== "esbuild") || host.outputFiles.length !== 1) throw new Error("The agent host has an unpinned runtime dependency.");
-  if (before !== readSourceManifest(root).digest || buildBefore !== readSourceManifest(buildRoot).digest) throw new Error("Studio source changed while pinning its agent runtime. Retry after saved source is stable.");
+  if (before !== readSourceManifest(root).digest || buildBefore !== installationDigest()) throw new Error("Studio source changed while pinning its agent runtime. Retry after saved source is stable.");
   const contents = { "host.cjs": Buffer.from(host.outputFiles[0]!.contents), "projector.cjs": projector.bytes, "chain-validator.cjs": contract.worker, "node-test-reporter.cjs": contract.reporter, "contract-policy.json": contract.policy, "contract-identity.cjs": contract.identityWorker, "tether.mjs": tether, "owned-process.cjs": ownedProcess, ...(windowsJob ? { "windows-job.ps1": windowsJob } : {}) };
   const files = Object.fromEntries(Object.entries(contents).map(([name, bytes]) => [name, releaseHash(bytes)]));
   const digest = releaseHash(JSON.stringify({ version: 1, protocol, files }));

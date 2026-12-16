@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { DatabaseSettings } from "aws-studio/config/database";
 import type { DatabaseSettingInputMappings } from "../../shared/managed-database";
-import { inspectorLabelClasses } from "../inspector-ui";
+import { inspectorFieldClasses, inspectorIntroClasses, inspectorLabelClasses, inspectorNoteClasses } from "../inspector-ui";
 import { Select } from "../ui/FormControls";
 import { InspectorDisclosure } from "./InspectorUI";
 
@@ -27,14 +27,15 @@ export function DatabaseSettingInputMappings({ fields, resources, mappings, disa
   const inputOptions = resources.map(resource => <option key={resource.id} value={resource.id}>{resource.label}</option>);
   return (
     <InspectorDisclosure title="Input mappings" count={mapped.length || undefined} data-slot="database-setting-inputs">
-      <p className="mt-0 mb-3 text-caption text-graphite">Map a production setting to a public input. The setting’s value serves as its fallback.</p>
-      <div className="grid gap-3">
+      <p className={inspectorIntroClasses}>Map a production setting to a public input. The setting’s value serves as its fallback.</p>
+      {/* One ruled field list: each mapping, then the field that adds one. */}
+      <div className="min-w-0" data-slot="fields">
         {mapped.map(field => {
           const source = mappings[field.key]!;
           const known = resources.some(resource => resource.id === source);
-          return <div key={field.key} className="grid gap-1.5">
+          return <div key={field.key} className={inspectorFieldClasses} data-slot="field">
             <label htmlFor={`${prefix}-${field.key}`} className={inspectorLabelClasses}>{field.label}</label>
-            <Select id={`${prefix}-${field.key}`} controlSize="panel" aria-label={`${field.label} input`}
+            <Select id={`${prefix}-${field.key}`} controlSize="panel" className="w-full" aria-label={`${field.label} input`}
               disabled={disabled} value={source} onChange={event => change(field.key, event.target.value || undefined)}>
               <option value="">Use setting value</option>
               {!known ? <option value={source}>{source.replace(/^resource:/, "")} · unavailable</option> : null}
@@ -43,17 +44,17 @@ export function DatabaseSettingInputMappings({ fields, resources, mappings, disa
           </div>;
         })}
         {unmapped.length && resources.length ? <>
-          <div className="grid gap-1.5">
+          <div className={inspectorFieldClasses} data-slot="field">
             <label className={inspectorLabelClasses} htmlFor={`${prefix}-setting`}>Add input mapping</label>
-            <Select id={`${prefix}-setting`} controlSize="panel" disabled={disabled} value={adding?.key ?? ""}
+            <Select id={`${prefix}-setting`} controlSize="panel" className="w-full" disabled={disabled} value={adding?.key ?? ""}
               onChange={event => setNewField(unmapped.find(field => field.key === event.target.value)?.key)}>
               <option value="">Choose a setting</option>
               {unmapped.map(field => <option key={field.key} value={field.key}>{field.label}</option>)}
             </Select>
           </div>
-          {adding ? <div className="grid gap-1.5">
+          {adding ? <div className={inspectorFieldClasses} data-slot="field">
             <label className={inspectorLabelClasses} htmlFor={`${prefix}-input`}>Public input</label>
-            <Select id={`${prefix}-input`} controlSize="panel" disabled={disabled} value=""
+            <Select id={`${prefix}-input`} controlSize="panel" className="w-full" disabled={disabled} value=""
               onChange={event => {
                 if (event.target.value) {
                   change(adding.key, event.target.value);
@@ -65,7 +66,7 @@ export function DatabaseSettingInputMappings({ fields, resources, mappings, disa
             </Select>
           </div> : null}
         </> : null}
-        {!resources.length ? <p className="m-0 text-caption text-graphite">Add a public input for production to create a mapping.</p> : null}
+        {!resources.length ? <p className={inspectorNoteClasses}>Add a public input for production to create a mapping.</p> : null}
       </div>
     </InspectorDisclosure>
   );

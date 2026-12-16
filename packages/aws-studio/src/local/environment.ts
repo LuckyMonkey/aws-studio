@@ -109,6 +109,7 @@ export async function resolveLocalWorkloadEnvironment(config: FrameworkConfig, t
     const binding = getConnectsToBindings(target.cloud.bindings)[0]!;
     environment.PRIMARY_DATABASE_POOL_OPTIONS = JSON.stringify(binding.pool ?? DEFAULT_DATABASE_POOL);
     if (binding.readers) environment.PRIMARY_DATABASE_READ_URLS = "[]";
+    if (binding.readerFallback) environment.PRIMARY_DATABASE_READER_FALLBACK = binding.readerFallback;
   }
   if (target.kind !== "workflow") Object.assign(environment, localInvocationDescriptors(config, targetId, options.runnerUrl ?? platform.LOCAL_INVOCATION_RUNNER_URL ?? "http://local-invocation-runner:8090"));
   registerDevelopmentSecrets(targetId, Object.entries(environment).flatMap(([name, value]) => Object.prototype.hasOwnProperty.call(target.secrets, name) || developmentSensitiveName(name) ? [value] : []));

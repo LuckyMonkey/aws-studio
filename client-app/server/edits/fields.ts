@@ -11,7 +11,8 @@ import {
   type FrameworkConfig,
   type NormalizedTarget,
 } from "aws-studio/config";
-import type { FieldDomain, FieldFact } from "../../shared/model";
+import type { FieldDomain, FieldFact, Mode } from "../../shared/model";
+import { STACK_HOOK_LABEL, STACK_HOOK_PHASES, type StackHookPhase } from "../../shared/stack-hooks";
 import { lambdaSpec } from "../model/lambda-spec";
 import { declarationOf, parseOrigin, readPath } from "../model/origin";
 import { makeDefaultFields } from "./defaults";
@@ -26,6 +27,7 @@ import { makeDefaultFields } from "./defaults";
  */
 
 export interface FieldDefinition {
+  readonly mode?: Mode;
   /** Required baseline defaults cannot be removed. */
   readonly required?: boolean;
   /** Per-function settings must not acquire application or section defaults. */
@@ -131,7 +133,30 @@ function concurrencySetting(key: "reservedConcurrentExecutions" | "provisionedCo
   };
 }
 
+function productionHook(phase: StackHookPhase): FieldDefinition {
+  return {
+    id: `productionHooks.${phase}`,
+    label: STACK_HOOK_LABEL[phase],
+    path: ["productionHooks", phase],
+    mode: "prod",
+    perTargetOnly: true,
+    domain: { kind: "enum", values: [true, false] },
+    after: STACK_HOOK_PHASES.slice(0, STACK_HOOK_PHASES.indexOf(phase)),
+    before: STACK_HOOK_PHASES.slice(STACK_HOOK_PHASES.indexOf(phase) + 1),
+    applies: target => target.role === "customResource",
+    resolve: (_config, _target, declaration) => {
+      const authored = readPath(declaration, ["productionHooks", phase]);
+      return {
+        effective: authored === true,
+        provenance: authored !== undefined ? DECLARED : "the framework's default",
+        inherited: { value: false, from: "the framework's default" },
+      };
+    },
+  };
+}
+
 export const FIELDS: readonly FieldDefinition[] = [
+  ...STACK_HOOK_PHASES.map(productionHook),
   {
     id: "events.localReplay", label: "Local replay", path: ["localReplay"],
     domain: { kind: "enum", values: [true] },
@@ -171,7 +196,7 @@ export const FIELDS: readonly FieldDefinition[] = [
     after: ["timeoutSeconds", "memorySize", "auth", "methods", "tools", "route", "healthCheckPath", "port", "directory"],
     before: ["userPool", "environment", "secrets", "database", "cloud", "local", "timeoutSeconds"],
     applies: (target) =>
-      ["http", "webSocket", "webSocketAuthorizer", "event", "tool", "service", "task", "agent", "workflow"].includes(target.role),
+      ["http", "webSocket", "webSocketAuthorizer", "event", "customResource", "tool", "service", "task", "agent", "workflow"].includes(target.role),
     resolve: (config, target, declaration) => ({
       effective: typeof target.deploy === "string" ? target.deploy : "conditional",
       provenance: readPath(declaration, ["deploy"]) !== undefined ? DECLARED : target.role === "tool" ? "consuming agents" : 'the framework\'s default ("both")',
@@ -267,14 +292,14 @@ function primitive(value: unknown): string | number | boolean | null | undefined
 }
 
 /** Every field one target offers, resolved against one config. */
-export function fieldFacts(config: FrameworkConfig, target: NormalizedTarget): readonly FieldFact[] {
+export function fieldFacts(config: FrameworkConfig, target: NormalizedTarget, mode?: Mode): readonly FieldFact[] {
   const origin = target.origins[0] ? parseOrigin(target.origins[0]) : undefined;
   const declaration = origin ? declarationOf(config, origin) : undefined;
   const shared =
     target.origins.length > 1
       ? `Declared by ${target.origins.join(" and ")}, which must agree. Change it in source so they stay in step.`
       : undefined;
-  return FIELDS.filter((field) => field.applies(target, config)).map((field) => {
+  return FIELDS.filter((field) => (!field.mode || field.mode === mode) && field.applies(target, config)).map((field) => {
     const authored = readPath(declaration, field.path);
     const resolved = field.resolve(config, target, declaration);
     const replaySpec = field.id === "events.localReplay" ? lambdaSpec(config, target.id) : undefined;

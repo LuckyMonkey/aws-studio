@@ -1,4 +1,5 @@
 import { gatewaysOf } from "../../shared/gateways";
+import { STACK_HOOK_PHASES } from "../../shared/stack-hooks";
 import { sourceEditBlocked } from "../editing-state";
 import { titleOf } from "../lookup";
 import { Select, TextInput } from "../ui/FormControls";
@@ -37,7 +38,7 @@ const functionCategory: CreationField = {
   key: "category",
   label: "Function category",
   initial: "event",
-  options: ["event", "http", "webSocket", "tool"],
+  options: ["event", "http", "webSocket", "tool", "customResource"],
 };
 const sharedFunctionSettings = [
   "id", "description", "tags", "directory", "implementation", "bindingResource", "bindingVariable",
@@ -64,6 +65,7 @@ export function CreationWizard({
   const cognito = snapshot.models.dev.cognitoAuthorizerResource;
   const cognitoPool = cognito === snapshot.models.prod.cognitoAuthorizerResource ? cognito : undefined;
   const catalogInput = entry.resourceKind === "input" || entry.resourceKind === "secret";
+  const databaseBinding = entry.resourceKind === "input" && typeof entry.form.databaseField === "string" ? entry.form.databaseField : undefined;
   const linkedToEnv = entry.resourceKind === "secret" || entry.form.linkedToEnv !== false;
   const disabled = sourceEditBlocked({ draftState, draft, model, live });
   const functionCreation = entry.resourceKind === "function" || entry.resourceKind === "tool";
@@ -120,6 +122,7 @@ export function CreationWizard({
     }
     if ((functionCreation || routeCreation) && ["category", "gateway", "path", "method", "head"].includes(field.key)) return false;
     if (entry.resourceKind === "input") {
+      if (databaseBinding && ["consumer", "consumerVariable"].includes(field.key)) return false;
       if (["envName", "required", "defaultValue"].includes(field.key)) return linkedToEnv;
       if (field.key === "value") return !linkedToEnv;
     }
@@ -133,6 +136,7 @@ export function CreationWizard({
       return entry.form.template === "identity-pool";
     const lambda = entry.resourceKind === "function" || entry.resourceKind === "route";
     if (!lambda) return true;
+    if (STACK_HOOK_PHASES.some(phase => phase === field.key)) return category === "customResource" && model.mode === "prod";
     if (field.key === "localReplay") return category === "event";
     if (field.key === "auth" && category !== "http") return false;
     if (routeCreation && entry.form.existingTarget)
@@ -202,6 +206,7 @@ export function CreationWizard({
           form.gateway = "";
           form.path = "";
           form.head = false;
+          if (next !== "customResource") for (const phase of STACK_HOOK_PHASES) form[phase] = false;
         }
         draft.setCreation(kind, form, tagError);
         return;
@@ -339,6 +344,8 @@ export function CreationWizard({
                     ? "tool"
                     : entry.form.category === "webSocket"
                       ? "webSocket"
+                      : entry.form.category === "customResource"
+                        ? "customResource"
                       : entry.form.category === "event"
                         ? "event"
                         : "http"
@@ -353,7 +360,7 @@ export function CreationWizard({
       if (field.key === "category")
         return (
           (
-            { event: "Event Lambda", http: "HTTP Lambda", webSocket: "WebSocket Lambda", tool: "Agent tool Lambda" } as Record<
+            { event: "Event Lambda", http: "HTTP Lambda", webSocket: "WebSocket Lambda", tool: "Agent tool Lambda", customResource: "Custom Resource" } as Record<
               string,
               string
             >
@@ -573,7 +580,7 @@ export function CreationWizard({
       <header className={dialogHeaderClasses}>
         <p className={dialogSubtitleClasses}>Add to application · Configure → Review → Apply</p>
         <h2 id={`${prefix}-title`} className={dialogTitleClasses}>
-          {functionCreation ? "Create function" : routeCreation ? "Create API route" : api ? "Create API" : catalogInput
+          {databaseBinding ? "Create and map database input" : functionCreation ? "Create function" : routeCreation ? "Create API route" : api ? "Create API" : catalogInput
             ? "Create input parameter or secret"
             : entry.resourceKind === "vpc"
               ? "Create VPC"
@@ -581,7 +588,11 @@ export function CreationWizard({
         </h2>
       </header>
       <div className={dialogBodyClasses} aria-busy={!!draftState.busy}>
-        <p>{creator.help}</p>
+        <p>{category === "customResource"
+          ? model.mode === "prod" ? "Choose which production stack events should invoke this function."
+            : "Run this function manually from the map while the local stack is running. Configure automatic hooks in Production."
+          : creator.help}</p>
+        {databaseBinding ? <p>Maps the new public input to <code>settings.{databaseBinding}</code> in the same source review.</p> : null}
         {catalogInput && entry.form.group ? (
           <p className="text-caption text-graphite">
             Adds to the input group <code>inputs.{String(entry.form.group)}</code>. Change the
@@ -592,7 +603,7 @@ export function CreationWizard({
         <fieldset
           className="m-0 min-w-0 border-0 p-0"
           disabled={disabled}
-          aria-label={`${functionCreation ? "Function" : catalogInput ? "Input parameter or secret" : creator.label} settings`}
+          aria-label={`${databaseBinding ? "Database input" : functionCreation ? "Function" : catalogInput ? "Input parameter or secret" : creator.label} settings`}
           data-slot="creation-form-fields"
         >
           <div
@@ -600,7 +611,7 @@ export function CreationWizard({
             data-slot="creation-fields"
           >
             {apiFields.map(render)}
-            {catalogInput ? (
+            {catalogInput && !databaseBinding ? (
               <div
                 className="col-span-full grid min-w-0 grid-cols-[minmax(0,1fr)_auto] content-start items-center gap-x-3 gap-y-1"
                 data-slot="creation-field"

@@ -1,6 +1,6 @@
 import type { Locator, TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import type { Mode, ModelResource } from "../../shared/model";
+import type { Mode, ModelResource, OwnershipFacts } from "../../shared/model";
 import { CLIENT_ENVIRONMENT_FILES } from "../../shared/client-environment";
 import { location } from "./support/scenarios";
 import { test, expect, assertAccessible } from "./support/test";
@@ -258,8 +258,13 @@ for (const width of [1440, 390])
   }, info) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 1000 });
+    const ownership: Record<string, OwnershipFacts> = {
+      "resource:stylingManaged": { managedBy: "framework", basis: "catalog" },
+      "framework-stack:DetachedPresentationStack": { managedBy: "framework", basis: "catalog" },
+      "envfile:cdk": { managedBy: "framework", basis: "catalog" },
+    };
     for (const model of Object.values(studio.response.snapshot.models))
-      Object.assign(model, { resources: [...model.resources, ...resources(model.mode)] });
+      Object.assign(model, { resources: [...model.resources, ...resources(model.mode)], ownership: { ...model.ownership, ...ownership } });
     const entities = Object.fromEntries(
       resources("dev")
         .filter((resource) => resource.id !== "resource:stylingNoSource")
@@ -287,7 +292,7 @@ for (const width of [1440, 390])
         id: "framework-stack:DetachedPresentationStack",
         name: "unattached",
         // "Not created in application.ts" is the header's issue notice; the catalog status is neutral.
-        statuses: ["managed", "undeclared"],
+        statuses: ["managed"],
       },
       { id: inputId, name: "input", statuses: [] },
       { id: groupId, name: "group", statuses: [] },
@@ -315,7 +320,7 @@ for (const width of [1440, 390])
           badges: [...element.querySelectorAll("[data-resource-status]")].map((node) =>
             node.getBoundingClientRect().toJSON(),
           ),
-          icons: [...element.querySelectorAll('[data-slot="entity-name"] img')].map((node) =>
+          icons: [...element.querySelectorAll('[data-slot="entity-name"] [data-entity-icon]')].map((node) =>
             node.getBoundingClientRect().toJSON(),
           ),
         };
@@ -337,6 +342,7 @@ for (const width of [1440, 390])
       await capture(header, `${item.name}-header`, info);
 
       if (item.name === "unattached") {
+        await expect(header.getByText("Not created in application.ts", { exact: true })).toBeVisible();
         const summary = header.locator("summary").filter({ hasText: "About this resource" });
         await summary.focus();
         await page.keyboard.press("Enter");

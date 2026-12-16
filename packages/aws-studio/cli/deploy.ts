@@ -53,6 +53,8 @@ import { assertCognitoDomainReview, cognitoDomainChanges, type CognitoDomainChan
 import { assertStatefulOwnershipTransitions, validateAssemblyStatefulReferences } from "./stateful-references";
 import { acquireStatefulReferenceLocks } from "./stateful-reference-locks";
 import { assertNoRetainedDatabaseWriter, assertPrimaryDatabaseWriterPresent, primaryDatabaseChangeProblem, primaryDatabaseWriter } from "./database-deployment-guard";
+import { checkManagedDatabaseChanges } from "./database-preflight";
+import { assemblyStackHooks, deployedStackHooks, hookPhase, pendingStackHookCreate, runStackHooks, savePendingStackHookCreate, stackHookOperationId, stackHookSummaries, stacksChanged, type StackHookDeclaration, type StackHookRun, type StackHookSummary } from "./stack-hooks";
 
 const root = frameworkRepositoryRoot();
 const cdk = process.env.FRAMEWORK_CDK_CLI ?? createRequire(resolve(root, "cdk-app/package.json")).resolve("aws-cdk/bin/cdk");
@@ -133,12 +135,14 @@ export interface DeploymentPlanDocument {
   readonly iamBroadening: boolean;
   readonly confirmation: { readonly level: "none" | "click" | "name"; readonly reasons: readonly string[] };
   readonly uncertainties: readonly string[];
+  readonly databaseConsequences?: readonly string[];
   readonly assemblyDigest: string;
   readonly retainedStacks?: readonly { name: string; status: string }[];
   readonly reviewEvidence?: { security: string; templates: string; problems: readonly string[] };
   readonly sourceRevision?: { commit?: string; dirty: boolean };
   /** Explicitly reviewed compatibility migration for an existing development custom domain. */
   readonly cognitoDomainChanges?: readonly CognitoDomainChange[];
+  readonly stackHooks?: readonly StackHookSummary[];
 }
 
 interface Prepared {
@@ -150,8 +154,10 @@ interface Prepared {
   readonly graph: ReturnType<typeof inspectDeploymentAssembly>;
   readonly assembly: string;
   readonly stacks: readonly AssemblyStackEntry[];
+  readonly stackHooks: readonly StackHookDeclaration[];
   readonly deployed: DeploymentState;
   readonly primaryWriters: ReadonlyMap<string, { readonly id: string; readonly changed: boolean }>;
+  readonly databaseConsequences: readonly string[];
   readonly callerArn: string;
   readonly release: () => void;
 }
@@ -218,10 +224,12 @@ async function prepare(args: readonly string[], assembly: { directory: string; s
     // Revalidate external identities before change-set preparation, secret writes
     // or deployment. Saved plans use descriptors from their immutable templates.
     const stacks = stackOrder(assembly.directory, graph.stacks);
+    const stackHooks = graph.identity.mode === "prod" && selection.all ? assemblyStackHooks(stacks) : [];
     releaseReferences = acquireStatefulReferenceLocks(resolve(root, ".cache/deploy/references"), stacks, graph.identity);
     validateAssemblyStatefulReferences(stacks, aws, graph.identity);
     const existingNames = new Set(deployed.kind === "absent" ? [] : deployed.stacks.map(existing => existing.name));
     const primaryWriters = new Map<string, { id: string; changed: boolean }>();
+    const databaseConsequences: string[] = [];
     for (const stack of stacks) {
       const previous = existingNames.has(stack.name) ? deployedTemplate(aws, stack.name) : undefined;
       if (existingNames.has(stack.name)) assertStatefulOwnershipTransitions(previous, stack.template);
@@ -229,8 +237,9 @@ async function prepare(args: readonly string[], assembly: { directory: string; s
       const id = assertPrimaryDatabaseWriterPresent(stack.name, previous, stack.template);
       if (id) primaryWriters.set(stack.name, { id, changed: templateChanges(previous, stack.template).length > 0 });
       else if (primaryDatabaseWriter(stack.name, stack.template)) assertNoRetainedDatabaseWriter(root, graph.identity, graph.lineage, aws);
+      databaseConsequences.push(...checkManagedDatabaseChanges(stack.name, previous, stack.template, { ...graph.identity, ...graph.lineage }, aws));
     }
-    return { selection, target, authored, profile, aws, graph, assembly: assembly.directory, stacks, deployed, primaryWriters, callerArn: String(caller.Arn ?? ""), release };
+    return { selection, target, authored, profile, aws, graph, assembly: assembly.directory, stacks, stackHooks, deployed, primaryWriters, databaseConsequences, callerArn: String(caller.Arn ?? ""), release };
   } catch (error) {
     release(); cleanups.delete(release);
     throw error;
@@ -268,20 +277,114 @@ async function exportDevelopment(prepared: Prepared): Promise<void> {
   }
 }
 
-function finishVerified(prepared: Prepared, deployedStacks: readonly AssemblyStackEntry[], planId?: string) {
+function finishVerified(prepared: Prepared, deployedStacks: readonly AssemblyStackEntry[]) {
   const verification = verifyDeployment(prepared.aws, prepared.graph.identity, deployedStacks);
   for (const stack of verification.stacks) console.log(`${stack.problem ? "✖" : "✔"} ${stack.name}${stack.problem ? `: ${stack.problem}` : " verified"}`);
   if (!verification.verified) {
     process.exitCode = 3;
     console.error("The deployment finished, but AWS does not hold what was deployed for every stack. Inspect the stacks above in CloudFormation.");
-    return verification;
   }
+  return verification;
+}
+
+function saveVerifiedDeployment(prepared: Prepared, deployedStacks: readonly AssemblyStackEntry[], planId?: string) {
   const warning = writeDeploymentRecord(prepared.aws, {
     identity: prepared.graph.identity, deployedBy: prepared.callerArn, planId,
     stacks: deployedStacks.map((stack) => stack.name), assemblyDigest: assemblyDigest(prepared.assembly),
   });
   if (warning) console.warn(warning);
-  return verification;
+}
+
+function observeHookStacks(prepared: Prepared) {
+  return new Map(prepared.stacks.map(stack => [stack.name, describeStack(prepared.aws, stack.name)]));
+}
+
+function hookFingerprints(stacks: ReturnType<typeof observeHookStacks>): Map<string, StackFingerprint> {
+  return new Map([...stacks].map(([name, stack]) => [name, fingerprintOf(stack)]));
+}
+
+function completedStack(status: string | undefined): boolean {
+  return status === "CREATE_COMPLETE" || status === "UPDATE_COMPLETE" || status === "IMPORT_COMPLETE";
+}
+
+function captureHookBaseline(prepared: Prepared) {
+  const postHooks = stackHookSummaries(prepared.stackHooks, ["postCreate", "postModify"]);
+  if (!postHooks.length) return undefined;
+  const before = hookFingerprints(observeHookStacks(prepared));
+  const established = prepared.deployed.kind !== "absent" && prepared.deployed.stacks.some(stack => ["complete", "rolled-back"].includes(stack.health));
+  const witness = pendingStackHookCreate(root, prepared.graph.identity);
+  const staged = witness
+    && witness.deferred.some(name => before.has(name))
+    && [...before.values()].some(stack => stack.stackId && witness.stackIds.includes(stack.stackId));
+  return { before, phase: !established || staged ? "postCreate" as const : "postModify" as const, pendingOperationId: staged ? witness.operationId : undefined };
+}
+
+function rememberIncompleteStackHookCreate(prepared: Prepared, baseline: ReturnType<typeof captureHookBaseline>): void {
+  if (baseline?.phase !== "postCreate" || interrupt.isInterrupted) return;
+  const { identity } = prepared.graph;
+  try {
+    const after = hookFingerprints(observeHookStacks(prepared));
+    const checked = verifyDeployment(prepared.aws, identity, prepared.stacks);
+    const survivingIds = checked.stacks.flatMap(stack => {
+      const snapshot = after.get(stack.name);
+      return !stack.problem && snapshot?.stackId && completedStack(snapshot.status) ? [snapshot.stackId] : [];
+    });
+    const deferred = checked.stacks.filter(stack => stack.problem).map(stack => stack.name);
+    if (!survivingIds.length || !deferred.length) return;
+    const operationId = baseline.pendingOperationId ?? stackHookOperationId(identity, "postCreate", [...after].sort(([a], [b]) => a.localeCompare(b)));
+    savePendingStackHookCreate(root, identity, { operationId, stackIds: survivingIds, deferred });
+  } catch {
+    console.warn("Could not record the incomplete first deployment for its Custom Resource Lambdas.");
+  }
+}
+
+async function finishStackHooks(
+  prepared: Prepared,
+  baseline: ReturnType<typeof captureHookBaseline>,
+  deferred: readonly string[],
+  onProgress?: (run: StackHookRun) => void,
+): Promise<StackHookRun | undefined> {
+  if (!baseline) return undefined;
+  const { before, phase, pendingOperationId } = baseline;
+  const { identity } = prepared.graph;
+  const stackSnapshots = observeHookStacks(prepared);
+  const after = hookFingerprints(stackSnapshots);
+  const operationId = pendingOperationId ?? stackHookOperationId(identity, phase, [...after].sort(([a], [b]) => a.localeCompare(b)));
+  if (deferred.length) {
+    const stackIds = [...after.values()].flatMap(stack => stack.stackId && completedStack(stack.status) ? [stack.stackId] : []);
+    if (phase === "postCreate" && stackIds.length) savePendingStackHookCreate(root, identity, { operationId, stackIds, deferred });
+    return undefined;
+  }
+  savePendingStackHookCreate(root, identity);
+  if (!stacksChanged(before, after)) return undefined;
+  const expected = prepared.stackHooks.filter(hook => hook.events.includes(phase));
+  if (!expected.length) return undefined;
+  const current = [...stackSnapshots.values()].flatMap(stack => stack ? [stack] : []);
+  try {
+    // A saved change-set applies only changing stacks. The hook belongs to the
+    // completed deployment, including unchanged stacks holding its dependencies.
+    if (after.size !== current.length || current.some(stack => !completedStack(stack.StackStatus))) {
+      throw new Error("Cannot establish a completed deployment before invoking its Custom Resource Lambdas.");
+    }
+    const hookStacks = current.filter(stack => expected.some(hook => hook.stack === stack.StackName));
+    for (const stack of hookStacks) {
+      const owner = stackEvidence(stack).identity;
+      if (!owner || owner.deployment !== identity.deployment || owner.mode !== identity.mode || owner.region !== identity.region || owner.account !== identity.account) {
+        throw new Error(`The deployed Custom Resource Lambda stack ${stack.StackName} no longer belongs to ${identity.deployment}.`);
+      }
+    }
+    const hooks = hookPhase(phase, deployedStackHooks(hookStacks, identity), expected);
+    return await runStackHooks(prepared.aws, identity, hooks, phase, operationId, { beforeInvoke: () => interrupt.assertContinuing(), onProgress });
+  } catch (error) {
+    if (interrupt.isInterrupted) throw error;
+    const problem = error instanceof Error ? error.message : "Unable to invoke the Custom Resource Lambdas.";
+    console.error(problem);
+    return { phase, operationId, results: expected.map(hook => ({ id: hook.id, status: "failed", problem })) };
+  }
+}
+
+function stackHookFailed(run: StackHookRun | undefined): boolean {
+  return run?.results.some(result => result.status === "failed") === true;
 }
 
 async function deployDirectly(wrapper: Wrapper): Promise<void> {
@@ -301,6 +404,7 @@ async function deployDirectly(wrapper: Wrapper): Promise<void> {
       if (writerProblem) throw new Error(writerProblem);
       const domainChanges = developmentCognitoDomainChanges(prepared);
       if (domainChanges.length) throw new Error(`${domainChanges.map(change => change.consequence).join(" ")} Direct deployment is refused. Create and review a saved deployment plan with --plan <directory>, then apply it with --confirm ${prepared.graph.identity.deployment}. Nothing was changed.`);
+      const hookBaseline = prepared.selection.execute ? captureHookBaseline(prepared) : undefined;
       // A Ctrl+C during the synchronous checks above lands here: write nothing.
       interrupt.assertContinuing();
       const secrets = secretsClient(prepared.aws);
@@ -311,9 +415,25 @@ async function deployDirectly(wrapper: Wrapper): Promise<void> {
       try {
         await run(cdk, ["deploy", ...productionDeployArguments(prepared.graph.identity, prepared.selection.forwarded), "--app", assembly, ...result.parameters.flatMap((value) => ["--parameters", value])], cdkDirectory);
       } catch (error) {
+        rememberIncompleteStackHookCreate(prepared, hookBaseline);
         throw new Error(`${error instanceof Error ? error.message : "Infrastructure deployment failed."} Secret updates already performed: ${result.updated.join(", ") || "none"}.`);
       }
-      if (prepared.selection.execute) finishVerified(prepared, prepared.stacks);
+      if (prepared.selection.execute && finishVerified(prepared, prepared.stacks).verified) {
+        let problem: string | undefined;
+        try {
+          const hookRun = await finishStackHooks(prepared, hookBaseline, []);
+          if (stackHookFailed(hookRun)) problem = "One or more Custom Resource Lambdas failed afterwards.";
+        } catch (error) {
+          problem = error instanceof Error ? error.message : "Custom Resource Lambda execution stopped.";
+        }
+        if (!interrupt.isInterrupted) saveVerifiedDeployment(prepared, prepared.stacks);
+        if (problem) {
+          process.exitCode = interrupt.isInterrupted ? 130 : 4;
+          console.error(`Infrastructure was applied and verified. ${problem}`);
+        }
+      } else if (prepared.selection.execute) {
+        rememberIncompleteStackHookCreate(prepared, hookBaseline);
+      }
     } finally {
       if (!selection.output) { removeAssembly(); cleanups.delete(removeAssembly); }
     }
@@ -465,6 +585,7 @@ async function plan(wrapper: Wrapper): Promise<void> {
     const exportsInUse = stacks.flatMap((stack) => stack.exportsInUse);
     const domainChanges = graph.identity.mode === "dev" ? reviewed.flatMap(({ entry, previous }) => cognitoDomainChanges(entry.name, previous, entry.template)) : [];
     const confirmation = confirmationLevel({ mode: graph.identity.mode, firstDeploy: prepared.deployed.kind === "absent", iamBroadening, changes: allChanges, exportsInUse });
+    const stackHooks = stackHookSummaries(prepared.stackHooks, ["postCreate", "postModify"]);
     const document: DeploymentPlanDocument = {
       version: PLAN_VERSION, planId,
       createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + PLAN_LIFETIME_MS).toISOString(),
@@ -479,7 +600,9 @@ async function plan(wrapper: Wrapper): Promise<void> {
       iamBroadening,
       confirmation: domainChanges.length ? { level: "name", reasons: [...confirmation.reasons, ...domainChanges.map(change => change.consequence)] } : confirmation,
       ...(domainChanges.length ? { cognitoDomainChanges: domainChanges } : {}),
+      ...(stackHooks.length ? { stackHooks } : {}),
       uncertainties: [...PLAN_UNCERTAINTIES[review], ...(createdSecrets.length ? [`Created before review so the change sets could reference them: ${createdSecrets.join(", ")}. Nothing reads them until this plan is applied.`] : [])],
+      ...(prepared.databaseConsequences.length ? { databaseConsequences: prepared.databaseConsequences } : {}),
       assemblyDigest: reviewedDigest,
       retainedStacks,
       reviewEvidence: { security: security.output, templates: templateDiff.output, problems },
@@ -496,6 +619,8 @@ async function plan(wrapper: Wrapper): Promise<void> {
       console.log(`  ${stack.name}: ${stack.deferred ? `deferred — ${stack.deferred}` : stack.noChanges ? "no changes" : counts}`);
     }
     for (const secret of document.secrets.filter((entry) => entry.action !== "unchanged")) console.log(`  secret ${secret.name}: ${secret.action}`);
+    for (const consequence of prepared.databaseConsequences) console.log(`  ${consequence}`);
+    for (const hook of stackHooks) console.log(`  Custom Resource Lambda ${hook.id}: ${hook.events.join(", ")}`);
     if (iamBroadening) console.log("  IAM or security permissions broaden: review the security diff.");
     if (document.confirmation.level === "name") console.log(`  Applying needs --confirm ${graph.identity.deployment}: ${document.confirmation.reasons.join("; ")}.`);
     if (status === "needs-secrets") console.log(`  Creating ${creating.map((secret) => secret.name).join(", ")} is needed before a change set can be prepared. Plan again with --create-secrets.`);
@@ -566,8 +691,9 @@ async function apply(wrapper: Wrapper): Promise<void> {
     }
     // The secret writes must be the ones reviewed: the same names and actions,
     // the same authored values, and the same AWS versions they replace.
+    const hookBaseline = captureHookBaseline(prepared);
     interrupt.assertContinuing();
-    const journal = (stage: string, secretUpdates: readonly string[] = []) => writeDeploymentRecordAtomic(resolve(directory, "operation.json"), { planId: document.planId, pid: process.pid, identity: document.identity, stage, secretUpdates, updatedAt: new Date().toISOString() });
+    const journal = (stage: string, secretUpdates: readonly string[] = [], stackHookRun?: StackHookRun) => writeDeploymentRecordAtomic(resolve(directory, "operation.json"), { planId: document.planId, pid: process.pid, identity: document.identity, stage, secretUpdates, ...(stackHookRun ? { stackHookRun } : {}), updatedAt: new Date().toISOString() });
     const secrets = secretsClient(aws);
     let result;
     try {
@@ -594,19 +720,41 @@ async function apply(wrapper: Wrapper): Promise<void> {
         planId: document.planId, finishedAt: new Date().toISOString(), status: interrupt.isInterrupted ? "interrupted" : "failed", problem: error instanceof Error ? error.message : "Infrastructure deployment failed.", secretUpdates: result.updated,
         verification: observed, deferred: document.stacks.filter((stack) => stack.deferred).map((stack) => stack.name),
       });
+      rememberIncompleteStackHookCreate(prepared, hookBaseline);
       throw new Error(`${error instanceof Error ? error.message : "Infrastructure deployment failed."} Secret updates already performed: ${result.updated.join(", ") || "none"}.`);
     }
-    const verification = finishVerified(prepared, document.review === "change-set" ? deploying : prepared.stacks, document.planId);
-    journal("infrastructure verification finished", result.updated);
+    const verifiedStacks = document.review === "change-set" ? deploying : prepared.stacks;
+    const verification = finishVerified(prepared, verifiedStacks);
     const deferred = document.stacks.filter((stack) => stack.deferred).map((stack) => stack.name);
+    let stackHookRun: StackHookRun | undefined;
+    let hookProblem: string | undefined;
+    journal("infrastructure verification finished", result.updated);
+    if (verification.verified) {
+      try {
+        stackHookRun = await finishStackHooks(prepared, hookBaseline, deferred, run => {
+          stackHookRun = run;
+          journal("running Custom Resource Lambdas", result.updated, run);
+        });
+        saveVerifiedDeployment(prepared, verifiedStacks, document.planId);
+        if (stackHookFailed(stackHookRun)) hookProblem = "Infrastructure was applied and verified. One or more Custom Resource Lambdas failed afterwards.";
+      } catch (error) {
+        hookProblem = error instanceof Error ? error.message : "Custom Resource Lambda execution stopped after infrastructure verification.";
+      }
+    } else {
+      rememberIncompleteStackHookCreate(prepared, hookBaseline);
+    }
     const resultDocument = {
       planId: document.planId, finishedAt: new Date().toISOString(),
-      status: !verification.verified ? "unverified" : deferred.length ? "partial" : "succeeded",
-      verification, deferred, secretUpdates: result.updated,
+      status: !verification.verified ? "unverified" : interrupt.isInterrupted ? "interrupted" : hookProblem ? "hook-failed" : deferred.length ? "partial" : "succeeded",
+      verification, deferred, secretUpdates: result.updated, ...(stackHookRun ? { stackHookRun } : {}), ...(hookProblem ? { problem: hookProblem } : {}),
     };
     writeDeploymentRecordAtomic(resolve(directory, "result.json"), resultDocument);
     secretBindings.remove(bindings, document.planId);
     if (deferred.length) console.log(`Applied. Still to plan, now that the stacks they depend on exist: ${deferred.join(", ")}.`);
+    if (hookProblem) {
+      process.exitCode = interrupt.isInterrupted ? 130 : 4;
+      console.error(hookProblem);
+    }
     if (verification.verified) {
       await exportDevelopment(prepared);
       if (process.exitCode === 2) writeDeploymentRecordAtomic(resolve(directory, "result.json"), { ...resultDocument, status: "export-failed", problem: "Infrastructure verified, but development settings export failed. Retry export separately." });

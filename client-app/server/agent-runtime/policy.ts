@@ -1,13 +1,14 @@
-import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AgentProvider } from "./providers/types";
 import { assertNarrowReadPaths, createToolchainLaunchers, installedNpm, nodeToolchainReadPaths } from "./providers/toolchain";
+import type { SourceManifest } from "aws-studio/source/workspace";
 import type { ProjectToolchain } from "aws-studio/cli/project-node.mjs";
 
 export interface ExecutionPolicy { cwd: string; scratchDir: string; profile: string; environment: NodeJS.ProcessEnv; commandEnvironment: Record<string, string>; runtimeDirectory: string; config: Record<string, unknown>; toolchainReadPaths: string[]; readOnlyCwd?: boolean }
-export interface PolicyOptions { readOnlyCwd?: boolean; readPaths?: string[]; toolchain?: ProjectToolchain }
+export interface PolicyOptions { readOnlyCwd?: boolean; readPaths?: string[]; toolchain?: ProjectToolchain; validationBaseline?: SourceManifest }
 
 /** Windows has no shebang execution. Only a Node shebang selects the trusted
  * current Node; cmd/PowerShell/batch shims are never interpreted as commands.
@@ -65,6 +66,34 @@ export function providerEnvironment(scratchDir: string, source = process.env): N
   return env;
 }
 
+/** A whole-project verifier traverses .claude when hashing authored source.
+ * Only admit an unchanged tree of project skill documents from its private
+ * baseline. Inspect actual directory entries, including normally hidden config.
+ */
+function hasOnlyCapturedSkills(cwd: string, baseline: SourceManifest): boolean {
+  const prefix = ".claude/skills/", root = path.join(cwd, ".claude");
+  const expected = Object.keys(baseline.files).filter(name => name.startsWith(".claude/"));
+  if (!expected.length || expected.some(name => !/^\.claude\/skills\/[a-z0-9][a-z0-9-]{0,63}\/SKILL\.md$/.test(name))) return false;
+  try {
+    if (!lstatSync(root).isDirectory()) return false;
+    const contents = readdirSync(root, { withFileTypes: true });
+    if (contents.length !== 1 || contents[0]!.name !== "skills" || !contents[0]!.isDirectory()) return false;
+    const skills = readdirSync(path.join(root, "skills"), { withFileTypes: true });
+    if (skills.length !== expected.length) return false;
+    return skills.every(skill => {
+      if (!skill.isDirectory()) return false;
+      const name = prefix + skill.name + "/SKILL.md", entry = baseline.files[name];
+      if (!entry) return false;
+      const directory = path.join(root, "skills", skill.name), files = readdirSync(directory, { withFileTypes: true });
+      if (files.length !== 1 || files[0]!.name !== "SKILL.md" || !files[0]!.isFile()) return false;
+      const file = path.join(directory, "SKILL.md"), stat = lstatSync(file);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size !== entry.size) return false;
+      const bytes = readFileSync(file);
+      return !bytes.includes(0) && createHash("sha256").update(bytes).digest("hex") === entry.hash;
+    });
+  } catch { return false; }
+}
+
 export function executionPolicy(cwd: string, scratchDir: string, options: PolicyOptions = {}): ExecutionPolicy {
   if (!["darwin", "linux", "win32"].includes(process.platform)) throw new Error("Coding execution requires a verified macOS, Linux or Windows MXC sandbox.");
   cwd = realpathSync(cwd);
@@ -84,7 +113,13 @@ export function executionPolicy(cwd: string, scratchDir: string, options: Policy
   try { assertNarrowReadPaths(toolchainReadPaths); }
   catch (error) { rmSync(runtime.directory, { recursive: true, force: true }); throw error; }
   for (const directory of toolchainReadPaths) filesystem[directory] = "read";
+  // Seatbelt's runtime defaults can otherwise allow the system-wide temp
+  // directory. Only our more specific candidate and scratch grants may write.
+  if (process.platform === "darwin") filesystem[realpathSync("/tmp")] = "deny";
   for (const relative of [".git", ".codex", ".claude", ".mcp.json"]) filesystem[path.join(cwd, relative)] = "deny";
+  if (options.validationBaseline && hasOnlyCapturedSkills(cwd, options.validationBaseline)) {
+    filesystem[path.join(cwd, ".claude")] = "read";
+  }
   return { cwd, scratchDir, profile, environment: { ...providerEnvironment(scratchDir), PATH: runtime.environment.PATH }, commandEnvironment, runtimeDirectory: runtime.directory, toolchainReadPaths, readOnlyCwd: options.readOnlyCwd, config: {
     default_permissions: profile,
     permissions: { [profile]: { filesystem, network: { enabled: false } } },

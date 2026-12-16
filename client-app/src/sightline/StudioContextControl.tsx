@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { Mode } from "../../shared/model";
@@ -38,7 +39,7 @@ export function StudioContextControl({
         title={`Studio context · ${value.source.mode === "dev" ? "Development" : "Production"}${includeContext ? "" : " · excluded"}`}
         className="inline-flex min-h-7 min-w-0 max-w-40 shrink-[4] cursor-pointer items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 py-0.5 text-caption text-graphite transition-[background-color,color] duration-120 hover:bg-wash hover:text-ink"
       >
-        <Icon size={13} aria-hidden className="shrink-0" />
+        <Icon size={iconSize.label} aria-hidden className="shrink-0" />
         <span className="min-w-0 truncate">
           <span className="sr-only">Context: </span>
           <span className={includeContext ? undefined : "line-through"}>{value.focus?.name ?? "Whole project"}</span>

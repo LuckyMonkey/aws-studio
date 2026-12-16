@@ -487,12 +487,14 @@ test(`an open deletion review reacts when local runtime starts and returns keybo
 
 test("development runtime does not block an independent production deployment review", async ({ page, studio, deployment }) => {
   studio.reply("GET", "/api/deploy/local", route => route.fulfill({ json: localRuntimeView("ready") }));
-  const prod = prepared({ key: "prepared-production", planId: "prepared-production-id", identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" } });
+  const prod = prepared({ key: "prepared-production", planId: "prepared-production-id", identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" },
+    databaseConsequences: ["The database writer requests scheduling during the maintenance window."] });
   deployment.save(prod);
   await studio.goto("/deploy");
   await page.getByRole("group", { name: "Source environment", exact: true }).getByRole("button", { name: "Production", exact: true }).click();
   await page.getByRole("button", { name: "Review plan", exact: true }).click();
   const review = page.getByRole("dialog", { name: /^Review deployment for browser-prod\b/ });
+  await expect(review.getByRole("region", { name: "Database maintenance" })).toContainText("scheduling during the maintenance window");
   await expect(review.getByRole("button", { name: "Deploy production", exact: true })).toBeEnabled();
   await expect(review.getByRole("button", { name: "Stop local runtime", exact: true })).toHaveCount(0);
   expect(deployment.submitted).toEqual([]);

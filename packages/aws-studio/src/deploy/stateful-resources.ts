@@ -8,8 +8,12 @@ export interface StatefulResourcePolicy<TReference> {
   /** A reference preserves external ownership; it never imports or mutates the resource. */
   readonly reference?: TReference;
 }
+export interface StatefulDatabasePolicy extends StatefulResourcePolicy<DatabaseReference> {
+  /** Omit to preserve the historical linkage between retention and deletion protection. */
+  readonly deletionProtection?: boolean;
+}
 export interface StatefulEnvironmentConfiguration {
-  readonly database?: StatefulResourcePolicy<DatabaseReference>;
+  readonly database?: StatefulDatabasePolicy;
   readonly cognito?: StatefulResourcePolicy<CognitoReference>;
 }
 export type StatefulResourcesConfiguration = Readonly<Partial<Record<CloudMode, StatefulEnvironmentConfiguration>>>;
@@ -20,9 +24,11 @@ export function resolveStatefulResources(configuration: StatefulResourcesConfigu
   for (const [environment, policies] of Object.entries(configuration ?? {})) {
     if (!policies || typeof policies !== "object" || Object.keys(policies).some(key => key !== "database" && key !== "cognito")) throw new Error(`Invalid stateful resource policies for ${environment}.`);
     for (const [kind, policy] of Object.entries(policies)) {
-      if (!policy || typeof policy !== "object" || Object.keys(policy).some(key => key !== "retention" && key !== "reference")) throw new Error(`Invalid ${environment}.${kind} lifecycle policy.`);
+      const productionDatabase = kind === "database" && environment === "prod";
+      if (!policy || typeof policy !== "object" || Object.keys(policy).some(key => key !== "retention" && key !== "reference" && !(productionDatabase && key === "deletionProtection"))) throw new Error(`Invalid ${environment}.${kind} lifecycle policy.`);
       if (policy.retention !== undefined && policy.retention !== "retain" && policy.retention !== "remove") throw new Error(`${environment}.${kind}.retention must be retain or remove.`);
       if (policy.reference !== undefined && (!policy.reference || typeof policy.reference !== "object" || Array.isArray(policy.reference))) throw new Error(`${environment}.${kind}.reference must be an explicit resource descriptor.`);
+      if (productionDatabase && policy.deletionProtection !== undefined && typeof policy.deletionProtection !== "boolean") throw new Error("prod.database.deletionProtection must be true or false.");
       if (kind === "database" && environment === "dev" && policy.reference) throw new Error("Development uses local PostgreSQL; an AWS database reference belongs only in prod.");
     }
   }
@@ -31,5 +37,12 @@ export function resolveStatefulResources(configuration: StatefulResourcesConfigu
     retentionSource: policy?.retention === undefined ? "legacy" as const : "source" as const,
     ...(policy?.reference ? { reference: policy.reference } : {}),
   });
-  return { database: resolve(configuration?.[mode]?.database), cognito: resolve(configuration?.[mode]?.cognito) };
+  const database = configuration?.[mode]?.database;
+  return {
+    database: {
+      ...resolve(database),
+      ...(database?.deletionProtection === undefined ? {} : { deletionProtection: database.deletionProtection }),
+    },
+    cognito: resolve(configuration?.[mode]?.cognito),
+  };
 }

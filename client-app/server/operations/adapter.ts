@@ -16,7 +16,7 @@ import { runCommand, Tools } from "../deploy/process";
 import type { JobSpec } from "../deploy/jobs";
 import { sensitiveName } from "./redaction";
 import type { OperationRecord } from "../../shared/operations";
-import { verifiedTeardownOutcome } from "./teardown-outcome";
+import { failedTeardownHookOutcome, verifiedTeardownOutcome } from "./teardown-outcome";
 
 export const RUNNER_KINDS = new Set(["deploy-plan", "deploy-apply", "deploy-discard", "destroy", "drift", "export", "framework-check"]);
 const PARAMETERS: Readonly<Record<string, readonly string[]>> = {
@@ -208,6 +208,22 @@ export function domainOutcome(state: string, intent: OperationIntent, execution?
     ? { outcome: "confirmed" }
     : { outcome: "unverified", recovery: "The discard command completed. Refresh AWS observations to confirm remaining change sets and resources." };
   return { outcome: "confirmed" };
+}
+
+export function stackHookFailureOutcome(state: string, intent: OperationIntent, exitCode: number | null | undefined, planId: string | undefined): Pick<JobView, "outcome" | "summary" | "recovery"> | undefined {
+  if (intent.request.kind === "destroy") return failedTeardownHookOutcome(state, intent);
+  if (exitCode !== 4 || !planId || !(intent.request.kind === "deploy-apply" || intent.request.kind === "deploy-plan" && intent.request.params.autoApply === true)) return;
+  try {
+    const plan = new PlanStore(state).read(planId);
+    if (plan?.identity.mode === "prod" && plan.identity.deployment === intent.view.deployment
+        && plan.result?.status === "hook-failed" && plan.result.verification.verified) {
+      return {
+        outcome: "uncertain",
+        summary: "Infrastructure applied and verified. A production stack hook failed.",
+        recovery: "Review the per-function results in the saved deployment and inspect hook side effects. This apply remains consumed.",
+      };
+    }
+  } catch { /* Unreadable evidence leaves the normal conservative failure outcome. */ }
 }
 
 /** Observation of a durable CLI result never converts lost execution into a rerunnable attempt. */

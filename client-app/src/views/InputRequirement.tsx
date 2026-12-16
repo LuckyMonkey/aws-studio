@@ -1,4 +1,5 @@
 import {
+  inspectorActionGroupClasses,
   inspectorSectionClasses,
   inspectorTitleClasses,
   inspectorHeaderClasses,
@@ -24,12 +25,19 @@ import { AuthorizationDetails } from "./Authorization";
 import { IssueNotice } from "./IssueNotice";
 
 /** A missing value is an issue in the shared notice; a satisfied requirement is a neutral note. */
-export function RequirementNotice({ requirement }: { requirement?: InputRequirement }) {
+export function RequirementNotice({
+  requirement,
+  className = "my-2.5",
+}: {
+  requirement?: InputRequirement;
+  /** Placement only; a gap container passes an empty string. */
+  className?: string;
+}) {
   if (!requirement?.required) return null;
   const issue = requirementIssue(requirement);
-  if (issue) return <IssueNotice issues={[issue]} className="my-2.5" />;
+  if (issue) return <IssueNotice issues={[issue]} className={className} />;
   return (
-    <div className={noticeClasses({ tone: "neutral", className: "my-2.5" })} role="note" data-slot="input-requirement">
+    <div className={noticeClasses({ tone: "neutral", className })} role="note" data-slot="input-requirement">
       <strong>Required input</strong>
       <p className="mt-1 mb-0 text-caption">
         <code>{requirement.name}</code> is required for{" "}
@@ -48,6 +56,17 @@ export function RequirementNotice({ requirement }: { requirement?: InputRequirem
     </div>
   );
 }
+
+/** Source-line labels in the header's vocabulary ("Declared in", "Cataloged in"), never raw roles. */
+const EVIDENCE_LABELS = {
+  declared: "Declared in",
+  derived: "Derived from",
+  field: "Field in",
+  assigned: "Assigned in",
+  linked: "Linked in",
+  catalog: "Cataloged in",
+  wired: "Wired in",
+} as const;
 
 /** From and To, omitting an end the surrounding heading already names (a bundle member's shared endpoint). */
 export function ConnectionEndpoints({
@@ -69,19 +88,21 @@ export function ConnectionEndpoints({
     ] as const
   ).filter(([direction, id]) => except?.[direction === "From" ? "from" : "to"] !== id);
   if (!rows.length) return null;
+  // Header facts: the shared 88 px label column and 24 px caption pitch of `InspectorFacts`,
+  // with each pair kept in its own row element.
   return (
     <dl
       className={cx(
-        "mx-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-0.75 text-caption",
-        compact ? "mt-0 mb-2" : "mt-1 mb-0",
+        "mx-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 text-caption text-graphite",
+        compact ? "my-0" : "mt-1 mb-0",
       )}
       data-slot="connection-endpoints"
     >
       {rows.map(([direction, id]) => (
         <div className="col-span-2 grid grid-cols-subgrid items-baseline" key={direction}>
-          <dt className="text-graphite">{direction}</dt>
-          <dd className="m-0 min-w-0 wrap-anywhere">
-            <button className={buttonClasses({ variant: "link" })} onClick={() => select(id)}>
+          <dt className="min-w-0 wrap-anywhere">{direction}</dt>
+          <dd className="m-0 flex min-h-6 min-w-0 items-center text-ink">
+            <button className={buttonClasses({ variant: "link", className: "wrap-anywhere" })} onClick={() => select(id)}>
               {endpointLabel(index, id)}
             </button>
           </dd>
@@ -164,11 +185,13 @@ export function ConnectionDetails({
   const disabled = onlyIn !== undefined || disabledEndpoints.length > 0;
   const environment = mode === "dev" ? "Development" : "Production";
   const presentation = presentRelationship(edge, index);
+  const lines = presentation.lines.filter((line) => !requirement || line !== REQUIRED_MISSING);
+  // One 12 px rhythm between every block; no block brings its own margin.
   return (
-    <div data-slot="connection-details">
+    <div className="grid min-w-0 gap-3" data-slot="connection-details">
       {description ? (
         <details
-          className={cx("mb-2.5", compact ? "mt-0" : "mt-2.5 first:mt-0")}
+          className="min-w-0"
           key={descriptionId}
           data-slot="connection-description"
         >
@@ -180,10 +203,7 @@ export function ConnectionDetails({
       ) : null}
       {disabled ? (
         <div
-          className={cx(
-            "px-3 py-2.5 border border-rule border-l-[3px] border-l-faint rounded-md bg-[light-dark(var(--field),rgba(141,159,183,.06))] text-caption",
-            compact ? "mt-0" : "mt-3.5 first:mt-0",
-          )}
+          className="px-3 py-2.5 border border-rule border-l-[3px] border-l-faint rounded-md bg-[light-dark(var(--field),rgba(141,159,183,.06))] text-caption"
           role="note"
           aria-label="Connection deployment status"
           data-slot="connection-availability"
@@ -214,16 +234,18 @@ export function ConnectionDetails({
           ) : null}
         </div>
       ) : null}
-      {issue || !requirementIssue(requirement) ? <RequirementNotice requirement={requirement} /> : null}
-      {presentation.lines
-        .filter((line) => !requirement || line !== REQUIRED_MISSING)
-        .map((line) => (
-          <p className="mt-0 mb-2 text-caption" key={line}>
-            {line}
-          </p>
-        ))}
+      {issue || !requirementIssue(requirement) ? <RequirementNotice requirement={requirement} className="" /> : null}
+      {lines.length ? (
+        <div className="grid gap-2">
+          {lines.map((line) => (
+            <p className="m-0 text-caption" key={line}>
+              {line}
+            </p>
+          ))}
+        </div>
+      ) : null}
       {edge.authorization ? (
-        <details className="my-2.5 first:mt-0" data-slot="connection-authorization">
+        <details className="min-w-0" data-slot="connection-authorization">
           <InspectorSummary className="cursor-pointer text-caption text-graphite">
             Permissions
           </InspectorSummary>
@@ -231,7 +253,7 @@ export function ConnectionDetails({
         </details>
       ) : null}
       {requirement && !requirement.required ? (
-        <p className="mt-0 mb-2 text-caption text-graphite">
+        <p className="m-0 text-caption text-graphite">
           Optional in this environment.
           {requirement.status === "default"
             ? " A parameter default supplies it."
@@ -241,18 +263,22 @@ export function ConnectionDetails({
         </p>
       ) : null}
       {requirement ? (
-        <>
-          <h3 className="text-label font-semibold text-balance mt-4 mb-2">
+        // Heading and its explanation 4 px apart, then the actions with their qualifying note.
+        <div className="grid min-w-0 gap-3" data-slot="requirement-guidance">
+          <div className="grid gap-1">
+          <h3 className="m-0 text-label font-semibold text-balance">
             {requirement.status === "missing" ? "Resolve this requirement" : "Manage this input"}
           </h3>
-          <p className="mt-0 mb-2 text-caption">
+          <p className="m-0 text-caption">
             Set a non-blank value in <code>{requirement.file}</code>
             {resource?.kind === "secret"
               ? ". Secret values stay in the local environment file and never belong in a source-code default."
               : ", or define a default on the parameter."}
           </p>
+          </div>
+          <div className={inspectorActionGroupClasses}>
           <div
-            className="empty:hidden flex flex-wrap gap-2 my-3 items-center"
+            className="empty:hidden flex flex-wrap gap-2 items-center"
             data-slot="resource-actions"
           >
             <button
@@ -271,39 +297,41 @@ export function ConnectionDetails({
               {resource?.kind === "secret" ? "Open secret settings" : "Set a parameter default"}
             </button>
           </div>
-          <p className="mt-0 mb-2 text-caption text-graphite">
+          <p className="m-0 text-caption text-graphite">
             Review and apply your draft to update this connection. Saving does not deploy
             infrastructure or upload a secret.
           </p>
-        </>
+          </div>
+        </div>
       ) : null}
       {edge.detail?.trim() || edge.evidence?.length || edge.source ? (
         <details
-          className="my-2.5 first:mt-0 group/configuration"
+          className="group/configuration min-w-0"
           data-slot="connection-configuration"
         >
-          <InspectorSummary className="cursor-pointer text-caption text-graphite group-open/configuration:mb-2.5">
+          <InspectorSummary className="cursor-pointer text-caption text-graphite group-open/configuration:mb-2">
             Configuration
           </InspectorSummary>
-          {edge.detail?.trim() ? <p className="mt-0 mb-2">{edge.detail}</p> : null}
+          <div className="grid min-w-0 gap-2">
+          {edge.detail?.trim() ? <p className="m-0 text-caption">{edge.detail}</p> : null}
           {edge.provenance === "derived" ? (
-            <p className="mt-0 mb-2 text-caption text-graphite">
+            <p className="m-0 text-caption text-graphite">
               Derived from the linked declaration.
             </p>
           ) : null}
           {edge.provenance === "source" ? (
-            <p className="mt-0 mb-2 text-caption text-graphite">
+            <p className="m-0 text-caption text-graphite">
               Inferred from source; deployment and runtime behavior are not verified.
             </p>
           ) : null}
           {edge.evidence?.length ? (
-            <div className="mt-4 grid gap-3" data-slot="connection-evidence">
+            <div className="mt-2 grid gap-3" data-slot="connection-evidence">
               {edge.evidence.map((item) => (
                 <div key={`${item.role}:${item.location.file}:${item.location.start}`}>
                   <Written
                     placement="evidence"
                     location={item.location}
-                    label={item.role === "derived" ? "Derived from" : item.role}
+                    label={EVIDENCE_LABELS[item.role]}
                   />
                   {item.excerpt ? (
                     <a
@@ -322,6 +350,7 @@ export function ConnectionDetails({
           ) : edge.source ? (
             <Written location={edge.source} />
           ) : null}
+          </div>
         </details>
       ) : null}
     </div>

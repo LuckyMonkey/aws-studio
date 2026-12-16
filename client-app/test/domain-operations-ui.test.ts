@@ -39,3 +39,23 @@ test("pending source edits block outbound domain inspection and saved-domain pur
   await ui.act(async () => resolveHealth(Response.json({ context, hostname: "app.example.com", sourceHash: "source-1", observedAt: context.observedAt, dns: { status: "resolved", addresses: ["8.8.8.8"], detail: "Fixture" }, tls: { status: "valid", detail: "Fixture" }, http: { status: "observed", code: 200, detail: "Fixture" }, application: { status: "html-document", detail: "Sign-in unverified" } })));
   assert.equal(mounted.queryByRole("heading", { name: "Observed app.example.com" }), null);
 });
+
+test("private Studio shows saved DNS receipts without starting a live domain operation", async () => {
+  const calls: string[] = [];
+  mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    assert.equal(url, "/api/identity/domain-dns/history");
+    return Response.json([{ id: "local", hostname: "app.example.com", zoneId: "ZOWNED123", status: "accepted-pending",
+      context, changeId: "synthetic-change", submittedAt: context.observedAt, message: "Saved operation receipt." }]);
+  });
+  const mounted = ui.render(require("react").createElement(view.DomainOperationsPanel, {
+    selection, sourceBusy: false, sourceRevision: "source-1", historyOnly: true,
+  }));
+  ui.fireEvent.click(await mounted.findByText("Saved DNS operation receipts"));
+  ui.fireEvent.click(mounted.getByRole("button", { name: /app.example.com/ }));
+  await mounted.findByText("Saved operation receipt.");
+  assert.ok(mounted.getByText("synthetic-change"));
+  assert.equal(mounted.queryByText("Observe authoritative propagation"), null);
+  assert.equal(mounted.queryByText("Inspect live DNS / TLS / HTTP"), null);
+  assert.ok(calls.every(url => url.endsWith("/domain-dns/history")));
+});

@@ -51,16 +51,17 @@ entry to the canonical `framework-config/workloads/<section>.ts` export (`http`,
 `tasks`, etc.). Existing imports, comments and fragments are preserved; the existing root
 array registration remains in place. A missing kind module is created and explicitly
 registered. Computed/ambiguous canonical maps receive a corrective source-owned refusal.
-Developers can still deliberately compose smaller maps through root arrays. Catalog
-creation writes named descriptors and explicitly composes them in `inputs/index.ts` or `stacks/index.ts`.
+Developers can still deliberately compose smaller maps through root arrays. Input
+creation writes named descriptors and explicitly composes them in `inputs/index.ts`.
 Creation tags travel through generated-source review and history.
 
-New input/secret descriptors use `framework-config/inputs/<kebab-name>.ts`; native stack
-descriptors use `framework-config/stacks/<kebab-name>.ts`. The corresponding `index.ts`
-facade explicitly imports and composes each public name. Existing catalog groups retain
-their declaring module; descriptor filenames are never public catalog identity. Native
-classes remain under `cdk-app/lib/app/`, with assembly wiring in
-`cdk-app/lib/application.ts` inside `configureApplication`.
+New input/secret descriptors use `framework-config/inputs/<kebab-name>.ts`. The
+`index.ts` facade explicitly imports and composes each public name. Existing
+catalog groups retain their declaring module. Developers author stack classes
+under `cdk-app/lib/` and instantiate them in native CDK. Studio discovers wired
+stack classes and their public fields under **Stacks** in the Map. Use a typed
+`stack<T>()` descriptor and `linkResources` for workload references.
+[Source indexing](source-indexing.md) describes what Studio can infer.
 
 When the authorized WebSocket `$connect` handler has the same input condition in both
 graphs, a new WebSocket handler's default Deploy choice is **Use $connect condition**.
@@ -68,7 +69,7 @@ Creation copies that selector and comparison into the new declaration, using its
 catalog path and existing imports. Off remains available; incompatible local/cloud-only
 choices are refused. Existing-target route aliases retain their target's settings.
 
-Current source implements **Add to Application**, not a disabled menu. [AddMenu](../../../client-app/src/views/AddMenu.tsx) opens [CreationWizard](../../../client-app/src/views/CreationWizard.tsx); `CREATORS`, `CreationRequest` and `readCreationRequest` in [shared/creation.ts](../../../client-app/shared/creation.ts) define forms and server-revalidated inputs. `InspectorDraft.beginCreation` stages one complete creation; it cannot be mixed with unrelated edits in a batch.
+[Add to application](../../../client-app/src/views/AddMenu.tsx) opens [CreationWizard](../../../client-app/src/views/CreationWizard.tsx). Each option in its `options` list names a Lucide glyph and a `tone`: the map colour of what it creates, from `ICON_TINT` or the island it founds or joins in `scene/look.ts`. The option lights in that colour on hover and focus, so a new creator needs a `tone` rather than a colour of its own. `CREATORS`, `CreationRequest` and `readCreationRequest` in [shared/creation.ts](../../../client-app/shared/creation.ts) define forms and server-revalidated inputs. `InspectorDraft.beginCreation` stages one complete creation; it cannot be mixed with unrelated edits in a batch.
 
 The Cognito view's federation creator reuses this transaction for literal
 `framework-config/auth/additional-providers.ts` entries. OIDC declares/reuses a catalog secret
@@ -78,7 +79,7 @@ identities. External provider configuration, secret access and actual sign-in re
 unverified until separately observed. Provider metadata reads are allowlisted and never
 request secret values. See the [identity guide](../../framework-studio/identity-and-domains.md).
 
-The Stack creator also supplies an authenticated-only identity-pool template through
+The Cognito workspace supplies an authenticated-only identity-pool template through
 native `identityPoolAccess`. Guest/classic flows are disabled, web-identity trust is
 constrained by pool audience and authenticated amr, and ambiguous token role mapping
 denies credentials. The default authenticated role is always permissionless. A distinct
@@ -94,6 +95,17 @@ protocol, or choose **None** and register the function on a gateway later. Selec
 an HTTP or WebSocket gateway requires a route path or WebSocket route key. The HTTP
 form includes the method and authentication choices. Event functions use native
 triggers. AgentCore tools can join a gateway in the same reviewed source change.
+
+Custom Resource functions declare a TypeScript Lambda under `customResources` and use
+`compute/custom-resources/<id>` by default. Both creation and repair use the
+`lambda/custom-resource` starter. An application can override the starter in
+`framework-config/templates/lambda/custom-resource/` with the standard manifest and files.
+The starter uses a typed `CustomResourceEvent` and handles Create, Modify and Delete.
+Production creation and the function's **Settings** expose **Post create**, **Post modify**
+and **Pre delete**. These switches save through source review and default to Off.
+From the Development map, run a local test for one enabled Custom Resource Lambda in its
+hover card, or run all locally enabled functions in the order shown in **Test Custom Resources**.
+Both run the selected lifecycle operation regardless of the Production hook switches.
 
 **Add to application → API** creates a gateway of the selected protocol. HTTP requires
 the project's configured Cognito pool and app client. Each app-owned HTTP or WebSocket

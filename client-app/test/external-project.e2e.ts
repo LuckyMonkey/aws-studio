@@ -17,7 +17,7 @@ import type { Snapshot } from "../shared/model";
  * The project is a writable copy of the recorded starter with its own installed release,
  * changed so that each way Studio reads a project is observable:
  *   - its deployment inputs gain PROOF_SETTING (read in Studio's own process);
- *   - its database gets a project-specific ID (recognized through its framework role);
+ *   - its database gets a project-specific ID and keeps its declared ownership semantics;
  *   - its app is renamed in cdk-app/cdk.json (read from the project root);
  *   - its framework installation is its own copy (the evaluator must use it).
  * STUDIO_UNDER_TEST points the test at another Studio checkout, such as one before this support.
@@ -57,6 +57,7 @@ test("Studio opens a separate project and reads that project, not its own checko
     const databaseSource = readFileSync(database, "utf8");
     assert.ok(databaseSource.includes('id: "application"'));
     writeFileSync(database, databaseSource.replace('id: "application"', 'id: "external"'));
+    const declaresGateways = existsSync(path.join(project, "framework-config/workloads/api-gateways.ts"));
     const projectSource = readSourceManifest(project).digest;
 
     // The direct entry point also works when the caller belongs to no package.
@@ -84,12 +85,16 @@ test("Studio opens a separate project and reads that project, not its own checko
         for (const [id, facts] of Object.entries(model.ownership ?? {})) {
           assert.ok(["developer", "framework"].includes(facts.managedBy), `${label}: ${id} needs an owner in ${model.mode}`);
         }
+        for (const id of ["gateway:http", "gateway:websocket"]) {
+          assert.equal(model.ownership?.[id]?.managedBy, declaresGateways ? "developer" : "framework", `${label}: ${id} follows its declaration in ${model.mode}`);
+          assert.equal(model.ownership?.[id]?.basis, declaresGateways ? "default" : "catalog", `${label}: ${id} records its ownership source in ${model.mode}`);
+        }
         for (const id of ["framework-stack:DevLambdaReplayStack", "framework-stack:FrontendWebsiteS3Stack",
-          "gateway:http", "gateway:websocket", "database:external", "resource:rds.database",
-          "framework:deployment.localDevUrl"]) {
+          "resource:rds.database", "framework:deployment.localDevUrl"]) {
           assert.equal(model.ownership?.[id]?.managedBy, "framework", `${label}: Studio recognizes ${id} in ${model.mode}`);
         }
-        for (const id of ["framework:deployment.proofSetting", "resource:referenceExamples", "lambda:sign-in"]) {
+        assert.equal(model.ownership?.["database:external"]?.basis, "default", `${label}: the renamed database has no explicit ownership in ${model.mode}`);
+        for (const id of ["framework:deployment.proofSetting", "resource:referenceExamples", "lambda:sign-in", "database:external"]) {
           assert.equal(model.ownership?.[id]?.managedBy, "developer", `${label}: ${id} belongs to the project in ${model.mode}`);
         }
       }

@@ -1,6 +1,9 @@
 import type { ComponentPropsWithRef } from "react";
 import { cx } from "./classes";
 
+export const overlayRadiusClass = "rounded-lg";
+export const popoverTitleClasses = "m-0 font-sans text-body font-semibold";
+
 export function cardClasses({ variant = "regular", className }: { variant?: "regular" | "state" | "document"; className?: string } = {}): string {
   return cx(
     "min-w-0 border border-rule bg-sheet p-4 text-ink wrap-anywhere",

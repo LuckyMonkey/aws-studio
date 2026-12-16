@@ -109,6 +109,17 @@ Use the shared builder and errors helpers. Define the feature's public object, n
 input/payload types, Zod schemas, and resolvers in its feature file. Use the shared
 GraphQLContext; do not initialize a database or verify tokens inside feature resolvers.
 
+For each exposed model with Access Graph rules, bind the object in the Pothos
+builder from `aws-studio/graphql/access` and keep the schema type named for
+its Prisma model unless the feature declares an explicit binding to a different
+name. Scope the runtime to the verified viewer. Use visible rows for every
+page and count, check permissions and scalar visibility, omit server-only
+fields, and authorize proposed changes with the stored row inside the write
+transaction. Contract Chain fails a governed type with a missing binding.
+Run the executed-schema tests for allowed and denied actors and proposed values
+before renewing API proof. [Access Graph wiring](../PRISMA-ACCESS.md)
+
+
 | Operation | Standard shape |
 | --- | --- |
 | List | `Query.<plural>: [<Model>!]!`, direct object list |

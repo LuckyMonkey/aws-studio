@@ -17,7 +17,7 @@ module.exports = {
   "stateful:references": [["cli/stateful-references.ts"]],
   "export:cdk-outputs": [["cli/export-cdk-outputs.mjs"]],
   "task:cloud": [["cli/run-cloud-task.ts"]],
-  "db:migrate:cloud": [["cli/run-cloud-task.ts", "db-migrate"]],
+  "db:migrate:cloud": [["cli/production-database-migration.ts"]],
   "db:generate": [["cli/database/generate.ts"]],
   "db:scaffold": [["cli/database/scaffold-cli.ts"]],
   "db:prepare-local": [["cli/database/prepare-local-database-cli.ts"]],

@@ -29,7 +29,7 @@ test.beforeEach(async ({ studio, context }) => {
 });
 
 for (const width of [1440, 320])
-  test(`profile menu keeps trigger focus through discovery and allows keyboard navigation at ${width}px`, async ({ page, studio }) => {
+  test(`profile menu keeps focus inside through discovery and returns it on Escape at ${width}px`, async ({ page, studio }) => {
     let resolve!: () => void;
     const discovered = new Promise<void>(done => { resolve = done; });
     studio.reply("GET", "/api/aws-connections", async route => {
@@ -42,13 +42,12 @@ for (const width of [1440, 320])
     await trigger.click();
     const panel = page.getByRole("dialog");
     const select = panel.getByRole("combobox", { name: "AWS profile", exact: true });
-    await expect(trigger).toBeFocused();
+    const close = panel.getByRole("button", { name: "Close AWS profile", exact: true });
+    await expect(close).toBeFocused();
     await expect(select).not.toBeFocused();
     resolve();
     await expect(select).toBeEnabled();
-    await expect(trigger).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(panel.getByRole("button", { name: "Close AWS profile", exact: true })).toBeFocused();
+    await expect(close).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(panel.getByRole("button", { name: "Configure AWS profiles", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
@@ -57,7 +56,7 @@ for (const width of [1440, 320])
     await expect(trigger).toBeFocused();
     await trigger.press("Enter");
     await expect(panel).toBeVisible();
-    await expect(trigger).toBeFocused();
+    await expect(close).toBeFocused();
     await expect(select).not.toBeFocused();
   });
 

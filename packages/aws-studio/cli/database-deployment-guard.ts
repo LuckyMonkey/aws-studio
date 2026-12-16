@@ -49,7 +49,7 @@ function databaseTags(instance: any, aws: AwsTarget, read: AwsReader): ReadonlyM
 }
 
 /** Read the immutable RDS ID while the reviewed deployed stack still owns the writer. */
-export function readPrimaryDatabaseResourceId(physicalId: string, identity: DeploymentIdentity & StackLineage, aws: AwsTarget, read: AwsReader = runAwsSync): string {
+export function readPrimaryDatabaseWriter(physicalId: string, identity: DeploymentIdentity & StackLineage, aws: AwsTarget, read: AwsReader = runAwsSync) {
   const instances = read(["rds", "describe-db-instances", "--db-instance-identifier", physicalId], aws).DBInstances;
   const writer = Array.isArray(instances) && instances.length === 1 ? instances[0] : undefined;
   if (!isStandalonePostgresWriter(writer) || writer.DBInstanceIdentifier !== physicalId ||
@@ -63,7 +63,12 @@ export function readPrimaryDatabaseResourceId(physicalId: string, identity: Depl
       (identity.stage && tags.get(IDENTITY_TAGS.stage) !== identity.stage)) {
     throw new Error("The live RDS writer belongs to a different deployment or its ownership is uncertain. Verify its identity before preparing teardown.");
   }
-  return writer.DbiResourceId;
+  return {
+    resourceId: writer.DbiResourceId as string,
+    deletionProtection: typeof writer.DeletionProtection === "boolean" ? writer.DeletionProtection : undefined,
+    allocatedStorage: typeof writer.AllocatedStorage === "number" ? writer.AllocatedStorage as number : undefined,
+    maxAllocatedStorage: typeof writer.MaxAllocatedStorage === "number" ? writer.MaxAllocatedStorage as number : undefined,
+  };
 }
 
 function mayBeRetainedWriter(resource: RetainedResourceEvidence): boolean {

@@ -20,8 +20,16 @@ function fixture() {
   let allocated = 0;
   let localHolder: JobView | undefined;
   const active = new Set<string>();
-  const plans: any = { dev: { identity: { deployment: "example-dev", mode: "dev", account: "123456789012", region: "us-east-1" }, profile: "developer", status: "ready", expired: false, confirmation: { level: "click", reasons: [] }, review: "template", synthesis: { current: true }, stacks: [] },
-    prod: { identity: { deployment: "example-prod", mode: "prod", account: "123456789012", region: "us-east-1" }, profile: "developer", status: "ready", expired: false, confirmation: { level: "click", reasons: [] }, review: "template", stacks: [] } };
+  const account = "123456789012";
+  const region = "us-east-1";
+  const appId = "e0c1a852-07e2-4eac-bcab-251553ff5397";
+  const profile = "developer";
+  const targets = (["dev", "prod"] as const).map(mode => ({ name: `example-${mode}`, mode, stage: mode, account, region, appId, origin: "declared" as const }));
+  const plans = Object.fromEntries(targets.map(target => [target.mode, {
+    identity: { deployment: target.name, mode: target.mode, account, region }, profile,
+    status: "ready", expired: false, confirmation: { level: "click", reasons: [] },
+    review: target.mode === "prod" ? "change-set" : "template", synthesis: { current: true }, stacks: [],
+  }]));
   const run: any = async (spec: any) => {
     (calls as string[][]).push([...spec.args]);
     const selected = spec.args.some((argument: string) => argument.startsWith("label=com.matts-aws-framework.project=")) ? containers.filter(item => item.ID.startsWith("runner")) : containers.filter(item => !item.ID.startsWith("runner"));
@@ -36,10 +44,10 @@ function fixture() {
   const local = new LocalEnvironment(root, tools, run, env, root, root);
   const context = { root, env, tools, run, local, exportDirectory: root,
     jobs: { holder: (lock: string) => lock === "local" ? localHolder : active.has(lock) ? { id: lock, kind: lock, status: "running" } : undefined },
-    targets: () => [{ name: "example-dev", mode: "dev", origin: "implicit" }, { name: "example-prod", mode: "prod", origin: "declared" }],
-    profiles: async () => [{ name: "developer" }], probeDocker: async () => ({ engine: "running", desktop: true }),
+    targets: () => targets,
+    profiles: async () => [{ name: profile }], probeDocker: async () => ({ engine: "running", desktop: true }),
     plans: { read: (key: string) => plans[key], allocate: () => { allocated++; return "next-plan"; }, path: (key: string) => path.join(root, key) },
-    teardowns: { read: (key: string) => ({ deployment: `example-${key}`, mode: key, account: "123456789012", region: "us-east-1", digest: "reviewed", expiresAt: new Date(Date.now() + 60_000).toISOString() }), path: (key: string) => path.join(root, key) },
+    teardowns: { read: (key: string) => ({ deployment: `example-${key}`, mode: key, account, region, digest: "reviewed", expiresAt: new Date(Date.now() + 60_000).toISOString(), scope: { root, profile, appId, stage: key } }), path: (key: string) => path.join(root, key) },
     followStacks: () => () => {}, changed() {}, stopManaged: async () => active.clear(),
   } as unknown as OperationContext;
   return { root, context, local, calls, active, plans, allocated: () => allocated,
@@ -70,7 +78,7 @@ test("template synthesis and production operations stay available during local d
     const requests: OperationRequest[] = [
       { kind: "deploy-plan", params: { deployment: "example-dev", profile: "developer", review: "template" } },
       { kind: "deploy-apply", params: { plan: "prod", profile: "developer" } },
-      { kind: "destroy", params: { deployment: "example-prod", mode: "prod", profile: "developer", confirm: "example-prod", review: "prod" } },
+      { kind: "destroy", params: { deployment: "example-prod", mode: "prod", profile: "developer", region: "us-east-1", confirm: "example-prod", review: "prod" } },
       { kind: "export", params: { deployment: "example-prod", profile: "developer" } },
     ];
     for (const request of requests) { assert.equal(changesDevelopmentResources(f.context, request), false); assert.equal((await buildOperation(f.context, request)).kind, request.kind); }

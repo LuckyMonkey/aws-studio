@@ -3,7 +3,7 @@ import { inspectorHeaderClasses } from "../inspector-ui";
 import { EntityIcon } from "./EntityIcon";
 import { EntityName } from "./EntityName";
 import { buttonClasses } from "../ui/Button";
-import { NetworkControls } from "./NetworkControls";
+import { NetworkControls, NetworkRemoval } from "./NetworkControls";
 import { VpcPrivateZones } from "./PrivateZones";
 import { useMemo } from "react";
 import { catalogAvailability, environments } from "../deployment";
@@ -154,6 +154,7 @@ export function IslandInspector({ id }: { readonly id: string }) {
         </InspectorDisclosure>
       )}
       {entries}
+      {network ? <NetworkRemoval id={id} /> : null}
     </>
   );
 }

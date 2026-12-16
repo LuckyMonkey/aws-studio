@@ -10,18 +10,24 @@ import { lineAndColumn, literalKey, parse, unwrap } from "./syntax";
 import { toRelative } from "../files";
 import { STACK_MEMBER_TAGGING, tagFacts, UNCATALOGED_STACK_TAGGING } from "../model/tags";
 
-export interface ExportStackSource {
+export interface StackSource {
   readonly className: string;
   readonly location: SourceLocation;
-  readonly outputs: NonNullable<ModelResource["stackOutputs"]>;
+  /** Present on stacks with root environment exports. */
+  readonly outputs?: NonNullable<ModelResource["stackOutputs"]>;
   readonly usage?: ModelResource["stackUsage"];
   readonly members?: readonly StackMember[];
+}
+type ExportStackSource = StackSource & Required<Pick<StackSource, "outputs">>;
+
+export function stackSourceId(stack: StackSource): string {
+  return stack.outputs ? `framework-stack:${stack.className}` : `native-stack:${stack.location.file}#${stack.className}`;
 }
 
 /** Join class definitions by source as well as name. A project can define an unrelated
  * stack with the same name as one in its installed release. */
-export function matchesExportStack(stack: CatalogEntrySource["stack"], exported: ExportStackSource): boolean {
-  return stack?.className === exported.className && stack.location?.file === exported.location.file;
+export function matchesStackSource(stack: CatalogEntrySource["stack"], source: StackSource): boolean {
+  return stack?.className === source.className && stack.location?.file === source.location.file;
 }
 
 /** Only outputs on the exporter's public allowlist leave the source reader.
@@ -89,7 +95,8 @@ export function readExportStacks(repositoryRoot: string, sites = readConstructor
 }
 
 /** Declared framework stack lifecycles, using the model's actual WebSocket AWS lanes. */
-function absent(stack: ExportStackSource, model: ModeModel): boolean {
+function absent(stack: StackSource, model: ModeModel): boolean {
+  if (!stack.outputs) return false;
   if (stack.usage?.status === "unreferenced") return true;
   switch (stack.className) {
     case "DevLambdaReplayStack": return model.mode !== "dev";
@@ -100,8 +107,8 @@ function absent(stack: ExportStackSource, model: ModeModel): boolean {
   }
 }
 
-/** Reuse catalog identities such as Cognito and RDS; add only missing export stacks. */
-export function withExportStacks(model: ModeModel, stacks: readonly ExportStackSource[]): ModeModel {
+/** Reuse catalog identities and add the stacks found in CDK source. */
+export function withSourceStacks(model: ModeModel, stacks: readonly StackSource[]): ModeModel {
   const resources = [...model.resources];
   const tagging = { ...model.tagging };
   const exportIds = new Map<string, string>();
@@ -110,17 +117,17 @@ export function withExportStacks(model: ModeModel, stacks: readonly ExportStackS
     if (stack.className === "RdsStack" && stack.location.file === "node_modules/aws-studio/cdk/rds-stack.ts"
       && model.managedDatabase?.provisioning !== "framework") continue;
     const existing = resources.findIndex((item) => item.kind === "stack" && item.stackClass === stack.className && item.stackFile === stack.location.file);
-    const id = existing >= 0 ? resources[existing]!.id : `framework-stack:${stack.className}`;
-    exportIds.set(stack.className, id);
+    const id = existing >= 0 ? resources[existing]!.id : stackSourceId(stack);
+    if (stack.outputs) exportIds.set(stack.className, id);
     const item: ModelResource = existing >= 0 ? resources[existing]! : { id, path: [stack.className], kind: "stack", absent: absent(stack, model), stackClass: stack.className, stackFile: stack.location.file, frameworkStack: true, stackUsage: stack.usage };
-    const updated = { ...item, frameworkManaged: item.frameworkManaged ?? ("outputs" as const), stackOutputs: stack.outputs };
+    const updated = stack.outputs ? { ...item, frameworkManaged: item.frameworkManaged ?? ("outputs" as const), stackOutputs: stack.outputs } : item;
     if (existing >= 0) resources[existing] = updated; else resources.push(updated);
     // Tagged like any stack; one without a stacks entry yet starts empty.
-    if (existing < 0) tagging[id] ??= tagFacts(id, {}, UNCATALOGED_STACK_TAGGING);
+    if (existing < 0 && stack.outputs) tagging[id] ??= tagFacts(id, {}, UNCATALOGED_STACK_TAGGING);
     for (const member of stack.members ?? []) {
       const memberId = `${id}.${member.name}`;
       const capability = member.category === "value" ? { kind: "logical" as const, note: "Public stack values have no independently taggable AWS resource." } : STACK_MEMBER_TAGGING;
-      tagging[memberId] ??= tagFacts(memberId, {}, capability, { entity: id, tags: tagging[id]?.effective ?? {} });
+      if (stack.outputs) tagging[memberId] ??= tagFacts(memberId, {}, capability, { entity: id, tags: tagging[id]?.effective ?? {} });
       if (resources.some(resource => resource.id === memberId)) continue;
       resources.push({ id: memberId, path: [...item.path, member.name], parent: id, kind: "member", absent: item.absent,
         nativeKind: member.category === "construct" ? "resource" : member.category, typeText: member.typeText, memberSource: "class" });

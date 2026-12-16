@@ -9,8 +9,7 @@ and [Database](../DATABASE.md#changing-storage) for migration operations.
    to deploy from a request to review or edit source/docs.
 2. Inspect the source and working tree. Identify infrastructure replacements, database
    changes, and coupled client/auth changes. Preserve unrelated edits and secrets.
-3. Prepare a reviewable release: build/verify, synth/diff where credentials permit,
-   inspect planned SQL, and determine compatible deployment/migration ordering.
+3. Prepare the build, verification and authorized target-specific change review. Check the app pin, installed migration CLI and deployed task against the [database release prerequisites](../PROD-DEPLOYMENT.md#database-release) before any cloud database command. Inspect SQL offline and determine the compatible deployment/migration order.
 4. Use existing authorization for the specified release. If authorization is missing,
    present the concrete planned action and unresolved risks after preparation. Never
    ask again for an already authorized action in the same environment/scope.

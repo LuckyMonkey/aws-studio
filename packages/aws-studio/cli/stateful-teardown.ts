@@ -33,6 +33,9 @@ export function statefulTeardownConsequences(templates: ReadonlyMap<string, any>
   const durableDatabaseTypes = /^(AWS::EC2::(?:VPC|VPCCidrBlock|Subnet|RouteTable|SubnetRouteTableAssociation|Route|InternetGateway|VPCGatewayAttachment|EgressOnlyInternetGateway|SecurityGroup|SecurityGroupIngress|SecurityGroupEgress|VPCEndpoint|NatGateway|EIP)|AWS::RDS::(?:DBSubnetGroup|DBParameterGroup)|AWS::KMS::Key|AWS::SecretsManager::(?:Secret|SecretTargetAttachment))$/;
   for (const [identity, entry] of resources) {
     const { stack, resource } = entry;
+    if (resource.Type === "AWS::RDS::DBInstance" && !retained(resource) && resource.Properties?.DeletionProtection === true) {
+      blockers.push(`${identity}: deployed deletion protection prevents removing this RDS instance. Deploy a reviewed change that keeps the instance or disables deletion protection before teardown.`);
+    }
     if (!retained(resource)) continue;
     if (resource.Type === "AWS::RDS::DBInstance") {
       const visited = new Set<string>();

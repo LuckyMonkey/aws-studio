@@ -10,9 +10,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { CATEGORY_DESCRIPTION, CATEGORY_LABEL, type EdgeCategory } from "../lookup";
-import { buildScene, type Scene, type SceneNode } from "../scene/build";
+import { CATEGORY_DESCRIPTION, CATEGORY_LABEL, titleOf, type EdgeCategory } from "../lookup";
+import { buildScene, iconBadges, type Scene, type SceneNode } from "../scene/build";
 import { islandDrawOrder, islandSlabs } from "../scene/slabs";
 import {
   DRAG_THRESHOLD,
@@ -56,6 +57,7 @@ import { AddMenu } from "./AddMenu";
 import { useStudio } from "../studio";
 import { HoverContent, ResourceHoverContent } from "./ResourceHoverContent";
 import { InspectorContent } from "./Inspector";
+import { MapIconBadges } from "./EntityIcon";
 import { InspectorNavigationControls } from "./InspectorNavigation";
 import { ResourceBrowser, type BrowserMemory } from "./ResourceBrowser";
 import { ConnectionHoverContent } from "./ConnectionHoverContent";
@@ -64,7 +66,13 @@ import { WorkspacePanel } from "./WorkspacePanel";
 import { MapEntityNavigator } from "./map/MapEntityNavigator";
 import { MapToolbar } from "./map/MapToolbar";
 import { ComposePreview } from "./map/ComposePreview";
+import { CostEstimates } from "./map/CostEstimates";
 import { ThemeToggle } from "./map/ThemeToggle";
+import { CustomResourceActions, CustomResourceRun, useCustomResourceRun, type CustomResourceTests, type CustomResourceTestTarget } from "./map/CustomResourceRun";
+import { WorkflowInvokeDialog, type WorkflowInvocation } from "./map/WorkflowInvokeDialog";
+import { Button } from "../ui/Button";
+import { useLocalRuntime } from "../deploy/local-runtime";
+import { localCustomResourceTargets } from "../../shared/custom-resources";
 import { tagGroups, tagKeys, UNTAGGED_FILTER } from "../tag-groups";
 
 const TAG_VIEW_STORAGE = "framework-studio:isometric-tag-filter";
@@ -130,6 +138,22 @@ const CATEGORIES = (Object.keys(CATEGORY_LABEL) as EdgeCategory[]).filter(
   (category) => category !== "structure",
 );
 
+function focusMapControl(event: ReactKeyboardEvent<HTMLElement>, axis: "horizontal" | "vertical", selector = "button") {
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)];
+  const index = buttons.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  const previous = axis === "horizontal" ? "ArrowLeft" : "ArrowUp";
+  const following = axis === "horizontal" ? "ArrowRight" : "ArrowDown";
+  const next = event.key === "Home" ? 0
+    : event.key === "End" ? buttons.length - 1
+    : event.key === previous ? (index - 1 + buttons.length) % buttons.length
+    : event.key === following ? (index + 1) % buttons.length
+    : undefined;
+  if (next === undefined) return;
+  event.preventDefault();
+  buttons[next]?.focus();
+}
+
 export function Isometric() {
   const {
     model,
@@ -144,6 +168,7 @@ export function Isometric() {
     entityAliases,
     namingRevision,
   } = useStudio();
+  const runtime = useLocalRuntime();
   const hasEntities =
     model.targets.length > 0 || model.resources.length > 0 || !!model.networks?.length;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -157,6 +182,7 @@ export function Isometric() {
   );
   // Starts on with every page load: errors show whatever the category filters hide.
   const [errorsShown, setErrorsShown] = useState(true);
+  const [focusedFilter, setFocusedFilter] = useState<EdgeCategory | "errors">();
   const [query, setQuery] = useState("");
   const [resourceKind, setResourceKind] = useState("");
   // Whether Resources is open beneath any inspector; a selection always shows its inspector.
@@ -171,6 +197,8 @@ export function Isometric() {
   const tagKeyRef = useRef<HTMLSelectElement>(null);
   const [tagFilter, setTagFilter] = useState(rememberedTagFilter);
   const [hover, setHover] = useState<Hover | undefined>();
+  const [workflowInvocation, setWorkflowInvocation] = useState<WorkflowInvocation>();
+  const invocationReturnFocus = useRef<HTMLElement | null>(null);
   const [pointingAtEntity, setPointingAtEntity] = useState(false);
   const tooltipId = useId();
   const [keyboardAnchor, setKeyboardAnchor] = useState<HTMLButtonElement>();
@@ -236,6 +264,28 @@ export function Isometric() {
         : topology,
     [topology, model, activeTagKey, filterValue],
   );
+  const customResources = useMemo(() => {
+    if (model.mode !== "dev" || model.status !== "ok" || model.stale) return [];
+    return model.targets.filter(target => target.role === "customResource")
+      .map(target => ({ id: target.ref, name: titleOf(index, target.ref), local: target.lanes.local }))
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  }, [model, index]);
+  const defaultCustomResourceOrder = useMemo(() => localCustomResourceTargets(model), [model]);
+  const customResourceTests = useCustomResourceRun(snapshot.revision, defaultCustomResourceOrder);
+  const hoveredCustomResource = runtime.ready && hover?.kind === "node"
+    ? customResources.find(target => target.id === hover.id && target.local)
+    : undefined;
+  const developmentReady = model.mode === "dev" && model.status === "ok" && !model.stale;
+  const hoveredTarget = hover?.kind === "node" ? index.targets.get(hover.id) : undefined;
+  const hoveredWorkflow = runtime.ready && developmentReady && hoveredTarget?.kind === "workflow" && hoveredTarget.lanes.local
+    ? { target: hoveredTarget.ref, name: titleOf(index, hoveredTarget.ref), revision: snapshot.revision }
+    : undefined;
+  // Inspector headers carry the badges this scene paints. Like the Resources list, they keep
+  // issue badges whatever the Errors filter: the inspector states every issue.
+  const iconBadgesById = useMemo(
+    () => new Map([...scene.nodes, ...scene.props].map((item) => [item.id, iconBadges(item)] as const)),
+    [scene],
+  );
   usePublishSightline("map", () => ({
     search: query, resourceKind, categories: [...categories], errorsShown,
     tagFilter: { key: activeTagKey, value: filterValue ?? null }, view,
@@ -259,6 +309,10 @@ export function Isometric() {
     };
   }, [scene]);
   const hasErrors = errorCount.nodes + errorCount.edges > 0;
+  const connectionFilters: readonly (EdgeCategory | "errors")[] = hasErrors
+    ? [...visibleCategories, "errors"]
+    : visibleCategories;
+  const filterEntry = focusedFilter && connectionFilters.includes(focusedFilter) ? focusedFilter : connectionFilters[0];
   useLayoutEffect(() => {
     previousLayout.current = scene.layout;
   }, [scene]);
@@ -761,7 +815,7 @@ export function Isometric() {
   }, [keyboardAnchor, setHovered]);
   // Escape dismisses additional information without moving the reader or ending inspection.
   useEffect(() => {
-    if (!hover || resourcePreview) return;
+    if (!hover || resourcePreview || workflowInvocation) return;
     const dismiss = (event: KeyboardEvent) => {
       if (
         (event.key === "PageDown" || event.key === "PageUp") &&
@@ -776,6 +830,8 @@ export function Isometric() {
         }
       }
       if (event.key !== "Escape") return;
+      const dialog = event.target instanceof Element ? event.target.closest('dialog, [role="dialog"]') : null;
+      if (dialog && dialog.id !== tooltipId) return;
       event.preventDefault();
       event.stopPropagation();
       window.clearTimeout(hoverOpenTimer.current);
@@ -788,7 +844,7 @@ export function Isometric() {
     };
     document.addEventListener("keydown", dismiss, true);
     return () => document.removeEventListener("keydown", dismiss, true);
-  }, [hover, resourcePreview, keyboardAnchor, tooltipId]);
+  }, [hover, resourcePreview, keyboardAnchor, tooltipId, workflowInvocation]);
 
   // High-rate pointers only need one hit test and tooltip position per paint.
   const hoverFrame = useRef<number | undefined>(undefined);
@@ -1121,31 +1177,18 @@ export function Isometric() {
             canvasRef.current?.focus();
             return;
           }
-          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-hover-id]")];
-          const current = items.indexOf(event.target as HTMLButtonElement);
-          if (current < 0) return;
-          const next =
-            event.key === "Home"
-              ? 0
-              : event.key === "End"
-                ? items.length - 1
-                : event.key === "ArrowDown"
-                  ? (current + 1) % items.length
-                  : event.key === "ArrowUp"
-                    ? (current - 1 + items.length) % items.length
-                    : undefined;
-          if (next === undefined) return;
-          event.preventDefault();
-          items[next]?.focus();
+          focusMapControl(event, "vertical", "button[data-hover-id]");
         }}
       />
     ),
     [scene, visibleSelected, index, inspect, setHovered],
   );
 
+  const mapHeading = <h1 className="sr-only">Map</h1>;
   if (!hasEntities) {
     return (
       <div data-ui="landscape-workspace" className="flex h-full min-h-0 flex-col">
+        {mapHeading}
         <p data-ui="empty">
           The {model.mode === "dev" ? "development" : "production"} graph did not load. Open
           configuration health for the reason.
@@ -1156,6 +1199,7 @@ export function Isometric() {
 
   return (
     <div data-ui="landscape-workspace" className="flex h-full min-h-0 flex-col">
+      {mapHeading}
       <MapToolbar
         search={{
           query,
@@ -1189,7 +1233,7 @@ export function Isometric() {
       <div
         data-ui="landscape-content"
         data-landscape-content
-        className="flex min-h-0 min-w-0 flex-1 activity-open:overflow-clip vp-800:flex-col"
+        className="flex min-h-0 min-w-0 flex-1 activity-open:overflow-clip vp-800:flex-col vp-800:not-activity-open:overflow-y-auto"
       >
         <div
           data-ui="landscape"
@@ -1200,7 +1244,9 @@ export function Isometric() {
             "activity-open:h-[calc(100%+min(var(--activity-drawer-visible,var(--activity-drawer)),max(0px,calc(var(--activity-slot-max,100dvh)-var(--activity-bar-height,40px)-1px))))]",
             view === "closed" && "activity-open:vp-800:flex-none",
             // Keep the dock clear of wrapped connection filters when a phone panel opens.
-            model.mode === "dev" ? "min-h-50 vp-800:min-h-70" : "min-h-0 vp-800:min-h-45",
+            model.mode === "dev"
+              ? "min-h-50 vp-800:min-h-70 vp-480:has-[[data-ui=compose-preview]]:min-h-80"
+              : "min-h-0 vp-800:min-h-45",
           )}
           ref={containerRef}
         >
@@ -1230,13 +1276,14 @@ export function Isometric() {
             <div
               data-ui="landscape-chips"
               className="pointer-events-none flex min-w-0 max-w-full flex-1 flex-wrap gap-2 vp-700:basis-full"
-              role="group"
+              role={connectionFilters.length ? "toolbar" : "group"}
               aria-label="Background connections"
               aria-describedby="connection-filter-help"
+              onKeyDown={event => focusMapControl(event, "horizontal")}
             >
               <span id="connection-filter-help" className="sr-only">
-                Filter background connections. Selecting or previewing a resource always shows its
-                connections.
+                Use Left and Right to move between filters. Selecting or previewing a resource always
+                shows its connections.
               </span>
               {visibleCategories.map((category) => (
                 <button
@@ -1244,6 +1291,8 @@ export function Isometric() {
                   data-ui="landscape-chip"
                   className={cx(mapFilterChipClasses, mapFilterSwatchClasses)}
                   aria-pressed={categories.has(category)}
+                  tabIndex={filterEntry === category ? 0 : -1}
+                  onFocus={() => setFocusedFilter(category)}
                   style={{ "--swatch": wireCss(theme, EDGE_COLORS[category]) } as CSSProperties}
                   title={`${categories.has(category) ? "Hide" : "Show"} ${CATEGORY_DESCRIPTION[category]}. Selected resources keep all their connections.`}
                   onClick={() => {
@@ -1264,6 +1313,8 @@ export function Isometric() {
                   data-ui="landscape-chip landscape-errors-chip"
                   className={mapFilterChipClasses}
                   aria-pressed={errorsShown}
+                  tabIndex={filterEntry === "errors" ? 0 : -1}
+                  onFocus={() => setFocusedFilter("errors")}
                   title={`${errorsShown ? "Hide" : "Show"} errors: ${[
                     errorCount.nodes ? `${errorCount.nodes} ${errorCount.nodes === 1 ? "resource" : "resources"}` : "",
                     errorCount.edges ? `${errorCount.edges} ${errorCount.edges === 1 ? "connection" : "connections"} with missing values` : "",
@@ -1305,7 +1356,7 @@ export function Isometric() {
             ref={reserveNotificationClearance}
             data-ui="landscape-bar landscape-bottom"
             className={cx(
-              "pointer-events-none absolute right-(--workspace-gutter) left-(--workspace-gutter) flex gap-3 bottom-3 items-end",
+              "pointer-events-none absolute right-(--workspace-gutter) left-(--workspace-gutter) bottom-3 flex flex-wrap items-end gap-3",
               // Fade before hiding, then return as the closing tray clears the dock.
               // Visibility removes covered controls from the tab order after the exit fade.
               "visible opacity-100",
@@ -1317,14 +1368,18 @@ export function Isometric() {
                 : "activity-expanded:not-vp-800:invisible activity-expanded:not-vp-800:opacity-0 activity-expanded:not-vp-800:duration-[140ms,0ms] activity-expanded:not-vp-800:delay-[0ms,140ms] activity-expanded:not-vp-800:[&_*]:pointer-events-none",
             )}
           >
-            <div className="flex min-w-0 max-w-[calc(100%-104px)] flex-col items-start gap-2">
+            <div className="flex max-w-full shrink-0 flex-col items-start gap-2">
               <ComposePreview motion={motion} present={model.mode === "dev"} />
             </div>
-            <span className="pointer-events-none flex-1" />
-            <ThemeToggle motion={motion} />
-            <AddMenu />
+            <div className="ml-auto flex shrink-0 items-end gap-3">
+              <ThemeToggle />
+              <CostEstimates />
+              {runtime.ready && customResources.length ? <CustomResourceRun key={snapshot.repositoryRoot}
+                repository={snapshot.repositoryRoot} targets={customResources} tests={customResourceTests} /> : null}
+              <AddMenu />
+            </div>
           </div>
-          {hover && !resourcePreview ? (
+          {hover && !resourcePreview && !workflowInvocation ? (
             <HoverCard
               hover={hover}
               scene={scene}
@@ -1332,8 +1387,20 @@ export function Isometric() {
               viewport={live.current.viewport}
               id={tooltipId}
               anchor={keyboardAnchor}
+              customResource={hoveredCustomResource}
+              customResourceTests={customResourceTests}
+              onInvokeWorkflow={hoveredWorkflow ? () => {
+                invocationReturnFocus.current = keyboardAnchor ?? canvasRef.current;
+                tooltipPointed.current = false;
+                setHovered(undefined);
+                setHover(undefined);
+                setKeyboardAnchor(undefined);
+                setWorkflowInvocation(hoveredWorkflow);
+              } : undefined}
               interactiveLabel={
-                index.resources.get(hover.id)?.kind === "group" ? nodes.get(hover.id)?.label : undefined
+                hoveredCustomResource ? `Test ${hoveredCustomResource.name} locally`
+                  : hoveredWorkflow ? `Invoke ${hoveredWorkflow.name} locally`
+                  : index.resources.get(hover.id)?.kind === "group" ? nodes.get(hover.id)?.label : undefined
               }
               onInspect={(id) => {
                 tooltipPointed.current = false;
@@ -1381,7 +1448,9 @@ export function Isometric() {
             }
           >
             {view === "inspector" && selected !== undefined ? (
-              <InspectorContent selected={selected} />
+              <MapIconBadges.Provider value={iconBadgesById}>
+                <InspectorContent selected={selected} />
+              </MapIconBadges.Provider>
             ) : (
               <ResourceBrowser
                 scene={scene}
@@ -1404,6 +1473,16 @@ export function Isometric() {
           </WorkspacePanel>
         ) : null}
       </div>
+      {workflowInvocation ? <WorkflowInvokeDialog invocation={workflowInvocation}
+        unavailable={!developmentReady || workflowInvocation.revision !== snapshot.revision
+          ? "Development declarations changed. Close this dialog and reopen the workflow from the map."
+          : !runtime.ready ? "Run the local stack before invoking this workflow." : undefined}
+        onClose={() => {
+          setWorkflowInvocation(undefined);
+          const previous = invocationReturnFocus.current;
+          (previous?.isConnected ? previous : canvasRef.current)?.focus({ preventScroll: true });
+          invocationReturnFocus.current = null;
+        }} /> : null}
     </div>
   );
 }
@@ -1420,6 +1499,9 @@ function visibleViewport(container: HTMLElement | null, viewport: Viewport): Vie
 function HoverCard(props: {
   readonly hover: Hover;
   readonly interactiveLabel?: string;
+  readonly customResource?: CustomResourceTestTarget;
+  readonly customResourceTests: CustomResourceTests;
+  readonly onInvokeWorkflow?: () => void;
   readonly onInspect: (id: string) => void;
   readonly onFocusLeave: () => void;
   readonly scene: Scene;
@@ -1440,7 +1522,16 @@ function HoverCard(props: {
         : undefined;
   if (current.kind === "node" || current.kind === "prop") {
     if (!resource) return null;
-    content = <ResourceHoverContent resource={resource} onInspect={props.onInspect} />;
+    content = <>
+      <ResourceHoverContent resource={resource} onInspect={props.onInspect} />
+      {props.customResource ? <div className="mt-3 border-t border-map-rule pt-3">
+        <p className="mt-0 mb-2 text-caption font-medium text-map-muted">Test locally</p>
+        <CustomResourceActions tests={props.customResourceTests} targets={[props.customResource]} scope={props.customResource.id} />
+      </div> : null}
+      {props.onInvokeWorkflow ? <div className="mt-3 border-t border-map-rule pt-3">
+        <Button type="button" size="dense" aria-haspopup="dialog" onClick={props.onInvokeWorkflow}>Invoke</Button>
+      </div> : null}
+    </>;
   } else if (current.kind === "edge") {
     const sceneEdge = props.scene.edges.find((candidate) => candidate.id === current.id);
     const edge = sceneEdge?.edge;

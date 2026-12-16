@@ -22,12 +22,20 @@ const localStat = (file: string) => {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 };
 
-/** Fixed local files only, with no symlink traversal and no arbitrary read/write path API. */
+/** Read a repository input selected by the caller through its source contract. */
 export function inputText(root: string, relative: string): string | undefined {
-  const directory = path.join(root, "cdk-app");
-  const directoryStat = localStat(directory);
-  if (directoryStat && (directoryStat.isSymbolicLink() || !directoryStat.isDirectory())) throw new Error("CDK input files must stay inside a regular repository directory.");
-  const file = path.join(root, relative);
+  const file = path.resolve(root, relative);
+  const member = path.relative(root, file);
+  if (!member || member === ".." || member.startsWith(`..${path.sep}`) || path.isAbsolute(member) || path.isAbsolute(relative)) {
+    throw new Error("CDK input files must stay inside the repository.");
+  }
+  let directory = root;
+  for (const part of member.split(path.sep).slice(0, -1)) {
+    directory = path.join(directory, part);
+    const stat = localStat(directory);
+    if (!stat) return undefined;
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("CDK input files must stay inside a regular repository directory.");
+  }
   const stat = localStat(file);
   if (!stat) return undefined;
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("CDK inputs must be regular local files.");
@@ -185,9 +193,14 @@ export function frameworkSettingOwnership(metadata: InputMetadata): Record<strin
 
 export function withDeploymentInputs(root: string, model: ModeModel, models?: Readonly<Record<Mode, ModeModel>>, comparisons: readonly { readonly input: string; readonly equals: string }[] = [], setupProblems: Readonly<Partial<Record<Mode, string>>> = {}, metadata: InputMetadata = EMPTY_INPUT_METADATA): ModeModel {
   const selectedComparisons = new Map<string, Readonly<Record<string, "holds" | "fails" | "unset">>>();
+  const projectedGroups = ["deployment", "database", "local"] as const;
+  const isProjectedInput = (resource: ModelResource) => projectedGroups.some(owner => {
+    const group = FRAMEWORK_INPUT_GROUPS[owner].id;
+    return resource.frameworkInput === owner && (resource.id === group || resource.id.startsWith(`${group}.`));
+  });
   // The framework declares its sign-in providers in the catalog; they are framework managed all the same.
   const signIn = FRAMEWORK_INPUT_GROUPS.authentication.id;
-  const catalog = model.resources.filter((resource) => !resource.deploymentFile && !resource.deploymentFiles).map((resource) => {
+  const catalog = model.resources.filter((resource) => !resource.deploymentFile && !resource.deploymentFiles && !isProjectedInput(resource)).map((resource) => {
     const managed = resource.id === signIn || resource.id.startsWith(`${signIn}.`) ? { ...resource, frameworkInput: "authentication" as const } : resource;
     return (managed.kind === "input" || managed.kind === "secret") ? { ...managed, modes: inputModes(managed, models) } : managed;
   });
@@ -231,7 +244,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   // Either graph may be the only one holding a legacy conditional declaration, so both catalogs count.
   const inputsById = new Map<string, ModelResource>();
   for (const resource of [...catalog, ...MODES.flatMap((mode) => models?.[mode].resources ?? [])]) {
-    if (resource.fromEnv && (resource.kind === "input" || resource.kind === "secret") && !inputsById.has(resource.id)) inputsById.set(resource.id, { ...resource, modes: inputModes(resource, models) });
+    if (resource.fromEnv && (resource.kind === "input" || resource.kind === "secret") && !isProjectedInput(resource) && !inputsById.has(resource.id)) inputsById.set(resource.id, { ...resource, modes: inputModes(resource, models) });
   }
   const declared = new Map<string, ModelResource[]>();
   for (const resource of inputsById.values()) declared.set(resource.fromEnv!, [...(declared.get(resource.fromEnv!) ?? []), resource]);
@@ -350,7 +363,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   const lineState = (entry: DeploymentInputEntry) => entry.status === "configured" ? "set" : entry.defaulted ? `blank, so the default ${entry.default} applies` : entry.status === "empty" ? "blank" : "not written";
   // Framework-managed input groups beside the catalog's, one per reader. Their entries fold into the
   // group's building like catalog entries, and each file's supply edges reach them like any input's.
-  for (const owner of ["deployment", "database", "local"] as const) {
+  for (const owner of projectedGroups) {
     const group = FRAMEWORK_INPUT_GROUPS[owner];
     const members = [...owned].filter(([, known]) => known.owner === owner && projected(known));
     if (!members.length && (owner !== "database" || !hasDatabase)) continue;

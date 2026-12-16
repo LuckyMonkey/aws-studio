@@ -10,8 +10,12 @@ export type LabelRect = Omit<CardHit, "id">;
 /** Screen-space section labels retain legible type instead of following a terrain face. */
 export const SUBNET_LABEL = { fontSize: 13, fullSizeZoom: 0.65, fullOpacityZoom: 0.5, fadeStartZoom: 0.08, minOpacity: 0.5, height: 28, padding: 10, cue: 12, radius: 6, gap: 6, minSpacing: 4, endCapBalance: 0.5 } as const;
 
-/** Align the card's bottom-left corner with the middle of its zone's top-right rim. */
-export function subnetLabelRect(anchor: { x: number; y: number }, width: number, height: number, scale: number, rimEndX = Infinity, previous?: LabelRect): LabelRect {
+/**
+ * Align the card's bottom-left corner with the middle of its zone's top-right rim.
+ * `captions` are the resource names standing on the same network: they keep their
+ * fixed slots, so the heading makes room for them along its own rim (see `railSlide`).
+ */
+export function subnetLabelRect(anchor: { x: number; y: number }, width: number, height: number, scale: number, rimEndX = Infinity, previous?: LabelRect, captions: readonly LabelRect[] = []): LabelRect {
   const gap = SUBNET_LABEL.gap * scale;
   const desiredX = anchor.x + gap;
   const correction = Math.min(0, rimEndX + gap - width - desiredX);
@@ -27,7 +31,39 @@ export function subnetLabelRect(anchor: { x: number; y: number }, width: number,
     rect.x += slide;
     rect.y += slide / 2;
   }
+  if (captions.length) {
+    const slide = railSlide(rect, captions, spacing, previous);
+    rect.x += slide;
+    rect.y += slide / 2;
+  }
   return rect;
+}
+
+/**
+ * The shortest move along a rim's 1:2 rail (`+s` is down-right) that clears every
+ * obstacle by `spacing`, never sliding back past `previous`. Each obstacle forbids
+ * one open interval of slides; the answer is 0 or one of those interval ends, so a
+ * name moves continuously while an obstacle grows or shrinks through zoom.
+ */
+export function railSlide(rect: LabelRect, obstacles: readonly LabelRect[], spacing: number, previous?: LabelRect): number {
+  const blocked = (other: LabelRect): [number, number] => [
+    Math.max(other.x - spacing - rect.width - rect.x, 2 * (other.y - spacing - rect.height - rect.y)),
+    Math.min(other.x + other.width + spacing - rect.x, 2 * (other.y + other.height + spacing - rect.y)),
+  ];
+  const intervals = obstacles.map(blocked).filter(([low, high]) => low < high);
+  // Headings keep their band order: sliding up-left may close on the previous heading
+  // but never pass it, and a heading behind a previous one that slid moves after it.
+  const floor = previous ? blocked(previous)[1] : -Infinity;
+  const free = (slide: number) => slide >= floor && intervals.every(([low, high]) => slide <= low || slide >= high);
+  let best = 0;
+  let found = free(0);
+  for (const slide of [floor, ...intervals.flat()]) {
+    if (!free(slide)) continue;
+    // Ties keep the existing down-right direction.
+    if (!found || Math.abs(slide) < Math.abs(best) || (Math.abs(slide) === Math.abs(best) && slide > best)) best = slide;
+    found = true;
+  }
+  return best;
 }
 
 /** Let names shrink more gently than the scene, without oversized screen-fixed labels. */
@@ -54,12 +90,15 @@ export function rectanglesOverlap(a: LabelRect, b: LabelRect, gap = 3): boolean 
 /**
  * Captions stay attached to their plinths. Never move one in response to hover,
  * wires or zoom: suppress a caption if its fixed slot is obstructed instead.
+ * A viewport edge is not an obstruction: the canvas clips a caption that crosses
+ * it, as it clips the building beneath. Subnet headings make room for captions
+ * (`railSlide`), so they are not obstructions either.
  * Hover/inspector details retain the full name at every zoom.
  */
 export function visibleNodeCaptions<T extends CardHit & { priority: number; order: number }>(
   candidates: readonly T[], obstacles: readonly LabelRect[], viewport: Viewport, gap = 3,
 ): T[] {
-  return acceptCards(candidates.filter((card) => card.x >= 6 && card.y >= 6 &&
-    card.x + card.width <= viewport.width - 6 && card.y + card.height <= viewport.height - 6 &&
+  return acceptCards(candidates.filter((card) => card.x + card.width > 0 && card.y + card.height > 0 &&
+    card.x < viewport.width && card.y < viewport.height &&
     obstacles.every((obstacle) => !rectanglesOverlap(card, obstacle, gap))), gap);
 }

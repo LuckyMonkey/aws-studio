@@ -50,18 +50,22 @@ function redactData(data: unknown): unknown {
   return data;
 }
 
-function safeDirectory(directory: string): string {
+function safeDirectory(directory: string, create = true): string {
   const absolute = path.resolve(directory);
   let ancestor = path.parse(absolute).root;
   for (const part of absolute.slice(ancestor.length).split(path.sep).filter(Boolean)) {
     ancestor = path.join(ancestor, part);
     if (existsSync(ancestor) && lstatSync(ancestor).isSymbolicLink()) throw new AgentRuntimeError(422, "Agent state cannot use symbolic-link directories.");
   }
-  if (process.platform === "win32") ensureWindowsPrivateDirectory(absolute);
-  else mkdirSync(absolute, { recursive: true, mode: 0o700 });
+  if (create) {
+    if (process.platform === "win32") ensureWindowsPrivateDirectory(absolute);
+    else mkdirSync(absolute, { recursive: true, mode: 0o700 });
+  }
   const stat = lstatSync(absolute);
   if (!stat.isDirectory() || typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new AgentRuntimeError(422, "Agent state must belong to the current user.");
-  chmodSync(absolute, 0o700);
+  if (create) chmodSync(absolute, 0o700);
+  else if (process.platform === "win32") assertWindowsPrivatePath(absolute);
+  else if (stat.mode & 0o077) throw new AgentRuntimeError(422, "Agent state must be private to the current user.");
   return realpathSync(absolute);
 }
 
@@ -90,19 +94,55 @@ export function validateTaskRequest(input: unknown): CodingTaskRequest {
   return { requestKey: item.requestKey, provider: item.provider, prompt: item.prompt.trim(), ...(item.model ? { model: item.model as string } : {}), ...(item.context ? { context: item.context as string } : {}), ...(validation ? { validation } : {}), ...(contract ? { contract } : {}), ...(item.contractRun ? { contractRun: item.contractRun as CodingTaskRequest["contractRun"] } : {}) };
 }
 
+/** The history reader and the writer use the same checkout and filesystem boundary. */
+function taskDatabaseFile(directory: string, root: string, create: boolean): string | undefined {
+  const canonicalRoot = realpathSync(root);
+  if (path.resolve(directory) === canonicalRoot || path.resolve(directory).startsWith(canonicalRoot + path.sep)) throw new AgentRuntimeError(422, "Agent task state must live outside the authoritative checkout.");
+  if (!create && !lstatSync(directory, { throwIfNoEntry: false })) return;
+  const file = path.join(safeDirectory(directory, create), "tasks.sqlite");
+  if (!lstatSync(file, { throwIfNoEntry: false })) {
+    if (!create) return;
+    try { closeSync(openSync(file, "wx", 0o600)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  }
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new AgentRuntimeError(422, "Agent database must be a private regular file.");
+  if (process.platform === "win32") assertWindowsPrivatePath(file);
+  else if (create) chmodSync(file, 0o600);
+  else if (stat.mode & 0o077) throw new AgentRuntimeError(422, "Agent database must be private to the current user.");
+  return file;
+}
+
+function listTasks(db: DatabaseSync): CodingTask[] {
+  return (db.prepare("SELECT record FROM tasks ORDER BY rowid DESC LIMIT 200").all() as { record: string }[]).map(row => (JSON.parse(row.record) as StoredTask).view);
+}
+
+function storedTask(db: DatabaseSync, id: string): StoredTask | undefined {
+  const row = db.prepare("SELECT record FROM tasks WHERE id=?").get(id) as { record: string } | undefined;
+  return row ? JSON.parse(row.record) as StoredTask : undefined;
+}
+
+function eventPage(db: DatabaseSync, id: string, after: number): CodingEvent[] {
+  if (!Number.isSafeInteger(after) || after < 0) throw new AgentRuntimeError(400, "Invalid event cursor.");
+  const rows = db.prepare("SELECT body FROM events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 200").all(id, after) as { body: string }[];
+  // A cursor page must also fit the IPC response limit when every event is
+  // large. The caller advances using the last returned seq, never lastSeq.
+  let bytes = 0;
+  const events: CodingEvent[] = [];
+  for (const row of rows) {
+    if (bytes + Buffer.byteLength(row.body) > 2 * 1024 * 1024) break;
+    bytes += Buffer.byteLength(row.body); events.push(JSON.parse(row.body) as CodingEvent);
+  }
+  return events;
+}
+
 /** Durable task ownership. Provider history supplements this record; it never authorizes an import. */
 export class AgentTaskStore {
   private readonly db: DatabaseSync;
   readonly directory: string;
   constructor(directory: string, readonly root: string, private readonly now: () => number = Date.now) {
-    if (path.resolve(directory) === realpathSync(root) || path.resolve(directory).startsWith(realpathSync(root) + path.sep)) throw new AgentRuntimeError(422, "Agent task state must live outside the authoritative checkout.");
-    this.directory = safeDirectory(directory);
-    const file = path.join(this.directory, "tasks.sqlite");
-    if (!existsSync(file)) closeSync(openSync(file, "wx", 0o600));
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new AgentRuntimeError(422, "Agent database must be a private regular file.");
-    if (process.platform === "win32") assertWindowsPrivatePath(file);
-    else chmodSync(file, 0o600);
+    const file = taskDatabaseFile(directory, root, true)!;
+    this.directory = path.dirname(file);
     this.db = new DatabaseSync(file);
     try {
       this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -130,10 +170,31 @@ export class AgentTaskStore {
   private write(record: StoredTask): void { this.db.prepare("UPDATE tasks SET record=? WHERE id=?").run(JSON.stringify(record), record.view.id); }
   private require(id: string): StoredTask { const task = this.get(id); if (!task) throw new AgentRuntimeError(404, "Coding task not found."); return task; }
   get(id: string): StoredTask | undefined {
-    const row = this.db.prepare("SELECT record FROM tasks WHERE id=?").get(id) as { record: string } | undefined;
-    return row ? JSON.parse(row.record) as StoredTask : undefined;
+    return storedTask(this.db, id);
   }
-  list(): CodingTask[] { return (this.db.prepare("SELECT record FROM tasks ORDER BY rowid DESC LIMIT 200").all() as { record: string }[]).map(row => (JSON.parse(row.record) as StoredTask).view); }
+  /** Observe saved task views and bounded event pages without starting a host. */
+  static history(directory: string, root: string): CodingTask[];
+  static history(directory: string, root: string, id: string, after?: number): { task: CodingTask; events: CodingEvent[] };
+  static history(directory: string, root: string, id?: string, after?: number): CodingTask[] | { task: CodingTask; events: CodingEvent[] } {
+    const file = taskDatabaseFile(directory, root, false);
+    if (!file) {
+      if (id !== undefined) throw new AgentRuntimeError(404, "Coding task not found.");
+      return [];
+    }
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout=5000; BEGIN");
+      const metadata = Object.fromEntries(db.prepare("SELECT key, value FROM metadata WHERE key IN ('root','version')").all().map(row => [row.key, row.value]));
+      if (!metadata.root || !metadata.version) throw new AgentRuntimeError(503, "Agent task history has not finished initializing.");
+      if (metadata.root !== realpathSync(root)) throw new AgentRuntimeError(409, "Agent state belongs to another checkout.");
+      if (metadata.version !== "1") throw new AgentRuntimeError(409, "Agent state requires a compatible runtime.");
+      if (id === undefined) return listTasks(db);
+      const record = storedTask(db, id);
+      if (!record) throw new AgentRuntimeError(404, "Coding task not found.");
+      return { task: record.view, events: after === undefined ? [] : eventPage(db, id, after) };
+    } finally { db.close(); }
+  }
+  list(): CodingTask[] { return listTasks(this.db); }
   retainedExecutions(): StoredTask[] { return (this.db.prepare("SELECT record FROM tasks WHERE json_type(record,'$.execution') IS NOT NULL OR json_type(record,'$.executions') IS NOT NULL").all() as { record: string }[]).map(row => JSON.parse(row.record) as StoredTask); }
   pendingActivations(): CodingTask[] { return (this.db.prepare("SELECT record FROM tasks WHERE json_extract(record,'$.view.runtimeActivation.status')='starting'").all() as { record: string }[]).map(row => (JSON.parse(row.record) as StoredTask).view); }
   active(): CodingTask[] { return (this.db.prepare("SELECT record FROM tasks WHERE json_extract(record,'$.view.status') IN ('queued','preparing','running','validating','waiting_for_permission','integrating') ORDER BY rowid").all() as { record: string }[]).map(row => (JSON.parse(row.record) as StoredTask).view); }
@@ -185,18 +246,7 @@ export class AgentTaskStore {
   }
   append(id: string, type: CodingEvent["type"], data: CodingEvent["data"]): CodingEvent { return this.atomic(() => this.appendInTransaction(id, type, data)); }
   events(id: string, after = 0): { task: CodingTask; events: CodingEvent[] } {
-    const task = this.require(id).view;
-    if (!Number.isSafeInteger(after) || after < 0) throw new AgentRuntimeError(400, "Invalid event cursor.");
-    const rows = this.db.prepare("SELECT body FROM events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 200").all(id, after) as { body: string }[];
-    // A cursor page must also fit the IPC response limit when every event is
-    // large. The caller advances using the last returned seq, never lastSeq.
-    let bytes = 0;
-    const events: CodingEvent[] = [];
-    for (const row of rows) {
-      if (bytes + Buffer.byteLength(row.body) > 2 * 1024 * 1024) break;
-      bytes += Buffer.byteLength(row.body); events.push(JSON.parse(row.body) as CodingEvent);
-    }
-    return { task, events };
+    return { task: this.require(id).view, events: eventPage(this.db, id, after) };
   }
   cancel(id: string): CodingTask {
     return this.atomic(() => {

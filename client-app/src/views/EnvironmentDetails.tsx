@@ -2,6 +2,8 @@ import { X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "../ui/IconButton";
+import { wrapPopoverTab } from "../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../ui/Surface";
 
 /** Header pills explain on hover/focus; activation pins their details for touch and owner navigation. */
 export function EnvironmentDetails({ description, heading, summary, note, details, children, ...props }: ComponentProps<"button"> & {
@@ -80,7 +82,7 @@ export function EnvironmentDetails({ description, heading, summary, note, detail
   }, [open]);
   return <>
     <button {...props} ref={trigger} type="button"
-      aria-label={description}
+      aria-label={`${heading}: ${summary}`}
       aria-haspopup="dialog"
       aria-expanded={open === "pinned"}
       aria-controls={open === "pinned" ? id : undefined}
@@ -98,6 +100,7 @@ export function EnvironmentDetails({ description, heading, summary, note, detail
       role={open === "pinned" ? "dialog" : "tooltip"}
       aria-label={open === "pinned" ? description : undefined}
       data-ui="environment-details"
+      onKeyDown={open === "pinned" ? wrapPopoverTab : undefined}
       onToggle={event => {
         if (event.target !== event.currentTarget || event.newState !== "closed") return;
         // Another pill replaces this auto popover. Only an explicit dismissal
@@ -107,10 +110,10 @@ export function EnvironmentDetails({ description, heading, summary, note, detail
       }}
       onPointerEnter={cancelClose} onPointerLeave={leave}
       style={{ ...props.style, ...position }}
-      className="fixed right-auto bottom-auto z-40 m-0 box-border grid w-max max-w-[min(320px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] gap-3 overflow-y-auto overscroll-contain rounded-xl border border-[color-mix(in_srgb,var(--badge-fg)_24%,var(--rule))] bg-sheet bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--badge-fg)_10%,transparent),transparent_75%)] p-3 text-left font-sans text-caption font-normal leading-relaxed whitespace-normal text-ink shadow-popover wrap-anywhere before:pointer-events-none before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-[linear-gradient(90deg,transparent,var(--badge-fg),transparent)] before:opacity-70 before:content-[''] forced-colors:border-[CanvasText]"
+      className={`${overlayRadiusClass} fixed right-auto bottom-auto z-40 m-0 box-border grid w-max max-w-[min(320px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] gap-3 overflow-y-auto overscroll-contain border border-[color-mix(in_srgb,var(--badge-fg)_24%,var(--rule))] bg-sheet bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--badge-fg)_10%,transparent),transparent_75%)] p-3 text-left font-sans text-caption font-normal leading-relaxed whitespace-normal text-ink shadow-popover wrap-anywhere before:pointer-events-none before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-[linear-gradient(90deg,transparent,var(--badge-fg),transparent)] before:opacity-70 before:content-[''] forced-colors:border-[CanvasText]`}
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <strong className="min-w-0 font-semibold leading-5 text-(--badge-fg)">{heading}</strong>
+        <strong className={`${popoverTitleClasses} min-w-0 leading-5 text-(--badge-fg)`}>{heading}</strong>
         {open === "pinned" ? <IconButton ref={closeButton} variant="quiet" size="compact" aria-label="Close environment details" onClick={() => close(true)}><X size={14} aria-hidden /></IconButton> : null}
       </div>
       <p className="m-0 text-graphite">{summary}</p>

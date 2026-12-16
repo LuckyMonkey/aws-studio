@@ -17,5 +17,5 @@ export const graphqlChainApi = {
     readGraphQLChain(await call<unknown>(`/graphql/chain${freshness === "cached" ? "" : `?check=${freshness}`}`, undefined, signal)),
   review: (request: ReviewRequest) => call<ReviewPlan>("/graphql/chain/review", request),
   accept: (request: AcceptRequest) => call<AcceptResult>("/graphql/chain/accept", request),
-  renew: (request: ContractRenewalRequest, signal?: AbortSignal) => call<ContractRenewalResult>("/graphql/chain/renew", request, signal),
+  renew: (request: ContractRenewalRequest & { readonly onlySelectedStage?: true }, signal?: AbortSignal) => call<ContractRenewalResult>("/graphql/chain/renew", request, signal),
 };

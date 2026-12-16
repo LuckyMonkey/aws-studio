@@ -68,8 +68,9 @@ test("team development applies recorded local upgrades and refuses branch or con
   // contract.prisma's Access Graph directives read prisma/access, which imports the framework's authoring helpers.
   cpSync(path.join(repository, "packages/database/scripts"), path.join(root, "packages/database/scripts"), { recursive: true });
   symlinkSync(path.join(repository, "node_modules"), path.join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
-  writeFileSync(path.join(root, "packages/database/package.json"), '{"private":true}');
-  writeFileSync(path.join(root, "packages/database/prisma.config.ts"), 'import {definePrismaConfig} from "@prisma/cli-engine";\nimport {defineConfig} from "@prisma/orm-postgres/config";\nexport default definePrismaConfig({orm:defineConfig({contract:"prisma/contract.prisma",output:"src/generated",migrations:{dir:"prisma/migrations"}})});\n');
+  for (const file of [".nvmrc", "package.json", "packages/database/package.json", "packages/database/prisma.config.ts"]) {
+    cpSync(path.join(repository, file), path.join(root, file));
+  }
   const currentSource = readFileSync(sourceFile, "utf8");
   const workbench = new DatabaseWorkbenchService(root), history = new DatabaseHistoryService(root);
   const application = () => new DatabaseApplicationService(root, workbench, () => history.load());
@@ -132,7 +133,7 @@ test("team development applies recorded local upgrades and refuses branch or con
       assert.equal(observation.migrationState.status, "pending");
       const service = application();
       const review = await service.review("local:postgres", saved.revision);
-      assert.deepEqual(review.migrations.map(migration => migration.name), ["20260916T1757_add_projects"]);
+      assert.deepEqual(review.migrations.map(migration => migration.name), ["20260916T1757_add_projects", "20261119T1841_add_project_description", "20261119T2132_add_demo_board_access_graph"]);
       assert.equal((await query("SELECT to_regclass('public.projects') AS projects")).rows[0]?.projects, null);
       const result = await service.apply(review.id, review.confirmation);
       assert.equal(result.status, "applied"); assert.equal(result.observation?.migrationState.status, "current");

@@ -3,7 +3,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assertNoRetainedDatabaseWriter, assertPrimaryDatabaseWriterPresent, primaryDatabaseChangeProblem, primaryDatabaseWriter, readPrimaryDatabaseResourceId } from "../cli/database-deployment-guard";
+import { assertNoRetainedDatabaseWriter, assertPrimaryDatabaseWriterPresent, primaryDatabaseChangeProblem, primaryDatabaseWriter, readPrimaryDatabaseWriter } from "../cli/database-deployment-guard";
+import { checkManagedDatabaseChanges } from "../cli/database-preflight";
 import type { ResourceChange } from "../cli/deployment-plan";
 import { recordRetainedResources, type RetainedResourceEvidence } from "../cli/retained-resources";
 
@@ -106,13 +107,55 @@ test("teardown ledger binds live writer identity and distinguishes final snapsho
 
 test("teardown identity must bind the exact regional standalone writer before deletion", () => {
   const id = evidence.physicalId!;
-  assert.equal(readPrimaryDatabaseResourceId(id, identity, aws, args => {
+  const observed = readPrimaryDatabaseWriter(id, identity, aws, args => {
     assert.deepEqual(args, ["rds", "describe-db-instances", "--db-instance-identifier", id]);
-    return { DBInstances: [instance] };
-  }), evidence.databaseResourceId);
+    return { DBInstances: [{ ...instance, DeletionProtection: true, AllocatedStorage: 40, MaxAllocatedStorage: 100 }] };
+  });
+  assert.deepEqual(observed, { resourceId: evidence.databaseResourceId, deletionProtection: true, allocatedStorage: 40, maxAllocatedStorage: 100 });
   for (const suspect of [
     { ...instance, DbiResourceId: "" },
     { ...instance, DBInstanceIdentifier: "some-writer" },
     { ...instance, DBInstanceArn: instance.DBInstanceArn.replace(identity.account, "111122223333") },
-  ]) assert.throws(() => readPrimaryDatabaseResourceId(id, identity, aws, () => ({ DBInstances: [suspect] })), /immutable RDS identity/);
+  ]) assert.throws(() => readPrimaryDatabaseWriter(id, identity, aws, () => ({ DBInstances: [suspect] })), /immutable RDS identity/);
+});
+
+const settings = {
+  Engine: "postgres", EngineVersion: "16", DBInstanceClass: "db.t3.micro", StorageType: "gp3", AllocatedStorage: "20",
+  MaxAllocatedStorage: 100, EnableIAMDatabaseAuthentication: true, StorageEncrypted: true, MultiAZ: true,
+};
+const orderable = {
+  Engine: "postgres", EngineVersion: "16.4", DBInstanceClass: "db.t3.micro", StorageType: "gp3", MinStorageSize: 20,
+  MaxStorageSize: 1000, SupportsStorageAutoscaling: true, SupportsIAMDatabaseAuthentication: true,
+  SupportsStorageEncryption: true, MultiAZCapable: true,
+};
+const template = (properties: Record<string, unknown>) => ({ Resources: { [writer]: { Type: writerType, Properties: properties } } });
+
+test("production RDS preflight requires regional options for changed database properties only", () => {
+  const assembly = template(settings);
+  const read = (args: readonly string[]) => {
+    assert.deepEqual(args, ["rds", "describe-orderable-db-instance-options", "--engine", "postgres", "--db-instance-class", "db.t3.micro"]);
+    return { OrderableDBInstanceOptions: [orderable] };
+  };
+  assert.deepEqual(checkManagedDatabaseChanges(stackName, undefined, assembly, identity, aws, read), []);
+  assert.deepEqual(checkManagedDatabaseChanges(stackName, assembly, assembly, identity, aws, () => assert.fail("unchanged database")), []);
+  for (const incompatible of [{ ...orderable, MultiAZCapable: false }, { ...orderable, EngineVersion: "17.1" }, { ...orderable, MinStorageSize: 100 }]) {
+    assert.throws(() => checkManagedDatabaseChanges(stackName, undefined, assembly, identity, aws,
+      () => ({ OrderableDBInstanceOptions: [incompatible] })), /does not report an orderable PostgreSQL/);
+  }
+  assert.throws(() => checkManagedDatabaseChanges(stackName, undefined, assembly, identity, aws, () => ({ OrderableDBInstanceOptions: [orderable], Marker: "next" })), /complete RDS orderability/);
+  assert.match(checkManagedDatabaseChanges(stackName, assembly, template({ ...settings, EngineVersion: "16.4" }), identity, aws, read).join(" "), /defaults to true in CloudFormation/);
+  assert.match(checkManagedDatabaseChanges(stackName, assembly, template({ ...settings, ApplyImmediately: false }), identity, aws, () => assert.fail("scheduling only")).join(" "), /maintenance window/);
+});
+
+test("storage changes respect existing live allocations and disable autoscaling separately", () => {
+  const read = (args: readonly string[]) => {
+    if (args[1] === "describe-stack-resource") return { StackResourceDetail: { ResourceType: writerType, PhysicalResourceId: instance.DBInstanceIdentifier } };
+    assert.equal(args[1], "describe-db-instances");
+    return { DBInstances: [{ ...instance, AllocatedStorage: 80, MaxAllocatedStorage: 100 }] };
+  };
+  const before = template(settings);
+  for (const [after, reason] of [[{ ...settings, MaxAllocatedStorage: undefined }, /separately reviewed RDS change/],
+    [{ ...settings, AllocatedStorage: 25 }, /cannot be reduced/], [{ ...settings, MaxAllocatedStorage: 70 }, /at least 10% above/]] as const) {
+    assert.throws(() => checkManagedDatabaseChanges(stackName, before, template(after), identity, aws, read), reason);
+  }
 });

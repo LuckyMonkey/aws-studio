@@ -1,6 +1,6 @@
 # EC2 instance implementation report
 
-Date: November 13, 2026. Status: proposed implementation; EC2 support is not implemented.
+Historical proposal, November 13, 2026. EC2 workload support remains unscheduled.
 
 Add **EC2 instance** to **Add to application** as a new framework workload kind. A literal
 `framework-config/workloads/ec2.ts` section should drive Studio, production CDK and the

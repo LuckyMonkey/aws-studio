@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
@@ -12,6 +13,8 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { TextInput } from "../ui/FormControls";
 import { IconButton } from "../ui/IconButton";
+import { wrapPopoverTab } from "../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../ui/Surface";
 
 const WIDTH = 380;
 
@@ -20,8 +23,8 @@ function ModeLabel({ mode }: { readonly mode: "dev" | "prod" }) {
   return (
     <span
       className={cx(
-        "inline-flex items-center gap-[5px] text-meta font-semibold leading-[1.5] before:size-1.5 before:flex-none before:rounded-full before:bg-current before:content-['']",
-        mode === "dev" ? "text-dev" : "text-prod",
+        "inline-flex items-center gap-[5px] text-meta font-semibold leading-[1.5] before:size-1.5 before:flex-none before:rounded-full before:content-['']",
+        mode === "dev" ? "text-dev before:bg-dev-signal" : "text-prod before:bg-prod-signal",
       )}
     >
       {mode === "dev" ? "Dev" : "Prod"}
@@ -231,22 +234,25 @@ export function AppNameMenu() {
           if (event.target !== event.currentTarget) return;
           const opened = event.newState === "open";
           setOpen(opened);
-          if (opened) reset();
-          else window.requestAnimationFrame(() => {
+          if (opened) {
+            reset();
+            reviewHeading.current?.focus({ preventScroll: true });
+          } else window.requestAnimationFrame(() => {
             if (!panel.current?.contains(document.activeElement) && document.activeElement === document.body) trigger.current?.focus();
           });
         }}
+        onKeyDown={wrapPopoverTab}
         style={{ top: position.top, left: position.left, maxHeight: `calc(100dvh - ${position.top + 12}px)` }}
-        className="fixed right-auto bottom-auto z-30 m-0 w-[380px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-lg border border-rule-strong bg-sheet p-0 text-left font-sans text-body font-normal tracking-normal whitespace-normal text-ink shadow-popover"
+        className={`${overlayRadiusClass} fixed right-auto bottom-auto z-30 m-0 w-[380px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-rule-strong bg-sheet p-0 text-left font-sans text-body font-normal tracking-normal whitespace-normal text-ink shadow-popover`}
       >
-        <header className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
+        <div className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
           <div className="grid min-w-0 gap-1">
             <span className="text-caption text-graphite">{review ? "Review" : "App"}</span>
             <h2
               id={titleId}
               ref={reviewHeading}
               tabIndex={-1}
-              className="m-0 text-body font-semibold wrap-anywhere"
+              className={cx(popoverTitleClasses, "wrap-anywhere")}
             >
               {review
                 ? review.from
@@ -258,9 +264,9 @@ export function AppNameMenu() {
             </h2>
           </div>
           <IconButton variant="quiet" aria-label="Close app name" onClick={() => panel.current?.hidePopover?.()}>
-            <X size={15} aria-hidden />
+            <X size={iconSize.control} aria-hidden />
           </IconButton>
-        </header>
+        </div>
         {open ? (
           <div className="grid gap-4 p-4">
             {!review && response.frameworkUpgrade ? (

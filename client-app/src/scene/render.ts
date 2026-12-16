@@ -15,11 +15,16 @@ import { ICON_BADGE, type Face } from "./shapes";
 import { connectionMidpoint } from "./routing";
 import { pathBounds } from "./layout-geometry";
 import { missingConnectionInput } from "../connections";
+import { chordOffsets, connectionHead, connectionMotion, cumulativeDistances, dashIntensity, FLOW, flowDashOffset, flowDistance, flowIntensity, pointAtDistance, polylineBetween } from "./flow";
 import { islandDrawOrder, islandSlabs, type BandSlab, type IslandSlab, type WallRun } from "./slabs";
 import { cornerBadges } from "./build";
 
 /** Production displays the declared network design, including unused gateways/endpoints. */
 const propIsGhost = (prop: Prop, mode: Scene["mode"]): boolean => !!prop.tagFiltered || (mode === "dev" && prop.presence === "other");
+
+/** Captions name buildings and the gateway/endpoint fixtures alike. */
+type Captioned = SceneNode | Prop;
+const isFixture = (item: Captioned): item is Prop => !("entity" in item);
 
 /**
  * Draws a {@link Scene} onto a 2D canvas.
@@ -60,8 +65,16 @@ export interface RenderState {
  * With the Errors filter on, an erroring node in the viewed environment never lets its name fade,
  * shorten or yield to a neighbour. The other environment's errors recede like the rest of it.
  */
-const pinnedCaption = (node: SceneNode, state: RenderState): boolean =>
-  !!state.errors && inLens(node) && node.issues?.[0]?.severity === "error";
+const pinnedCaption = (node: Captioned, state: RenderState): boolean =>
+  !isFixture(node) && !!state.errors && inLens(node) && node.issues?.[0]?.severity === "error";
+
+/** The selection, or a search match, keeps full contrast. */
+const captionSelected = (item: Captioned, state: RenderState): boolean =>
+  item.id === state.selected || (state.focus.kind === "search" && (isFixture(item) ? state.focus.props : state.focus.nodes).has(item.id));
+
+/** A name recedes with its building: a fixture follows its own ghost rule (`propIsGhost`). */
+const captionGhost = (item: Captioned, mode: Scene["mode"]): boolean => isFixture(item) ? propIsGhost(item, mode) :
+  !!item.tagFiltered || item.presence === "other" || item.presence === "nowhere" || item.presence === "absent";
 
 export interface Stage {
   readonly left: number;
@@ -108,6 +121,14 @@ function toPath(points: readonly number[], close = true, into = new Path2D()): P
   return into;
 }
 
+/** An open path through points, such as a wire or the part of one that is drawn. */
+function toPolylinePath(points: readonly Point[]): Path2D {
+  const path = new Path2D();
+  path.moveTo(points[0]!.x, points[0]!.y);
+  for (let at = 1; at < points.length; at++) path.lineTo(points[at]!.x, points[at]!.y);
+  return path;
+}
+
 function segmentsPath(segments: readonly number[]): Path2D {
   const path = new Path2D();
   for (let index = 0; index < segments.length; index += 4) {
@@ -130,6 +151,8 @@ type Standing =
 
 interface PreparedArc {
   readonly points: readonly Point[];
+  /** Distance along the wire to each point, so flow moves at an even pace along the curve. */
+  readonly distances: readonly number[];
   readonly path: Path2D;
   readonly length: number;
   readonly midpoint: Point;
@@ -148,6 +171,8 @@ interface Prepared {
   readonly boxes: ReadonlyMap<Standing, { minX: number; minY: number; maxX: number; maxY: number }>;
   /** Whole islands, back to front. */
   readonly graphite: readonly GraphiteIsland[];
+  /** The island each building and fixture stands on. */
+  readonly islandOf: ReadonlyMap<string, string>;
   /** Painted geometry, without culling headroom or shadows. */
   readonly titleSurfaces: ReadonlyMap<string, readonly (readonly number[])[]>;
   readonly outlines: ReadonlyMap<string, Path2D>;
@@ -188,10 +213,14 @@ interface GraphiteIsland {
 const OUTSIDE = (box: Bounds | undefined, view: Bounds) =>
   box !== undefined && (box.maxX < view.minX || box.minX > view.maxX || box.maxY < view.minY || box.minY > view.maxY);
 
+/** Flow is painted in pieces about this many CSS pixels long, each one gradient that follows the curve. */
+const FLOW_PIECE = 40;
+/** CSS pixels between the flow texture's samples inside a piece: one gradient stop each. */
+const FLOW_STEP = 5;
 const CARD_HEIGHT = 22;
 
 interface PlacedCard extends CardHit {
-  readonly node: SceneNode;
+  readonly node: Captioned;
   readonly order: number;
   readonly priority: number;
   readonly scale: number;
@@ -238,9 +267,23 @@ export class SceneRenderer {
   private iconsPending = false;
   private readonly badgePaths = new Map<DeploymentBadgeKind, readonly Path2D[]>();
   private readonly standPaths = new WeakMap<readonly Face[], { faces: readonly Path2D[]; lip?: Path2D }>();
+  /**
+   * Each island's softened cast shadow (light look), blurred once into a map-space bitmap and then only
+   * drawn: a canvas blur on every frame costs far more than the whole rest of the scene. Keyed by the
+   * prepared shadow paths, so a new scene or theme starts afresh; `null` means the bitmap is unavailable.
+   */
+  private readonly shadowBitmaps = new WeakMap<readonly Path2D[], { readonly image: HTMLCanvasElement; readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null>();
+  /**
+   * Receding artwork (light look): each icon desaturated once into a bitmap, keyed by theme and artwork,
+   * then only drawn. `null` means the artwork could not be read, and the original draws instead.
+   */
+  private readonly mutedIcons = new Map<string, HTMLCanvasElement | null>();
   private readonly circle = new Path2D();
   private readonly plaqueFace = new Path2D();
   private readonly plaqueDepth = new Path2D();
+  /** Even-odd clips around a plaque: everything but its face, and everything but each set of corner badges. */
+  private readonly beyondFace = new Path2D();
+  private readonly beyondBadges = new Map<string, Path2D>();
   private disposed = false;
   private animating = false;
   private readonly captionHovers = new Map<string, { from: number; to: number; started: number }>();
@@ -267,6 +310,8 @@ export class SceneRenderer {
     this.circle.arc(0, 0, 1, 0, Math.PI * 2);
     this.plaqueFace.roundRect(-24, -54, 46, 46, 5);
     this.plaqueDepth.roundRect(-22, -52, 46, 46, 5);
+    this.beyondFace.rect(-80, -100, 180, 160);
+    this.beyondFace.addPath(this.plaqueFace);
     for (const kind of Object.keys(DEPLOYMENT_BADGES) as DeploymentBadgeKind[]) {
       this.badgePaths.set(kind, DEPLOYMENT_BADGES[kind].paths.map((d) => new Path2D(d)));
     }
@@ -345,11 +390,9 @@ export class SceneRenderer {
     const nodeOf = new Map(scene.nodes.map((node) => [node.id, node]));
     for (const edge of scene.edges) {
       const { points, length } = scene.routes[edge.id]!;
-      const path = new Path2D();
-      path.moveTo(points[0]!.x, points[0]!.y);
-      for (let at = 1; at < points.length; at++) path.lineTo(points[at]!.x, points[at]!.y);
+      const path = toPolylinePath(points);
       const bounds = pathBounds(points);
-      arcs.set(edge, { points, path, length, bounds, midpoint: connectionMidpoint(points), missing: missingConnectionInput(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
+      arcs.set(edge, { points, distances: cumulativeDistances(points), path, length, bounds, midpoint: connectionMidpoint(points), missing: missingConnectionInput(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
     }
     const boxes = new Map<Standing, { minX: number; minY: number; maxX: number; maxY: number }>();
     for (const item of items) {
@@ -384,7 +427,8 @@ export class SceneRenderer {
       }
       return [id, outline];
     }));
-    this.prepared = { scene, arcs, nodes: nodeOf, islands: new Map(scene.islands.map((island) => [island.id, island])), boxes, graphite, titleSurfaces: graphiteSurfaces, outlines: outlines(graphiteSurfaces) };
+    const islandOf = new Map(graphite.flatMap(({ slab, bands }) => bands.flatMap((band) => band.items.map((item) => [item.kind === "node" ? item.node.id : item.prop.id, slab.island.id] as const))));
+    this.prepared = { scene, arcs, nodes: nodeOf, islands: new Map(scene.islands.map((island) => [island.id, island])), boxes, graphite, islandOf, titleSurfaces: graphiteSurfaces, outlines: outlines(graphiteSurfaces) };
   }
 
   /** Island paths, gradients and who stands on each terrace. */
@@ -403,13 +447,14 @@ export class SceneRenderer {
         const meta = island.bands[band.index]!;
         // A development deck is one surface: every subnet takes the VPC's trim rather than its own colour.
         const trim = slab.deck ? hexRgb(trimColor(island)) : bandTrim(island, band.index);
+        const tint = slab.deck ? look.deckTint : look.slab.tint;
         const topFill = context.createLinearGradient(north.x, north.y, south.x, south.y);
-        topFill.addColorStop(0, rgba(mixRgb(look.slab.top.light, trim, look.slab.tint)));
-        topFill.addColorStop(1, rgba(mixRgb(look.slab.top.dark, trim, look.slab.tint)));
+        topFill.addColorStop(0, rgba(mixRgb(look.slab.top.light, trim, tint)));
+        topFill.addColorStop(1, rgba(mixRgb(look.slab.top.dark, trim, tint)));
         const walls = band.walls.map((run) => {
           const colors = look.slab.walls[run.side];
           const fill = context.createLinearGradient(...run.gradient);
-          fill.addColorStop(0, rgba(mixRgb(colors.top, trim, look.slab.tint * 0.6)));
+          fill.addColorStop(0, rgba(mixRgb(colors.top, trim, tint * 0.6)));
           fill.addColorStop(1, rgba(colors.bottom));
           return { run, path: toPath(run.quad), fill };
         });
@@ -544,8 +589,8 @@ export class SceneRenderer {
     };
     this.drawnItems = this.drawGraphite(prepared, state, view);
 
-    this.drawEdges(prepared, state);
-    const cards = this.drawCards(prepared, state);
+    const crossedCaptions = this.drawEdges(prepared, state);
+    const cards = this.drawCards(prepared, state, crossedCaptions);
     this.drawTitles(prepared, state, cards);
 
     return { cards, badges: this.cardLayout!.tags, animating: this.animating, ms: performance.now() - started };
@@ -591,9 +636,16 @@ export class SceneRenderer {
     for (const { slab, shadow } of prepared.graphite) {
       if (OUTSIDE(slab.shadowBounds, view)) continue;
       this.opacity = searchOpacity(state.focus, "islands", slab.island.id);
-      context.fillStyle = this.look.shadow.color;
+      const deck = slab.island.ghost === "blueprint" ? DECK.shadow : 1;
+      const bitmap = this.look.shadow.blur > 0 ? this.shadowBitmap(slab, shadow) : undefined;
+      if (bitmap) {
+        context.globalAlpha = this.opacity * deck;
+        context.drawImage(bitmap.image, bitmap.x, bitmap.y, bitmap.width, bitmap.height);
+        continue;
+      }
       shadow.forEach((layer, index) => {
-        context.globalAlpha = this.opacity * this.look.shadow.strength * GRAPHITE.shadow.layers[index]!.alpha * (slab.island.ghost === "blueprint" ? DECK.shadow : 1);
+        context.fillStyle = this.shadowColor(slab, index);
+        context.globalAlpha = this.opacity * this.shadowAlpha(index) * deck;
         context.fill(layer);
       });
     }
@@ -609,15 +661,22 @@ export class SceneRenderer {
     for (const island of prepared.graphite) {
       const { id } = island.slab.island;
       const focus = state.focus.kind !== "selection" || state.focus.islands.has(id) ? 1 : 0.4;
+      const terrace = (band: GraphiteBand) => {
+        if (OUTSIDE(band.slab.bounds, view)) return;
+        this.opacity = searchOpacity(state.focus, "islands", id);
+        this.drawBand(island, band, focus);
+        // Paint only this terrace's stroke before its resources. Repainting the
+        // entire island here would put later terraces' strokes over earlier icons.
+        this.drawIslandHighlight(prepared, state, id, band.surface);
+        drawn += 1;
+      };
+      // A development deck is one flush surface whose dashed rim is stroked round every
+      // subnet at once: paint all of it before anything stands on it, so the rim never
+      // crosses a building on an earlier subnet. Terraces alternate surface and buildings.
+      const deck = island.slab.island.ghost === "blueprint";
+      if (deck) island.bands.forEach(terrace);
       for (const band of island.bands) {
-        if (!OUTSIDE(band.slab.bounds, view)) {
-          this.opacity = searchOpacity(state.focus, "islands", id);
-          this.drawBand(island, band, focus);
-          // Paint only this terrace's stroke before its resources. Repainting the
-          // entire island here would put later terraces' strokes over earlier icons.
-          this.drawIslandHighlight(prepared, state, id, band.surface);
-          drawn += 1;
-        }
+        if (!deck) terrace(band);
         for (const item of band.items) {
           if (OUTSIDE(prepared.boxes.get(item), view)) continue;
           drawn += 1;
@@ -627,15 +686,17 @@ export class SceneRenderer {
             this.drawNodeGraphite(item.node, state, dimmed);
           } else {
             this.opacity = searchOpacity(state.focus, "props", item.prop.id);
-            const factor = state.focus.kind === "selection" && !state.focus.props.has(item.prop.id) ? 0.32 : 1;
+            const { fade } = this.look;
+            const factor = state.focus.kind === "selection" && !state.focus.props.has(item.prop.id) ? fade.dimmed : 1;
             const ghost = propIsGhost(item.prop, prepared.scene.mode);
             const matched = state.focus.kind === "search" && state.focus.props.has(item.prop.id);
             const tile = project({ x: item.prop.gx, y: item.prop.gy, h: item.prop.h });
             if (!ghost) this.drawStand(tile, item.prop.geometry.faces, item.prop.icon, factor);
-            this.drawPlaqueGraphite(tile, item.prop.icon, (ghost ? 0.32 : 0.9) * factor, matched, ghost, false);
+            const recedes = ghost || factor < 1;
             const badges = cornerBadges(item.prop, state.errors !== false);
-            if (badges.right) this.drawRoleIconGraphite(tile, badges.right, (ghost ? 0.32 : 0.9) * factor, ghost, item.prop.serviceIcon);
-            if (badges.left) this.drawRoleIconGraphite(tile, badges.left, (ghost ? 0.32 : 0.9) * factor, ghost, undefined, true);
+            this.drawPlaqueGraphite(tile, item.prop.icon, (ghost ? fade.ghost : 0.9) * factor, matched, ghost, false, recedes, badges);
+            if (badges.right) this.drawRoleIconGraphite(tile, badges.right, (ghost ? fade.ghost : 0.9) * factor, ghost, item.prop.serviceIcon, false, recedes);
+            if (badges.left) this.drawRoleIconGraphite(tile, badges.left, (ghost ? fade.ghost : 0.9) * factor, ghost, undefined, true, recedes);
           }
         }
       }
@@ -643,6 +704,99 @@ export class SceneRenderer {
     this.opacity = 1;
     context.globalAlpha = this.opacity;
     return drawn;
+  }
+
+  /** A cast shadow layer's colour: the neutral core, then outer layers carrying `bounce` of the island's trim. */
+  private shadowColor(slab: IslandSlab, index: number): string {
+    const { color, bounce } = this.look.shadow;
+    return index === 0 || bounce <= 0 ? color : rgba(mixRgb(hex(color), hexRgb(trimColor(slab.island)), bounce));
+  }
+
+  private shadowAlpha(index: number): number {
+    const { strength, halo } = this.look.shadow;
+    return strength * GRAPHITE.shadow.layers[index]!.alpha * (index === 0 ? 1 : halo);
+  }
+
+  /**
+   * An island's blurred shadow layers, painted once at half a pixel per map unit; a shadow survives upscaling.
+   * Each layer is filled far outside the bitmap so only its shadow lands inside it: `shadowBlur` softens in
+   * every engine, where a canvas `filter` does not. Shadow offsets and blur are device pixels, and a shadow's
+   * blur is twice its Gaussian deviation, so this matches a `blur(blur * scale px)` filter.
+   */
+  private shadowBitmap(slab: IslandSlab, layers: readonly Path2D[]) {
+    let bitmap = this.shadowBitmaps.get(layers);
+    if (bitmap === undefined) {
+      bitmap = null;
+      const { blur } = this.look.shadow;
+      const scale = 0.5;
+      const pad = blur * 2;
+      const { minX, minY, maxX, maxY } = slab.shadowBounds;
+      const width = Math.ceil((maxX - minX + pad * 2) * scale);
+      const height = Math.ceil((maxY - minY + pad * 2) * scale);
+      const image = this.canvas.ownerDocument.createElement("canvas");
+      const context = width > 0 && height > 0 && width * height <= 16_000_000 ? (image.width = width, image.height = height, image.getContext("2d")) : null;
+      if (context) {
+        const away = width + Math.ceil(pad * scale) * 4 + 64;
+        context.setTransform(scale, 0, 0, scale, (pad - minX) * scale - away, (pad - minY) * scale);
+        context.shadowOffsetX = away;
+        context.shadowBlur = blur * scale * 2;
+        context.fillStyle = "#000";
+        layers.forEach((layer, index) => {
+          context.shadowColor = this.shadowColor(slab, index);
+          context.globalAlpha = this.shadowAlpha(index);
+          context.fill(layer);
+        });
+        bitmap = { image, x: minX - pad, y: minY - pad, width: width / scale, height: height / scale };
+      }
+      this.shadowBitmaps.set(layers, bitmap);
+    }
+    return bitmap ?? undefined;
+  }
+
+  /**
+   * An icon with its colour pulled back to `look.fade.saturate` at `fade.brightness`, for a building that
+   * recedes. Desaturated once from the artwork's pixels and cached, so fading costs no more per frame than
+   * drawing the original. The look's dark default (saturate 1, brightness 1) draws the original artwork.
+   */
+  private mutedIcon(key: string, source: HTMLImageElement | undefined): HTMLImageElement | HTMLCanvasElement | undefined {
+    const { saturate, brightness } = this.look.fade;
+    if (saturate >= 1 && brightness === 1) return source;
+    if (!source?.complete || !source.naturalWidth) return source;
+    const id = `${this.look.theme}:${key}`;
+    let muted = this.mutedIcons.get(id);
+    if (muted === undefined) {
+      muted = null;
+      // Enough pixels for the largest plaque at the closest zoom on a 2x display.
+      const size = 200;
+      const image = this.canvas.ownerDocument.createElement("canvas");
+      image.width = image.height = size;
+      const context = image.getContext("2d", { willReadFrequently: true });
+      if (context) {
+        try {
+          context.drawImage(source, 0, 0, size, size);
+          const pixels = context.getImageData(0, 0, size, size);
+          const data = pixels.data;
+          for (let at = 0; at < data.length; at += 4) {
+            const r = data[at]!, g = data[at + 1]!, b = data[at + 2]!;
+            const grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            data[at] = Math.min(255, (grey + (r - grey) * saturate) * brightness);
+            data[at + 1] = Math.min(255, (grey + (g - grey) * saturate) * brightness);
+            data[at + 2] = Math.min(255, (grey + (b - grey) * saturate) * brightness);
+          }
+          context.putImageData(pixels, 0, 0);
+          muted = image;
+        } catch {
+          // Unreadable artwork keeps its colour.
+        }
+      }
+      this.mutedIcons.set(id, muted);
+    }
+    return muted ?? source;
+  }
+
+  /** A receding building's hairline: its icon's colour drawn toward neutral, as its artwork is. */
+  private mutedTint(tint: Rgb): Rgb {
+    return mixRgb(tint, [140, 146, 156], 1 - this.look.fade.saturate);
   }
 
   private drawIslandHighlight(prepared: Prepared, state: RenderState, id: string, surface?: Path2D): void {
@@ -876,8 +1030,36 @@ export class SceneRenderer {
     context.globalAlpha = this.opacity;
   }
 
-  /** A service plaque with thickness: a depth edge, a glass face, a hairline in its icon's colour. */
-  private drawPlaqueGraphite(tile: Point, key: IconKey, alpha: number, selected: boolean, ghost: boolean, hovered: boolean): void {
+  /** Whether this look mutes receding artwork (light) rather than only fading it (dark). */
+  private mutes(): boolean {
+    return this.look.fade.saturate < 1 || this.look.fade.brightness !== 1;
+  }
+
+  /** Everything but these corner badges, as an even-odd clip in plaque space. */
+  private beyondBadgesClip(badges: ReturnType<typeof cornerBadges>): Path2D {
+    const key = `${badges.right ? "right" : ""}:${badges.left ? "left" : ""}`;
+    let clip = this.beyondBadges.get(key);
+    if (!clip) {
+      clip = new Path2D();
+      clip.rect(-80, -100, 180, 160);
+      const { x, y, size } = ICON_BADGE;
+      if (badges.right) clip.roundRect(x, y, size, size, 4);
+      if (badges.left) clip.roundRect(-x - size, y, size, size, 4);
+      this.beyondBadges.set(key, clip);
+    }
+    return clip;
+  }
+
+  /**
+   * A service plaque with thickness: a depth edge, a glass face, a hairline in its icon's colour. A `muted`
+   * plaque belongs to a receding building: where the look mutes, its artwork and hairline lose their colour,
+   * and a solid one draws each part only where no later part covers it (its depth around its face, nothing
+   * beneath its corner `badges`), so its fade is its real opacity. Faded layer over faded layer, the dark depth
+   * and badge plates would keep most of a plaque's weight on a light ground, and a neutral plaque has no colour
+   * to lose. Dark keeps the layering, which sinks a receding plaque further into shadow.
+   */
+  private drawPlaqueGraphite(tile: Point, key: IconKey, alpha: number, selected: boolean, ghost: boolean, hovered: boolean, muted = false,
+    badges: ReturnType<typeof cornerBadges> = {}): void {
     const context = this.context;
     const pixel = this.pixel;
     const fills = this.plaqueFills();
@@ -885,12 +1067,20 @@ export class SceneRenderer {
     const tiled = carriesOwnTile(key);
     const kind = tiled ? plaque.tile : plaque.glyph;
     const tint = ICON_RGB[key];
+    const mute = muted && this.mutes();
+    const flat = mute && !ghost;
     context.save();
     context.translate(tile.x, tile.y);
     context.globalAlpha = this.opacity * alpha;
+    if (flat && (badges.right || badges.left)) context.clip(this.beyondBadgesClip(badges), "evenodd");
     if (!ghost) {
       context.fillStyle = kind.depth;
-      context.fill(this.plaqueDepth);
+      if (flat) {
+        context.save();
+        context.clip(this.beyondFace, "evenodd");
+        context.fill(this.plaqueDepth);
+        context.restore();
+      } else context.fill(this.plaqueDepth);
     }
     context.fillStyle = ghost ? kind.ghost : tiled ? fills.tile : fills.glyph;
     context.fill(this.plaqueFace);
@@ -902,7 +1092,7 @@ export class SceneRenderer {
       context.restore();
     }
     context.setLineDash(ghost ? [3 * pixel, 3 * pixel] : []);
-    context.strokeStyle = selected ? plaque.selected : hovered ? plaque.hovered : ghost ? plaque.ghostStroke : rgba(tint, 0.72);
+    context.strokeStyle = selected ? plaque.selected : hovered ? plaque.hovered : ghost ? plaque.ghostStroke : rgba(mute ? this.mutedTint(tint) : tint, 0.72);
     context.lineWidth = (selected ? 1.5 : 1) * pixel;
     context.stroke(this.plaqueFace);
     context.setLineDash([]);
@@ -917,13 +1107,14 @@ export class SceneRenderer {
     if (icon?.complete && icon.naturalWidth > 0) {
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = "high";
-      context.drawImage(icon, -21, -51, 40, 40);
+      context.drawImage(mute ? this.mutedIcon(key, icon) ?? icon : icon, -21, -51, 40, 40);
     }
     context.restore();
   }
 
-  private drawRoleIconGraphite(tile: Point, key: IconKey, alpha: number, ghost: boolean, artworkUrl?: string, management = false): void {
+  private drawRoleIconGraphite(tile: Point, key: IconKey, alpha: number, ghost: boolean, artworkUrl?: string, management = false, muted = false): void {
     const context = this.context;
+    const mute = muted && this.mutes();
     const { y, size, padding } = ICON_BADGE;
     const x = management ? -ICON_BADGE.x - size : ICON_BADGE.x;
     const badge = ROLE_BADGE[key];
@@ -937,27 +1128,28 @@ export class SceneRenderer {
     context.fill();
     context.beginPath();
     context.roundRect(x, y, size, size, 4);
-    context.fillStyle = badge?.fill ?? this.look.badge.plate;
+    context.fillStyle = mute && badge?.fill ? rgba(this.mutedTint(hex(badge.fill))) : badge?.fill ?? this.look.badge.plate;
     context.fill();
     const serviceIcon = artworkUrl ? this.icons.get(artworkUrl) : undefined;
     const icon = serviceIcon?.complete && serviceIcon.naturalWidth > 0 ? serviceIcon : this.icons.get(artwork);
     if (icon?.complete && icon.naturalWidth > 0) {
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = "high";
+      const art = mute ? this.mutedIcon(icon === serviceIcon ? artworkUrl! : artwork, icon) ?? icon : icon;
       if (icon === serviceIcon || carriesOwnTile(artwork)) {
         // The service's own tile fills the badge, clipped to its corners, so no plate shows around it as a border.
         context.save();
         context.clip();
-        context.drawImage(icon, x, y, size, size);
+        context.drawImage(art, x, y, size, size);
         context.restore();
       } else {
-        context.drawImage(icon, x + padding, y + padding, size - padding * 2, size - padding * 2);
+        context.drawImage(art, x + padding, y + padding, size - padding * 2, size - padding * 2);
       }
     }
     context.beginPath();
     context.roundRect(x, y, size, size, 4);
     context.setLineDash(ghost ? [3 * this.pixel, 3 * this.pixel] : []);
-    context.strokeStyle = ghost ? this.look.plaque.ghostStroke : rgba(hex(ICON_TINT[key]), 0.75);
+    context.strokeStyle = ghost ? this.look.plaque.ghostStroke : rgba(mute ? this.mutedTint(hex(ICON_TINT[key])) : hex(ICON_TINT[key]), 0.75);
     context.lineWidth = this.pixel;
     context.stroke();
     context.setLineDash([]);
@@ -971,12 +1163,13 @@ export class SceneRenderer {
     const selected = state.selected === node.id || (state.focus.kind === "search" && state.focus.nodes.has(node.id));
     const hovered = state.hovered === node.id;
     const ghost = !!node.tagFiltered || node.presence === "other" || node.presence === "nowhere" || node.presence === "absent";
-    const factor = dimmed ? 0.32 : 1;
+    const { fade } = this.look;
+    const factor = dimmed ? fade.dimmed : 1;
     if (!ghost) this.drawStand(tile, node.geometry.faces, node.icon, factor);
-    this.drawPlaqueGraphite(tile, node.icon, factor * (ghost ? 0.32 : 1), selected, ghost, hovered);
     const badges = cornerBadges(node, state.errors !== false);
-    if (badges.right) this.drawRoleIconGraphite(tile, badges.right, factor * (ghost ? 0.32 : 1), ghost);
-    if (badges.left) this.drawRoleIconGraphite(tile, badges.left, factor * (ghost ? 0.32 : 1), ghost, undefined, true);
+    this.drawPlaqueGraphite(tile, node.icon, factor * (ghost ? fade.ghost : 1), selected, ghost, hovered, dimmed || ghost, badges);
+    if (badges.right) this.drawRoleIconGraphite(tile, badges.right, factor * (ghost ? fade.ghost : 1), ghost, undefined, false, dimmed || ghost);
+    if (badges.left) this.drawRoleIconGraphite(tile, badges.left, factor * (ghost ? fade.ghost : 1), ghost, undefined, true, dimmed || ghost);
     if (selected || hovered) {
       trace(context, node.geometry.hull);
       context.strokeStyle = selected ? this.look.hull.selected : this.look.hull.hovered;
@@ -985,14 +1178,18 @@ export class SceneRenderer {
     }
   }
 
-  private drawEdges(prepared: Prepared, state: RenderState): void {
+  private drawEdges(prepared: Prepared, state: RenderState): ReadonlySet<string> {
     const context = this.context;
     const pixel = this.pixel;
     const { wire } = this.look;
     // A required connection with no value: red wherever it runs.
     const missingColor = hex(wire.marker.stroke);
-    // Include arrowheads, packets, glow and fixed-size error markers at every zoom.
+    // Include arrowheads, flow, glow and fixed-size error markers at every zoom.
     const { camera, viewport } = state;
+    const captionTargets = state.selected && nodeCaptionPresentation(camera.zoom).detail < 1
+      ? this.placeCards(prepared, state).placed
+      : [];
+    const crossedCaptions = new Set<string>();
     // Shadow blur ignores the transform; allow for browser zoom producing DPR < 1.
     const padding = 40 / Math.min(1, state.dpr);
     const view = { minX: camera.x - (viewport.width / 2 + padding) * pixel, maxX: camera.x + (viewport.width / 2 + padding) * pixel,
@@ -1032,51 +1229,71 @@ export class SceneRenderer {
     this.snapEdgeHover = false;
     for (const id of this.edgeHovers.keys()) if (!visible.has(id)) this.edgeHovers.delete(id);
     context.setLineDash([]);
+    const flows: { arc: PreparedArc; color: Rgb; strength: number; anchor: "source" | "target"; dashed: boolean; stop: number }[] = [];
     for (const { edge, strength, resting } of lit) {
       const arc = prepared.arcs.get(edge)!;
       const missing = arc.missing;
       const color = missing && edge.category === "inputs" ? missingColor : arc.color;
+      const moving = state.motion && state.focus.kind !== "search" && !missing;
+      const dashed = moving && connectionMotion(edge.style) === "dashes";
+      // Flow is measured from the selected node, so every connection entering or leaving it moves in unison
+      // there; otherwise from where it lands.
+      const anchor = state.selected === edge.from ? "source" : "target";
+      // A flowing connection's own stroke is the pipe; the light flowing through it carries the emphasis.
+      const peak = moving ? wire.flow.conduit : 0.95;
       context.shadowColor = rgba(color, wire.glow * strength);
       context.shadowBlur = 10 * strength;
-      context.strokeStyle = rgba(color, resting + (0.95 - resting) * strength);
+      context.strokeStyle = rgba(color, resting + (peak - resting) * strength);
       context.lineWidth = (1.2 + strength) * pixel;
-      context.setLineDash(edge.style.dashed ? [5 * pixel, 4 * pixel] : []);
-      context.stroke(arc.path);
+      // Which way it points: the wire stops inside its head's notch, a hair past it so no seam shows, with a flat
+      // end, so neither its cap nor its flow runs through the head.
+      const head = connectionHead(arc.points, arc.distances, 1 / pixel);
+      const caption = captionTargets.find(({ id }) => id === edge.to);
+      if (caption) {
+        const bounds = pathBounds([head.tip, ...head.wings].map(point => worldToScreen(camera, viewport, point)));
+        if (rectanglesOverlap(caption, {
+          x: bounds.minX, y: bounds.minY, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY,
+        }, 0)) crossedCaptions.add(caption.id);
+      }
+      const until = Math.min(arc.length, head.stop + 0.5 * pixel);
+      // A moving dashed wire's dashes travel with its flow; a still one keeps the screen-sized dashes every wire
+      // uses, phased to end on a whole dash at its head.
+      if (dashed) {
+        context.setLineDash([FLOW.dash.on, FLOW.dash.off]);
+        context.lineDashOffset = flowDashOffset(arc.length, anchor, state.time);
+      } else if (edge.style.dashed) {
+        context.setLineDash([5 * pixel, 4 * pixel]);
+        context.lineDashOffset = ((((5 * pixel - until) % (9 * pixel)) + 9 * pixel) % (9 * pixel));
+      }
+      const cap = context.lineCap;
+      context.lineCap = "butt";
+      context.stroke(toPolylinePath(polylineBetween(arc.points, arc.distances, 0, until)));
+      context.lineCap = cap;
       context.setLineDash([]);
+      context.lineDashOffset = 0;
       context.globalAlpha = strength;
-      // Which way it points.
-      const end = arc.points[arc.points.length - 1]!;
-      const before = arc.points[arc.points.length - 3]!;
-      const angle = Math.atan2(end.y - before.y, end.x - before.x);
-      const size = 7 * pixel;
-      context.fillStyle = rgba(color, 0.95);
+      // One notched shape with softened corners; its glow is tighter than the wire's, so the head stays crisp.
+      context.shadowBlur = 6 * strength;
+      context.fillStyle = context.strokeStyle = rgba(color, 0.95);
+      context.lineWidth = 0.6 * pixel;
+      context.lineJoin = "round";
       context.beginPath();
-      context.moveTo(end.x, end.y);
-      context.lineTo(end.x - Math.cos(angle - 0.45) * size, end.y - Math.sin(angle - 0.45) * size);
-      context.lineTo(end.x - Math.cos(angle + 0.45) * size, end.y - Math.sin(angle + 0.45) * size);
+      context.moveTo(head.tip.x, head.tip.y);
+      context.lineTo(head.wings[0].x, head.wings[0].y);
+      context.lineTo(head.notch.x, head.notch.y);
+      context.lineTo(head.wings[1].x, head.wings[1].y);
       context.closePath();
       context.fill();
-      if (state.motion && state.focus.kind !== "search" && !missing) {
+      context.stroke();
+      if (moving) {
         this.animating = true;
-        // A few packets, travelling at a steady 60 world units a second.
-        const count = Math.max(1, Math.min(3, Math.round(arc.length / 220)));
-        for (let index = 0; index < count; index += 1) {
-          const k = (((state.time * 60) / arc.length + index / count) % 1 + 1) % 1;
-          const point = this.along(arc.points, k);
-          context.fillStyle = wire.packet;
-          context.beginPath();
-          context.arc(point.x, point.y, 2.6 * pixel, 0, Math.PI * 2);
-          context.fill();
-          if (wire.packetRing) {
-            context.strokeStyle = rgba(color, 0.95);
-            context.lineWidth = pixel;
-            context.stroke();
-          }
-        }
+        flows.push({ arc, color, strength, anchor, dashed, stop: head.stop });
       }
       context.shadowBlur = 0;
       context.globalAlpha = 1;
     }
+    // Flow after every lit wire, so no other wire paints over it.
+    for (const { arc, color, strength, anchor, dashed, stop } of flows) this.drawFlow(arc, color, strength, anchor, dashed, state.time, view, stop);
     // Fixed screen-size markers remain readable and clickable at overview zoom.
     context.setLineDash([]);
     for (const [edge, arc] of prepared.arcs) if (arc.missing && connectionVisible(edge, state.categories, state.selected, state.errors) && !OUTSIDE(arc.bounds, view)) {
@@ -1091,16 +1308,73 @@ export class SceneRenderer {
       context.beginPath(); context.moveTo(at.x - inset, at.y - inset); context.lineTo(at.x + inset, at.y + inset); context.moveTo(at.x - inset, at.y + inset); context.lineTo(at.x + inset, at.y - inset); context.stroke();
     }
     context.globalAlpha = 1;
+    return crossedCaptions;
   }
 
-  private along(points: readonly Point[], t: number): Point {
-    const position = t * (points.length - 1);
-    const index = Math.min(points.length - 2, Math.floor(position));
-    const fraction = position - index;
-    const a = points[index]!;
-    const b = points[index + 1]!;
-    return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction };
+  /**
+   * Constant flow: the wire filled with light, with a luminous texture moving through it toward the target at
+   * one steady speed. Each piece is stroked with a soft halo, a coloured body and a hot core, every layer one
+   * linear gradient whose stops sample the texture where the curve actually runs, so it follows the bend.
+   * A dashed wire strokes the same layers through its travelling dash pattern, continued across pieces.
+   */
+  private drawFlow(arc: PreparedArc, color: Rgb, strength: number, anchor: "source" | "target", dashed: boolean, time: number, view: Bounds, stop = arc.length): void {
+    const context = this.context, pixel = this.pixel, { flow } = this.look.wire;
+    const core = flow.core(color);
+    const layers = [
+      { rgb: color, width: 7 * pixel, alpha: (value: number) => flow.halo * value * value },
+      { rgb: color, width: 2.4 * pixel, alpha: (value: number) => flow.body[0] + (flow.body[1] - flow.body[0]) * value },
+      { rgb: core, width: 1.1 * pixel, alpha: (value: number) => value * value * value },
+    ];
+    const piece = FLOW_PIECE * pixel, step = FLOW_STEP * pixel, margin = 8 * pixel;
+    const join = context.lineJoin, cap = context.lineCap;
+    context.globalCompositeOperation = flow.blend;
+    context.globalAlpha = strength;
+    // Butt ends meet without overlapping, so the pieces read as one continuous stream.
+    context.lineJoin = "round";
+    context.lineCap = "butt";
+    const pieces: { from: number; path: Path2D; a: Point; b: Point; offsets: number[]; values: number[] }[] = [];
+    // The flow ends where the wire does, at its head's notch.
+    for (let from = 0; from < stop; from += piece) {
+      const to = Math.min(stop, from + piece);
+      const a = pointAtDistance(arc.points, arc.distances, from), b = pointAtDistance(arc.points, arc.distances, to);
+      if (Math.max(a.x, b.x) + margin < view.minX || Math.min(a.x, b.x) - margin > view.maxX ||
+        Math.max(a.y, b.y) + margin < view.minY || Math.min(a.y, b.y) - margin > view.maxY) continue;
+      const count = Math.max(1, Math.ceil((to - from) / step));
+      const samples: Point[] = [], values: number[] = [];
+      for (let at = 0; at <= count; at++) {
+        const along = from + ((to - from) * at) / count;
+        samples.push(pointAtDistance(arc.points, arc.distances, along));
+        const distance = flowDistance(along, arc.length, anchor);
+        values.push(dashed ? dashIntensity(distance, time) : flowIntensity(distance, time));
+      }
+      const points = polylineBetween(arc.points, arc.distances, from, to);
+      const path = new Path2D();
+      path.moveTo(points[0]!.x, points[0]!.y);
+      for (let at = 1; at < points.length; at++) path.lineTo(points[at]!.x, points[at]!.y);
+      pieces.push({ from, path, a, b, offsets: chordOffsets(samples), values });
+    }
+    const dashOffset = dashed ? flowDashOffset(arc.length, anchor, time) : 0;
+    if (dashed) context.setLineDash([FLOW.dash.on, FLOW.dash.off]);
+    // Layer by layer, so a wide halo never covers the body of the piece before it.
+    for (const layer of layers) {
+      context.lineWidth = layer.width;
+      for (const { from, path, a, b, offsets, values } of pieces) {
+        // Each piece is its own path, so the pattern resumes where the piece starts along the wire.
+        if (dashed) context.lineDashOffset = dashOffset + from;
+        const gradient = context.createLinearGradient(a.x, a.y, b.x, b.y);
+        for (let at = 0; at < values.length; at++) gradient.addColorStop(offsets[at]!, rgba(layer.rgb, layer.alpha(values[at]!)));
+        context.strokeStyle = gradient;
+        context.stroke(path);
+      }
+    }
+    context.setLineDash([]);
+    context.lineDashOffset = 0;
+    context.lineJoin = join;
+    context.lineCap = cap;
+    context.globalCompositeOperation = "source-over";
+    context.globalAlpha = 1;
   }
+
 
   private measure(text: string, font: string): number {
     const key = `${font}\u0000${text}`;
@@ -1131,38 +1405,38 @@ export class SceneRenderer {
     if (cached && cached.sections === sections && sameView(cached.state, state) && cached.state.selected === state.selected && cached.state.errors === state.errors &&
       cached.state.hovered === state.hovered && cached.state.focus === state.focus) return cached;
     const { camera, viewport } = state;
-    const { scale, gap } = nodeCaptionPresentation(camera.zoom);
-    const tagScale = scale;
-    const font = `500 ${12 * scale}px Barlow, system-ui, sans-serif`;
-    const buildings = new Map([...prepared.scene.nodes, ...prepared.scene.props].map((item) => {
+    const { scene } = prepared;
+    const { gap } = nodeCaptionPresentation(camera.zoom);
+    const buildings = new Map([...scene.nodes, ...scene.props].map((item) => {
       const hull = item.geometry.hull;
       const points = Array.from({ length: hull.length / 2 }, (_, at) => worldToScreen(camera, viewport, { x: hull[at * 2]!, y: hull[at * 2 + 1]! }));
       const x = Math.min(...points.map((point) => point.x)), y = Math.min(...points.map((point) => point.y));
       return [item.id, { x, y, width: Math.max(...points.map((point) => point.x)) - x, height: Math.max(...points.map((point) => point.y)) - y }] as const;
     }));
+    const onScreen = (building: LabelRect) => building.x + building.width >= 0 && building.x <= viewport.width && building.y + building.height >= 0 && building.y <= viewport.height;
     const candidates: PlacedCard[] = [];
     const tagCandidates: PlacedTag[] = [];
-    prepared.scene.nodes.forEach((node, order) => {
+    // A selected node with connections gives up its name: the name would cover the wires entering and leaving
+    // it, and the inspector already names the selection. Its deployment tag stays below the plinth.
+    const { selected } = state;
+    const unnamed = selected !== undefined && scene.edges.some((edge) => edge.from === selected || edge.to === selected) ? selected : undefined;
+    scene.nodes.forEach((node, order) => {
       if (state.focus.kind === "search" && !state.focus.nodes.has(node.id)) return;
-      const building = buildings.get(node.id)!;
-      if (building.x + building.width < 0 || building.x > viewport.width || building.y + building.height < 0 || building.y > viewport.height) return;
-      const height = CARD_HEIGHT * scale;
-      const chrome = 14 * scale + (node.auth ? 14 * scale : 0);
-      // A pinned name keeps its whole width instead of the slot zoom leaves it.
+      if (!onScreen(buildings.get(node.id)!)) return;
       const pinned = pinnedCaption(node, state);
-      const budget = (pinned ? 260 * scale : Math.min(260 * scale, NODE_CAPTION.width * camera.zoom)) - chrome;
-      if (!pinned && budget < 24 * scale) return;
-      const text = this.fit(node.label, font, budget);
-      const textWidth = this.measure(text, font);
-      const width = textWidth + chrome;
-      const tile = project({ x: node.gx, y: node.gy, h: node.h });
-      const anchor = worldToScreen(camera, viewport, { x: tile.x, y: tile.y + NODE_CAPTION.offset });
-      candidates.push({ id: node.id, node, order, priority: pinned ? 1 : 0, scale, font, text, textWidth, width, height, x: anchor.x - width / 2, y: anchor.y - height });
-      if (node.badge) {
-        const at = worldToScreen(camera, viewport, { x: tile.x, y: tile.y + NODE_DEPLOYMENT_TAG.offset });
-        const tagWidth = BADGE_WIDTH[node.badge] * tagScale, tagHeight = NODE_DEPLOYMENT_TAG.height * tagScale;
-        tagCandidates.push({ id: node.id, node, order, priority: 0, scale: tagScale, kind: node.badge, width: tagWidth, height: tagHeight, x: at.x - tagWidth / 2, y: at.y - tagHeight / 2 });
-      }
+      const slot = this.captionSlot(node, state, pinned);
+      if (!slot) return;
+      if (node.id !== unnamed) candidates.push({ id: node.id, node, order, priority: pinned ? 1 : 0, ...slot });
+      const tag = this.tagSlot(node, state);
+      if (tag) tagCandidates.push({ id: node.id, node, order, priority: 0, ...tag });
+    });
+    // Gateways and endpoints are named like buildings. They have no connections, so a
+    // selected fixture keeps its name; a building's name wins any overlap with theirs.
+    scene.props.forEach((prop, at) => {
+      if (state.focus.kind === "search" && !state.focus.props.has(prop.id)) return;
+      if (!onScreen(buildings.get(prop.id)!)) return;
+      const slot = this.captionSlot(prop, state, false);
+      if (slot) candidates.push({ id: prop.id, node: prop, order: scene.nodes.length + at, priority: -1, ...slot });
     });
 
     const controls = [
@@ -1170,23 +1444,61 @@ export class SceneRenderer {
       { x: viewport.width - 184, y: 8, width: 176, height: 42 },
       { x: viewport.width - 64, y: viewport.height - 64, width: 64, height: 64 },
     ];
-    const sectionLabels = sections.flatMap(label => label.plate ? [label.plate] : []);
+    // Subnet headings make room for every name and tag on their own network
+    // (`placeSubnetTitles`). A name from another island yields to a painted heading.
+    const headings = scene.mode === "prod" ? sections.flatMap((label) => label.plate ? [{ island: label.island, plate: label.plate }] : []) : [];
+    const clearOfHeadings = (card: PlacedCard | PlacedTag) => {
+      const island = prepared.islandOf.get(card.id);
+      return headings.every((heading) => heading.island === island || !rectanglesOverlap(card, heading.plate, gap));
+    };
     const reserved = [
-      ...controls, ...sectionLabels,
+      ...controls,
       ...[...prepared.arcs.values()].filter((arc) => arc.missing).map((arc) => {
         const at = worldToScreen(camera, viewport, arc.midpoint);
         return { x: at.x - 10, y: at.y - 10, width: 20, height: 20 };
       }),
     ];
     // A pinned name may cover neighbouring buildings and wins any overlap with another name.
-    const obstacles = [...buildings.values(), ...reserved];
-    const placed = visibleNodeCaptions(candidates.filter((card) =>
-      (card.priority > 0 ? reserved : obstacles).every((obstacle) => !rectanglesOverlap(card, obstacle, gap))), [], viewport, gap);
+    const placed = visibleNodeCaptions(candidates.filter((card) => clearOfHeadings(card) &&
+      reserved.every((obstacle) => !rectanglesOverlap(card, obstacle, gap)) &&
+      (card.priority > 0 || [...buildings].every(([id, rect]) => id === card.id || !rectanglesOverlap(card, rect, gap)))), [], viewport, gap);
     // Tags intentionally sit on their own plinth; every other node and caption
     // remains an obstacle. This fixed slot never borrows width from the name.
-    const tags = visibleNodeCaptions(tagCandidates.filter((tag) => [...buildings].every(([id, rect]) => id === tag.id || !rectanglesOverlap(tag, rect))), [...controls, ...sectionLabels, ...placed], viewport);
+    const tags = visibleNodeCaptions(tagCandidates.filter((tag) => clearOfHeadings(tag) && [...buildings].every(([id, rect]) => id === tag.id || !rectanglesOverlap(tag, rect))), [...controls, ...placed], viewport);
     this.cardLayout = { state: copyView(state), sections, placed, tags, hits: placed.map(({ id, x, y, width, height }) => ({ id, x, y, width, height })) };
     return this.cardLayout;
+  }
+
+  /**
+   * A name's fixed slot, centred above its plaque and ending `NODE_CAPTION.offset` above its
+   * tile; undefined when zoom leaves no room for text. Placement and subnet headings share it.
+   */
+  private captionSlot(item: Captioned, state: RenderState, pinned: boolean): Pick<PlacedCard, "scale" | "font" | "text" | "textWidth" | "x" | "y" | "width" | "height"> | undefined {
+    const { camera, viewport } = state;
+    const { scale } = nodeCaptionPresentation(camera.zoom);
+    const font = `500 ${12 * scale}px Barlow, system-ui, sans-serif`;
+    const height = CARD_HEIGHT * scale;
+    const chrome = 14 * scale + (!isFixture(item) && item.auth ? 14 * scale : 0);
+    // A pinned name keeps its whole width instead of the slot zoom leaves it.
+    const budget = (pinned ? 260 * scale : Math.min(260 * scale, NODE_CAPTION.width * camera.zoom)) - chrome;
+    if (!pinned && budget < 24 * scale) return undefined;
+    const text = this.fit(item.label, font, budget);
+    const textWidth = this.measure(text, font);
+    const width = textWidth + chrome;
+    const tile = project({ x: item.gx, y: item.gy, h: item.h });
+    const anchor = worldToScreen(camera, viewport, { x: tile.x, y: tile.y + NODE_CAPTION.offset });
+    return { scale, font, text, textWidth, width, height, x: anchor.x - width / 2, y: anchor.y - height };
+  }
+
+  /** The deployment tag's fixed slot on the plinth's front edge, for a node that has one. */
+  private tagSlot(node: SceneNode, state: RenderState): Pick<PlacedTag, "scale" | "kind" | "x" | "y" | "width" | "height"> | undefined {
+    if (!node.badge) return undefined;
+    const { camera, viewport } = state;
+    const { scale } = nodeCaptionPresentation(camera.zoom);
+    const tile = project({ x: node.gx, y: node.gy, h: node.h });
+    const at = worldToScreen(camera, viewport, { x: tile.x, y: tile.y + NODE_DEPLOYMENT_TAG.offset });
+    const width = BADGE_WIDTH[node.badge] * scale, height = NODE_DEPLOYMENT_TAG.height * scale;
+    return { scale, kind: node.badge, width, height, x: at.x - width / 2, y: at.y - height / 2 };
   }
 
   private hoverAmount(animations: Map<string, { from: number; to: number; started: number }>, id: string,
@@ -1217,17 +1529,17 @@ export class SceneRenderer {
   }
 
   /** `pinnable` is false for the deployment tag: only the name is pinned; the tag keeps its zoom fade. */
-  private captionAlpha(node: SceneNode, state: RenderState, detail: number, hover: number, pinnable = true): number {
-    if (node.id === state.selected || (state.focus.kind === "search" && state.focus.nodes.has(node.id)) || (pinnable && pinnedCaption(node, state))) return 1;
-    const quiet = state.focus.kind === "selection" && !state.focus.nodes.has(node.id);
-    const ghost = !!node.tagFiltered || node.presence === "other" || node.presence === "nowhere" || node.presence === "absent";
+  private captionAlpha(node: Captioned, state: RenderState, detail: number, hover: number, pinnable = true): number {
+    if (captionSelected(node, state) || (pinnable && pinnedCaption(node, state))) return 1;
+    const quiet = state.focus.kind === "selection" && !(isFixture(node) ? state.focus.props : state.focus.nodes).has(node.id);
+    const ghost = captionGhost(node, this.prepared!.scene.mode);
     const prominence = quiet ? 0.35 : ghost ? 0.7 : 1;
     const minimum = pinnable && !quiet && !ghost ? this.look.caption.overviewOpacity : NODE_CAPTION.minOpacity;
     const resting = minimum + (prominence - minimum) * detail;
     return resting + (1 - resting) * hover;
   }
 
-  private drawCards(prepared: Prepared, state: RenderState): readonly CardHit[] {
+  private drawCards(prepared: Prepared, state: RenderState, crossedCaptions: ReadonlySet<string>): readonly CardHit[] {
     const context = this.context;
     const { dpr } = state;
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1241,34 +1553,37 @@ export class SceneRenderer {
     const { caption } = this.look;
     for (const tag of layout.tags) {
       const hover = hovers.get(tag.id)!;
-      const selected = tag.id === state.selected || (state.focus.kind === "search" && state.focus.nodes.has(tag.id));
+      const selected = captionSelected(tag.node, state);
       context.globalAlpha = this.captionAlpha(tag.node, state, detail, hover, false);
       this.drawDeploymentBadge(tag.kind, tag.x, tag.y + tag.height / 2, tag.scale, selected ? 1 : plate + (1 - plate) * hover);
     }
     context.textAlign = "left";
     for (const { node, scale, font, text, textWidth, x, y, width, height } of layout.placed) {
       const padding = 7 * scale;
-      const selected = node.id === state.selected || (state.focus.kind === "search" && state.focus.nodes.has(node.id));
-      const ghost = node.tagFiltered || node.presence === "other" || node.presence === "nowhere" || node.presence === "absent";
+      const selected = captionSelected(node, state);
+      const ghost = captionGhost(node, prepared.scene.mode);
       const hover = hovers.get(node.id)!;
       const alpha = this.captionAlpha(node, state, detail, hover);
-      const visibleIssue = node.issues?.find(issue => state.errors !== false || issue.severity !== "error");
+      const visibleIssue = isFixture(node) ? undefined : node.issues?.find(issue => state.errors !== false || issue.severity !== "error");
       const issue = visibleIssue ? caption.issue[visibleIssue.severity] : undefined;
       // Let the plate dissolve faster than its name so distant islands keep a quiet texture.
-      context.globalAlpha = alpha * (selected || pinnedCaption(node, state) ? 1 : plate + (1 - plate) * hover);
+      const plateAlpha = alpha * (selected || pinnedCaption(node, state) ? 1 : plate + (1 - plate) * hover);
+      // A caption over a connection head keeps a solid fill so the head and its glow do not show through.
+      context.globalAlpha = crossedCaptions.has(node.id) ? 1 : plateAlpha;
       context.fillStyle = selected ? issue?.plate ?? caption.selected.plate : caption.plate;
       context.strokeStyle = selected ? issue?.edge ?? caption.selected.edge : issue && !ghost ? rgba(issue.rim, 0.32 + 0.4 * hover) : caption.rim(hover);
       context.lineWidth = 1;
       context.beginPath();
       context.roundRect(x, y, width, height, 5 * scale);
       context.fill();
+      context.globalAlpha = plateAlpha;
       context.stroke();
       context.globalAlpha = alpha;
       context.font = font;
       context.textBaseline = "middle";
       context.fillStyle = selected ? issue?.ink ?? caption.selected.ink : issue ? (ghost ? issue.ghost : issue.text) : ghost ? caption.ghost : caption.text;
       context.fillText(text, x + padding, y + height / 2 + 0.5);
-      if (node.auth) {
+      if (!isFixture(node) && node.auth) {
         // A padlock: the gateway admits signed-in users only.
         const lx = x + padding + textWidth + 5 * scale;
         const ly = y + height / 2;
@@ -1320,12 +1635,21 @@ export class SceneRenderer {
   /** A stable, horizontal heading rail stays visibly connected to each VPC terrace top. */
   private placeSubnetTitles(prepared: Prepared, state: RenderState): readonly TitleLabel[] {
     const cached = this.subnetLayout;
-    if (cached && sameView(cached.state, state)) return cached.labels;
+    if (cached && sameView(cached.state, state) && cached.state.errors === state.errors) return cached.labels;
     const labels: TitleLabel[] = [];
     const { scene } = prepared;
     const { camera, viewport } = state;
-    // Placed in every mode, drawn only in production: development reserves the same
-    // space, so captions and deployment tags stand identically in both graphs.
+    // Placed in every mode, drawn only in production. Each heading makes room for every
+    // name and deployment tag on its network, so no resource there loses its name to a
+    // heading. The slots ignore selection, search and viewport culling: headings move
+    // only with the camera and the Errors filter, which widens pinned names.
+    const captionsOn = (island: string): LabelRect[] => (prepared.graphite.find((graphite) => graphite.slab.island.id === island)?.bands ?? [])
+      .flatMap((band) => band.items).flatMap((item) => {
+        const subject = item.kind === "node" ? item.node : item.prop;
+        const slot = this.captionSlot(subject, state, pinnedCaption(subject, state));
+        const tag = item.kind === "node" ? this.tagSlot(item.node, state) : undefined;
+        return [slot, tag].flatMap((rect) => rect ? [{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }] : []);
+      });
     {
       const { scale } = subnetLabelPresentation(camera.zoom);
       const baseFont = `600 ${SUBNET_LABEL.fontSize}px Barlow, system-ui, sans-serif`;
@@ -1336,6 +1660,7 @@ export class SceneRenderer {
       for (const island of scene.islands) {
         if (island.region !== "network") continue;
         let previous: LabelRect | undefined;
+        const captions = captionsOn(island.id);
         for (const [index, band] of island.bands.entries()) {
           // One consistent rail outside the top-right edge of the VPC's terrace tops;
           // resource collisions and viewport boundaries never displace an individual name.
@@ -1344,7 +1669,7 @@ export class SceneRenderer {
           const width = (this.measure(band.title, baseFont) + SUBNET_LABEL.padding * 2 + SUBNET_LABEL.cue) * scale;
           const height = SUBNET_LABEL.height * scale;
           const rimEndX = worldToScreen(camera, viewport, { x: rimEnds.get(island.id)!, y: 0 }).x;
-          const rect = subnetLabelRect(anchor, width, height, scale, rimEndX, previous);
+          const rect = subnetLabelRect(anchor, width, height, scale, rimEndX, previous, captions);
           previous = rect;
           labels.push({ island: island.id, text: band.title, font, color: this.look.subnet.text, align: "left",
             x: rect.x + (SUBNET_LABEL.padding + SUBNET_LABEL.cue) * scale, y: rect.y + rect.height / 2,

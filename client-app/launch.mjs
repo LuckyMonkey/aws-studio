@@ -19,6 +19,8 @@ for (const key of Object.keys(env)) {
 
 try {
   if (args.includes("--help")) {
+    console.log("Run npm run studio in a terminal to select, install and open a starter project.");
+    console.log("Opening a trusted project explicitly installs missing locked dependencies and runs its npm scripts.");
     console.log("Open a project with npm run studio <directory> or npm run studio -- --project <directory>. Paths are relative to where you ran the command.");
     console.log("Forward additional Studio flags after --, such as --print, --port <number>, or --create-project <directory>.");
     console.log("For an interrupted upgrade, use --project <directory> --recover-upgrade [--status | --keep-current <id> <fingerprint>] after --.");

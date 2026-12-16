@@ -1,6 +1,8 @@
+import { iconSize } from "../ui/iconSizes";
 import { TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
+import { iconButtonClasses } from "../ui/IconButton";
 import { Plus, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,10 +13,9 @@ import { editorLink } from "../lookup";
 import { catalogReference } from "../naming";
 import { useStudio } from "../studio";
 import { InspectorDisclosure } from "./InspectorUI";
-import { tagDisclosureContentClasses } from "../inspector-ui";
+import { tagDisclosureContentClasses, inspectorActionLinkClasses } from "../inspector-ui";
 
 // Tag actions keep regular height with narrower padding; the label hides in narrow inspectors.
-const tagDeleteClasses = "min-h-8 px-2 py-1 hover:text-refuse inspector-360:px-0";
 
 type Tags = Readonly<Record<string, string>>;
 const entries = (value: Tags) => Object.entries(value).map(([key, value]) => ({ key, value }));
@@ -85,9 +86,10 @@ export function TagRows({
   };
   return (
     <div className="grid gap-2" ref={editor} data-slot="tag-editor">
+      {/* With no rows, Add tag says everything an empty-state sentence would. */}
       {rows.length ? (
         <div
-          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_72px] items-center gap-2 text-caption text-graphite inspector-360:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_var(--panel-icon-target)]"
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_var(--panel-icon-target)] items-center gap-2 text-caption text-graphite"
           aria-hidden="true"
           data-slot="tag-column-labels"
         >
@@ -95,14 +97,10 @@ export function TagRows({
           <span>Value</span>
           <span />
         </div>
-      ) : (
-        <p className="text-caption text-graphite m-0" data-slot="tag-empty">
-          Add a tag to set a key and value.
-        </p>
-      )}
+      ) : null}
       {rows.map((row, index) => (
         <div
-          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_72px] items-center gap-2 inspector-360:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_var(--panel-icon-target)]"
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_var(--panel-icon-target)] items-center gap-2"
           key={index}
           data-slot="tag-row"
         >
@@ -152,14 +150,12 @@ export function TagRows({
               )
             }
           />
+          {/* Row removal is the shared quiet danger icon action. */}
           <button
             type="button"
-            className={buttonClasses({
-              variant: "quiet",
-              size: "custom",
-              className: tagDeleteClasses,
-            })}
+            className={iconButtonClasses({ variant: "quiet", tone: "danger" })}
             disabled={disabled}
+            title="Remove tag"
             aria-label={`Remove tag ${row.key || index + 1}`}
             onClick={() => {
               focusAfterRemove.current = Math.max(0, Math.min(index, rows.length - 2));
@@ -167,8 +163,7 @@ export function TagRows({
             }}
             data-slot="tag-delete"
           >
-            <Trash2 size={13} aria-hidden />
-            <span className="inspector-360:hidden">Delete</span>
+            <Trash2 size={14} aria-hidden />
           </button>
         </div>
       ))}
@@ -182,7 +177,7 @@ export function TagRows({
         }}
         data-slot="tag-add"
       >
-        <Plus size={13} aria-hidden /> Add tag
+        <Plus size={iconSize.label} aria-hidden /> Add tag
       </button>
       {problem ? (
         <p
@@ -238,7 +233,7 @@ function RefreshTagEditor({ entity }: { readonly entity: string }) {
         disabled={busy || draft.dirty || !!draftState.busy || live.evaluating}
         onClick={() => void refresh()}
       >
-        <RotateCw size={13} aria-hidden />
+        <RotateCw size={iconSize.label} aria-hidden />
         {busy ? "Refreshing…" : "Refresh editor"}
       </button>
       {problem ? (
@@ -396,7 +391,7 @@ export function Tags({
       ) : null}
       {source ? (
         <a
-          className="justify-self-start text-caption wrap-anywhere"
+          className={cx(inspectorActionLinkClasses, "justify-self-start wrap-anywhere")}
           href={editorLink(snapshot.repositoryRoot, source)}
         >
           Open tag declaration in VS Code

@@ -1,3 +1,4 @@
+import { useRouter, type AnyRouteMatch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { JobView } from "../../../shared/operations";
 import { isProcess, recoveredLocalFailure, statusLabel, statusTone } from "./activity-model";
@@ -17,24 +18,40 @@ export function useFinishedJob(jobs: readonly JobView[]): JobView | undefined {
 
 const MARK = { accept: "✓", refuse: "✕", caution: "!", quiet: "–" } as const;
 
+export function studioTabTitle(
+  [root, ...routes]: readonly Pick<AnyRouteMatch, "staticData" | "_notFound">[],
+  applicationName?: string,
+): string {
+  // A root not-found can retain fuzzy parent matches that never rendered.
+  const workspace = root?._notFound ? "" : routes.map((route) => route.staticData?.tabTitle).filter(Boolean).reverse().join(" · ");
+  const base = applicationName ? `${applicationName} — AWS Studio` : "AWS Studio";
+  const page = workspace || root?.staticData?.tabTitle;
+  return page ? `${page} · ${base}` : base;
+}
+
 /** A tab in the background reports running work and what finished while it was away. */
-export function useTabStatus(jobs: readonly JobView[], finished: JobView | undefined): void {
+export function useTabStatus(applicationName: string | undefined, jobs: readonly JobView[], finished: JobView | undefined): void {
+  const router = useRouter({ warn: false });
   const missed = useRef<JobView | undefined>(undefined);
-  const base = useRef<string | undefined>(undefined);
   const running = jobs.filter(job => job.status === "running" && !isProcess(job)).length;
   useEffect(() => { if (finished && document.hidden) missed.current = finished; }, [finished]);
   useEffect(() => {
-    base.current ??= document.title;
-    const name = base.current;
+    const baseTitle = () => studioTabTitle(router?.state.matches ?? [], applicationName);
     const report = () => {
+      const name = baseTitle();
       if (!document.hidden) { missed.current = undefined; document.title = name; return; }
       const job = missed.current && !recoveredLocalFailure(missed.current, jobs) ? missed.current : undefined;
       document.title = job ? `${MARK[statusTone(job)]} ${job.title} · ${name}` : running ? `(${running}) Running · ${name}` : name;
     };
     report();
+    const unsubscribe = router?.subscribe("onResolved", report);
     document.addEventListener("visibilitychange", report);
-    return () => { document.removeEventListener("visibilitychange", report); document.title = name; };
-  }, [running, finished, jobs]);
+    return () => {
+      unsubscribe?.();
+      document.removeEventListener("visibilitychange", report);
+      document.title = baseTitle();
+    };
+  }, [router, applicationName, running, finished, jobs]);
 }
 
 export const finishedAnnouncement = (job: JobView | undefined) => job ? `${job.title}: ${statusLabel(job)}` : "";

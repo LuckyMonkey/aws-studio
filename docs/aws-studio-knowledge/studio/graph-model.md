@@ -142,7 +142,7 @@ The `runsTask` binding appears under Resource interactions as `Runs task: task-i
 Its solid connection matches the source resource's icon colour and retains the derived ECS launch and role-passing grants plus
 launch configuration in the inspector; it does not establish an observed execution. Conditional `deployWhen`
 connections use the same dashed style as Supplies input, with the title
-`Conditional deployment: $inputPath`. The arrow and animated packets run from the
+`Conditional deployment: $inputPath`. The arrow and animated flow run from the
 selecting input to the controlled workload. Their historical relationship IDs and
 description keys remain stable.
 

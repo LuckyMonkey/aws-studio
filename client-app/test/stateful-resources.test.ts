@@ -11,7 +11,15 @@ const cache = path.resolve(__dirname, "../../.cache/stateful-studio-tests");
 mkdirSync(cache, { recursive: true });
 const source = 'import type { StatefulResourcesConfiguration } from "aws-studio/deploy/stateful-resources";\n// Keep this ownership comment.\nexport const statefulResources = { dev: {}, prod: { cognito: { retention: "retain" } } } satisfies StatefulResourcesConfiguration;\n';
 
-function fixture(run: Runner = async () => { throw new Error("AWS must not run"); }) {
+test("retention reviews preserve independent production database deletion protection", () => {
+  const text = 'export const statefulResources = { prod: { database: { deletionProtection: true } } };\n';
+  const changed = changeStatefulSource(text, "prod", "database", { retention: "remove" });
+  assert.equal(readStatefulSource(changed).value.prod?.database?.deletionProtection, true);
+  assert.equal(readStatefulSource(changed).value.prod?.database?.retention, "remove");
+  assert.throws(() => readStatefulSource(text.replace("prod:", "dev:")), /Edit .* in your editor/);
+});
+
+function fixture(run: Runner = async () => { throw new Error("AWS must not run"); }, inputs?: string) {
   const root = mkdtempSync(path.join(cache, "case-"));
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ private: true }));
   installFixtureRelease(root);
@@ -23,7 +31,7 @@ function fixture(run: Runner = async () => { throw new Error("AWS must not run")
   writeFileSync(path.join(root, "cdk-app/.env.prod"), "RETAIN_STATEFUL_RESOURCES=false\n");
   let revision = "r1";
   const builder = { get current() { return { snapshot: { revision } }; }, refresh: async () => ({ snapshot: { revision: revision = "r2" } }) };
-  const deploy = { targets: () => [{ name: "job2-dev", mode: "dev" as const, origin: "implicit" as const, account: "111122223333", region: "us-east-1" }] };
+  const deploy = { targets: () => [{ name: "job2-dev", mode: "dev" as const, origin: "implicit" as const, account: "111122223333", region: "us-east-1", inputs }] };
   const service = new StatefulResourceService(root, builder, deploy, run);
   return { root, service, remove() { assert.ok(root.startsWith(cache + path.sep)); rmSync(root, { recursive: true }); } };
 }
@@ -143,5 +151,20 @@ test("changed resource, unowned destination and failed inspection cannot become 
     await assert.rejects(f.service.apply(plan.planId), /dependencies changed/);
     assert.equal(readFileSync(path.join(f.root, STATEFUL_SOURCE_FILE), "utf8"), source);
     await assert.rejects(f.service.retention({ mode: "dev", kind: "database", retention: "maybe", revision: "r1", hash: before.hash }), /Choose retain/);
+  } finally { f.remove(); }
+});
+
+test("a reference review binds the named target's custom input file", async () => {
+  let calls = 0;
+  const input = "cdk-app/.env.sandbox";
+  const f = fixture(async () => { calls++; return { code: 0, stdout: JSON.stringify({ kind: "cognito", reference }), stderr: "" }; }, input);
+  try {
+    writeFileSync(path.join(f.root, input), "RETAIN_STATEFUL_RESOURCES=true\n");
+    const before = await f.service.source("dev");
+    const plan = await f.service.reference({ selection, kind: "cognito", id: reference.userPoolId, originalDeployment: reference.originalDeployment, clientId: reference.userPoolClientId, revision: "r1", hash: before.hash });
+    writeFileSync(path.join(f.root, input), "RETAIN_STATEFUL_RESOURCES=false\n");
+    await assert.rejects(f.service.apply(plan.planId), /Target inputs changed/);
+    assert.equal(calls, 1);
+    assert.equal(readFileSync(path.join(f.root, STATEFUL_SOURCE_FILE), "utf8"), source);
   } finally { f.remove(); }
 });

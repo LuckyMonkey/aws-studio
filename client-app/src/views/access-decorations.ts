@@ -17,6 +17,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, hoverTooltip, type Deco
 import { categorize, commentStart } from "aws-studio/database/access-syntax";
 import { readEditorAccess, type AccessModules, type SourceDirective } from "aws-studio/database/client-access";
 import { InlineRoleMatrix } from "./inline-role-matrix";
+import type { RoleMatrixSource } from "./access-matrix-changes";
 import { accessTokens, directiveKind, explainAccessAt, modelScopes, type ModelScope, type ScopeKind } from "./prisma-access-language";
 
 export const ACCESS_CATEGORY_LABELS = {
@@ -34,6 +35,18 @@ const SCOPE_WORDS: Readonly<Record<ScopeKind, string>> = {
  * (`protected`, `...LOWER`), written quietly after the value like an inlay.
  */
 type ButtonKind = "pill" | "annotation" | "hint" | "matrix-open";
+
+export const accessWidgetTargets = ".cm-access-pill, .cm-access-annotation, .cm-access-hint, .cm-access-matrix-open, .cm-access-scope-chip";
+
+/** Find the same authored opener after CodeMirror replaces its widget. */
+export function findAccessOpener(root: HTMLElement, opener: HTMLButtonElement): HTMLButtonElement | undefined {
+  if (root.contains(opener)) return opener;
+  const { accessLine, accessTarget, accessModel } = opener.dataset;
+  const label = opener.getAttribute("aria-label");
+  return Array.from(root.querySelectorAll<HTMLButtonElement>(accessWidgetTargets)).find((candidate) =>
+    candidate.dataset.accessLine === accessLine && candidate.dataset.accessTarget === accessTarget &&
+    candidate.dataset.accessModel === accessModel && candidate.getAttribute("aria-label") === label);
+}
 
 /** A run of an annotation's text, coloured by what it is about. */
 interface AnnotationPart { readonly text: string; readonly category?: string }
@@ -54,6 +67,7 @@ class AccessButton extends WidgetType {
     button.type = "button";
     button.tabIndex = this.kind === "matrix-open" ? 0 : -1;
     button.className = `cm-access-${this.kind}`;
+    if (this.kind === "hint") button.classList.add("min-h-6");
     button.dataset.accessLine = String(this.line);
     button.dataset.accessTarget = this.target;
     button.dataset.accessKind = this.tone;
@@ -120,18 +134,20 @@ class ScopeChip extends WidgetType {
     chip.dataset.exposed = String(this.scope.exposed);
     chip.setAttribute("aria-haspopup", "dialog");
     const from = this.scope.kinds.map((kind) => SCOPE_WORDS[kind]).join(", ");
-    chip.title = this.scope.exposed ? `${this.model}: access comes from ${from}.\n${this.scope.label}\nClick to inspect.`
-      : `${this.model} has no access directive, so the client API never returns it.`;
-    chip.setAttribute("aria-label", this.scope.exposed ? `Access for ${this.model}: ${this.scope.label}` : `${this.model} is not in the client API`);
+    // The label says what. The title adds where it comes from, or the absent policy, and never
+    // claims API registration: the inspector shows GraphQL registration from separate evidence.
+    chip.title = this.scope.exposed ? `${this.model}: access comes from ${from}.` : `${this.model} has no Prisma AG row policy.`;
+    chip.setAttribute("aria-label", `Access for ${this.model}: ${this.scope.label}`);
+    // The dots share the label's line so they centre on its x-height.
+    const label = document.createElement("span");
     for (const kind of this.scope.kinds) {
       const dot = document.createElement("span");
       dot.className = "cm-access-scope-dot";
       dot.dataset.kind = kind;
       dot.setAttribute("aria-hidden", "true");
-      chip.append(dot);
+      label.append(dot);
     }
-    const label = document.createElement("span");
-    label.textContent = this.scope.label;
+    label.append(this.scope.label);
     chip.append(label);
     chip.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -153,6 +169,8 @@ export interface AccessDecorationOptions {
   readonly validatedSource?: string;
   readonly modules?: AccessModules;
   readonly readAccess?: typeof readEditorAccess;
+  /** The saved contract, read once per revision, so the inline matrix can mark what changed. */
+  readonly savedAccess?: RoleMatrixSource;
   readonly onApplySource: (source: string) => void;
 }
 export const setAccessDecorationOptions = StateEffect.define<AccessDecorationOptions>();
@@ -330,6 +348,7 @@ function sourceDecorations(state: EditorState) {
   };
   for (const [model, entry] of Object.entries(parsed.index.models)) {
     if (entry.line > doc.lines) continue;
+    recordHint(entry.line, model);
     for (const [field, line] of Object.entries(entry.fields)) {
       if (!parsed.policy.models[model]?.fields[field]?.relation) recordHint(line, `${model}.${field}`);
     }
@@ -388,7 +407,7 @@ function visualDecorations(state: EditorState): DecorationSet {
     ranges.push(Decoration.widget({ widget: new InlineMatrixSwitch(enumeration, checked), side: 2 }).range(doc.line(line).to));
     if (!checked || selectsSource(state, blocks)) continue;
     shown.add(enumeration);
-    const widget = new InlineRoleMatrix({ source, parsed, directives, enumeration, modules: options.modules,
+    const widget = new InlineRoleMatrix({ source, parsed, directives, enumeration, modules: options.modules, saved: options.savedAccess,
       onApplySource: state.readOnly ? undefined : options.onApplySource });
     if (blocks.length === 0) ranges.push(Decoration.widget({ block: true, side: -1, widget }).range(doc.line(line).from));
     blocks.forEach(({ from, to }, index) => {
@@ -408,6 +427,7 @@ const visualField = StateField.define<DecorationSet>({
     return transaction.selection || state.field(sourceField) !== startState.field(sourceField)
       || state.field(inlineMatrices) !== startState.field(inlineMatrices)
       || state.field(optionsField).interactive !== startState.field(optionsField).interactive
+      || state.field(optionsField).savedAccess !== startState.field(optionsField).savedAccess
       || state.readOnly !== startState.readOnly
       ? visualDecorations(state) : value;
   },
@@ -418,7 +438,10 @@ function accessHint(view: EditorView): DecorationSet {
   const { state } = view;
   const { interactive, validatedSource } = state.field(optionsField);
   const { source, hintTargets } = state.field(sourceField);
-  if (!interactive || !view.hasFocus || state.readOnly || validatedSource !== source) return Decoration.none;
+  const focused = view.dom.ownerDocument.activeElement;
+  // Returning focus to the hint keeps it available at the same caret.
+  const hintFocused = focused?.matches(".cm-access-hint") && view.contentDOM.contains(focused);
+  if (!interactive || !(view.hasFocus || hintFocused) || state.readOnly || validatedSource !== source) return Decoration.none;
   const { main, ranges } = state.selection;
   if (!main.empty || ranges.length !== 1) return Decoration.none;
   const line = state.doc.lineAt(main.head);

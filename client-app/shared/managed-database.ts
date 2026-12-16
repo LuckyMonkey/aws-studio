@@ -49,6 +49,7 @@ export interface ManagedDatabaseModel {
   readonly settingSources?: DatabaseSettingsInspection["sources"];
   /** Conventional local production preview. Deploy review validates the selected target. */
   readonly settingsPreview?: DatabaseSettingsPreview;
+  readonly settingsTargets?: readonly DatabaseSettingsTarget[];
   /** Framework-normalized database bindings, including workloads disabled in this mode. */
   readonly consumers?: readonly DatabaseConsumer[];
 }
@@ -56,10 +57,16 @@ export interface ManagedDatabaseModel {
 export interface DatabaseSettingsPreview {
   readonly inputFile: string;
   readonly issue?: DatabaseSettingsInspection["issue"];
+  readonly values?: Partial<DatabaseSettings>;
+  readonly unavailable?: boolean;
 }
 
-/** The settings preview carries source facts only. */
-export type DatabaseSettingsProjection = Pick<ManagedDatabaseModel, "settingSources" | "settingsPreview">;
+export interface DatabaseSettingsTarget extends DatabaseSettingsPreview {
+  readonly name: string;
+  readonly sources?: DatabaseSettingsInspection["sources"];
+}
+
+export type DatabaseSettingsProjection = Pick<ManagedDatabaseModel, "settingSources" | "settingsPreview" | "settingsTargets">;
 
 export interface DatabasePlacementEdit {
   readonly kind: "databasePlacement";

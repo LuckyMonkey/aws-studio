@@ -14,6 +14,8 @@ import type { Mode } from "../../shared/model";
 import { useStudio } from "../studio";
 import { EnvironmentPills } from "./DeploymentBadge";
 import { ConnectionDetails, ConnectionEndpoints } from "./InputRequirement";
+import { DATABASE_SETTING_INPUTS, type DatabaseSettings } from "aws-studio/config/database";
+import { DatabaseSettingResolution, DatabaseSettingsTargetPicker } from "./DatabaseSettingsPreview";
 import {
   connectionIssues,
   presentConnection,
@@ -32,6 +34,7 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
   const shared = new Set(members.map(({ relationship }) => relationship.action)).size === 1;
   // A CDK environment file's rows all share the header's pair.
   const rowPills = !suppliedByEnvironmentFile(connection, index);
+  const databaseSetting = connection.edge.relation === "databaseSetting";
   return (
     <>
       <header className={inspectorHeaderClasses} data-slot="connection-header">
@@ -43,18 +46,22 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
         <IssueNotice issues={connectionIssues(connection, model.mode, index)} />
       </header>
       <section className={inspectorSectionClasses} aria-label="Connection details">
+        {databaseSetting ? <DatabaseSettingsTargetPicker /> : null}
+        {databaseSetting && members.length === 1 && Object.hasOwn(DATABASE_SETTING_INPUTS, connection.edge.label) ? (
+          <div className="mb-3 text-caption text-graphite"><DatabaseSettingResolution field={connection.edge.label as keyof DatabaseSettings} /></div>
+        ) : null}
         {!connection.availability[model.mode] ? (
           <div
-            className="[margin-top:14px] p-[10px_var(--space-3)] border border-rule [border-left:3px_solid_var(--faint)] rounded-md bg-[light-dark(var(--field),rgba(141,159,183,.06))] text-caption"
+            className="p-[10px_var(--space-3)] border border-rule [border-left:3px_solid_var(--faint)] rounded-md bg-[light-dark(var(--field),rgba(141,159,183,.06))] text-caption"
             role="note"
             aria-label="Connection deployment status"
             data-slot="connection-availability"
           >
             <strong className="inline-block text-graphite">
-              Disabled in {model.mode === "dev" ? "Development" : "Production"}
+              {databaseSetting && model.mode === "dev" ? "Applies to production RDS" : `Disabled in ${model.mode === "dev" ? "Development" : "Production"}`}
             </strong>
             <p className="my-1.5">
-              Both endpoints must be enabled and a relationship must exist in this environment.
+              {databaseSetting && model.mode === "dev" ? "Development uses local PostgreSQL." : "Both endpoints must be enabled and a relationship must exist in this environment."}
             </p>
           </div>
         ) : null}
@@ -99,17 +106,23 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
                     />
                   ) : null}
                 </InspectorSummary>
-                <div className="pb-3 text-caption" data-slot="connection-map-detail">
+                {/* Environment blocks 16 px apart; the last open member yields its padding to the section. */}
+                <div className="grid min-w-0 gap-4 pb-3 text-caption [details:last-child>&]:pb-0" data-slot="connection-map-detail">
+                  {databaseSetting && members.length > 1 && Object.hasOwn(DATABASE_SETTING_INPUTS, edge.label) ? (
+                    <DatabaseSettingResolution field={edge.label as keyof DatabaseSettings} />
+                  ) : null}
                   {versions.map(version => (
-                    <div key={version.mode ?? version.edge.id} data-slot="connection-source-environment">
-                      {version.mode ? <h3 className="mt-3 mb-2 text-label font-semibold">{version.mode === "dev" ? "Development" : "Production"}</h3> : null}
+                    <div key={version.mode ?? version.edge.id} className="grid min-w-0 gap-3" data-slot="connection-source-environment">
+                      {version.mode ? <h3 className="m-0 text-label font-semibold">{version.mode === "dev" ? "Development" : "Production"}</h3> : null}
                       <ConnectionEndpoints
                         compact
                         from={version.edge.from}
                         to={version.edge.to}
                         except={{ from: connection.from, to: connection.to }}
                       />
-                      <ConnectionDetails compact edge={version.edge} onlyIn={version.mode ? undefined : onlyIn} contextMode={version.mode} />
+                      <ConnectionDetails compact edge={version.edge}
+                        onlyIn={version.mode || databaseSetting ? undefined : onlyIn}
+                        contextMode={version.mode ?? (databaseSetting ? "prod" : undefined)} />
                     </div>
                   ))}
                 </div>

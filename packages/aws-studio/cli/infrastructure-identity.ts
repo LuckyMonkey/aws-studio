@@ -18,7 +18,10 @@ import { frameworkRepositoryRoot } from "../src/config/repository-root";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import path from "node:path";
+import { repositoryTargets } from "../src/deploy/node";
+import { STATEFUL_TYPES } from "./deployment-plan";
 
 export interface StackIdentity {
   readonly environment: string;
@@ -32,6 +35,7 @@ export interface StackIdentity {
 export interface AssemblyIdentity {
   readonly version: 1;
   readonly stacks: Readonly<Record<string, StackIdentity>>;
+  readonly namedTarget?: { readonly digest: string; readonly bundling: boolean };
 }
 export interface IdentityComparison {
   readonly identical: boolean;
@@ -142,9 +146,32 @@ export function compareAssemblyIdentity(before: AssemblyIdentity, after: Assembl
   return { identical: identity.length === 0, identity, properties, assets };
 }
 
+/** Report counts for stateful stacks and their stack dependencies without exposing a source value. */
+export function compareStatefulAssemblyIdentity(before: AssemblyIdentity, after: AssemblyIdentity) {
+  const captures = [before, after];
+  if (captures.some(capture => capture?.version !== 1 || !capture.stacks || typeof capture.stacks !== "object" || Array.isArray(capture.stacks))) throw new Error("Stateful comparison needs two version 1 infrastructure identity captures.");
+  if (captures.some(({ namedTarget }) => namedTarget !== undefined && (!namedTarget || !/^[a-f0-9]{64}$/.test(namedTarget.digest) || typeof namedTarget.bundling !== "boolean"))) throw new Error("A stateful capture contains invalid named-target metadata.");
+  if (canonical(before.namedTarget) !== canonical(after.namedTarget)) throw new Error("Stateful captures must use the same named deployment, account, region and bundling mode.");
+  const stateful = (id: string, type: string) => STATEFUL_TYPES.has(type) || type.startsWith("AWS::RDS::")
+    || type === "Custom::DatabaseLogin" || type === "AWS::SSM::Parameter" && id.startsWith("ReferencedDatabaseIdentity");
+  const names = new Set(captures.flatMap(capture => Object.entries(capture.stacks)
+    .filter(([, stack]) => Object.entries(stack.resources).some(([id, type]) => stateful(id, type))).map(([name]) => name)));
+  for (const name of names) for (const capture of captures) {
+    for (const dependency of capture.stacks[name]?.dependencies ?? []) if (Object.prototype.hasOwnProperty.call(capture.stacks, dependency)) names.add(dependency);
+  }
+  const project = (capture: AssemblyIdentity): AssemblyIdentity => ({ version: 1, stacks: Object.fromEntries(Object.entries(capture.stacks).filter(([name]) => names.has(name))) });
+  const prior = project(before), candidate = project(after);
+  const result = compareAssemblyIdentity(prior, candidate);
+  const stacks = { before: Object.keys(prior.stacks).length, after: Object.keys(candidate.stacks).length };
+  const changes = { identity: result.identity.length, properties: result.properties.length, assets: result.assets.length };
+  const status = stacks.before === 0 && stacks.after === 0 ? "no-stateful-stacks" : Object.values(changes).some(count => count > 0) ? "changed" : "unchanged";
+  return { status, targetSelection: before.namedTarget ? "matched" : "not-recorded", stacks, changes } as const;
+}
+
 export interface OfflineSynthesis {
   readonly repositoryRoot: string;
   readonly mode: "dev" | "prod";
+  readonly deployment?: string;
   readonly outdir: string;
   readonly account: string;
   readonly region: string;
@@ -153,26 +180,42 @@ export interface OfflineSynthesis {
   readonly timeoutMs?: number;
 }
 
-const CREDENTIAL_VARIABLES = ["AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"];
+const CREDENTIAL_VARIABLE = /^AWS_(?:PROFILE|DEFAULT_PROFILE|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|SECURITY_TOKEN|WEB_IDENTITY_TOKEN_FILE|ROLE_ARN|CONFIG_FILE|SHARED_CREDENTIALS_FILE|EC2_METADATA_DISABLED|CONTAINER_.*)$/i;
 
 /** The context `cdk synth` would hand the app: cdk.json, then cached lookups, then this run's flags. */
-export function offlineContext(repositoryRoot: string, mode: "dev" | "prod", bundling: boolean): Record<string, unknown> {
+export function offlineContext(repositoryRoot: string, mode: "dev" | "prod", bundling: boolean, deployment?: string): Record<string, unknown> {
   const cdkJson = readJson(path.join(repositoryRoot, "cdk-app/cdk.json")) as { context?: Record<string, unknown> };
   const cachedFile = path.join(repositoryRoot, "cdk-app/cdk.context.json");
   const cached = existsSync(cachedFile) ? readJson(cachedFile) as Record<string, unknown> : {};
-  return { ...cdkJson.context, ...cached, ...(mode === "prod" ? { prodDeployment: "true" } : {}), ...(bundling ? {} : { "aws:cdk:bundling-stacks": [] }) };
+  const context: Record<string, unknown> = {
+    ...(deployment ? { ...cached, ...cdkJson.context } : { ...cdkJson.context, ...cached }),
+    prodDeployment: String(mode === "prod"),
+    ...(bundling ? {} : { "aws:cdk:bundling-stacks": [] }),
+  };
+  delete context.useLocalDevStack;
+  if (deployment) {
+    delete context.cdkAppName;
+    context.deployment = deployment;
+  }
+  return context;
+}
+
+/** Run the app with explicit target and configuration and no AWS credential provider inputs. */
+export function offlineSynthesisEnvironment(request: OfflineSynthesis, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(base).filter(([name]) => !CREDENTIAL_VARIABLE.test(name) && !/^NODE_(?:OPTIONS|PATH)$/i.test(name)
+    && (!request.deployment || !/^FRAMEWORK_INPUTS_FILE$/i.test(name))));
+  return { ...env,
+    AWS_CONFIG_FILE: devNull, AWS_SHARED_CREDENTIALS_FILE: devNull,
+    AWS_EC2_METADATA_DISABLED: "true",
+    CDK_DEFAULT_ACCOUNT: request.account, CDK_DEFAULT_REGION: request.region,
+    CDK_OUTDIR: request.outdir, CDK_CONTEXT_JSON: JSON.stringify(offlineContext(request.repositoryRoot, request.mode, request.bundling, request.deployment)),
+    FORCE_COLOR: "0", NO_COLOR: "1",
+  };
 }
 
 /** Runs the application's own CDK entry point into `outdir`, without the CDK CLI or credentials. */
 export function synthesizeOffline(request: OfflineSynthesis): Promise<void> {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of CREDENTIAL_VARIABLES) delete env[name];
-  Object.assign(env, {
-    AWS_EC2_METADATA_DISABLED: "true",
-    CDK_DEFAULT_ACCOUNT: request.account, CDK_DEFAULT_REGION: request.region,
-    CDK_OUTDIR: request.outdir, CDK_CONTEXT_JSON: JSON.stringify(offlineContext(request.repositoryRoot, request.mode, request.bundling)),
-    FORCE_COLOR: "0", NO_COLOR: "1",
-  });
+  const env = offlineSynthesisEnvironment(request);
   return new Promise((accept, reject) => {
     let output = "";
     const child = spawn(process.execPath, ["--import", "tsx", "bin/app.ts"], { cwd: path.join(request.repositoryRoot, "cdk-app"), env, shell: false, windowsHide: true });
@@ -183,9 +226,11 @@ export function synthesizeOffline(request: OfflineSynthesis): Promise<void> {
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("close", code => {
       clearTimeout(timer);
-      if (code !== 0) { reject(new Error(`Offline ${request.mode} synthesis failed (exit ${code ?? "signal"}).\n${output.slice(-4000)}`)); return; }
-      const missing = (readJson(path.join(request.outdir, "manifest.json")) as { missing?: readonly { key: string }[] }).missing ?? [];
-      if (missing.length) { reject(new Error(`Synthesis needed context lookups that cdk-app/cdk.context.json does not hold: ${missing.map(entry => entry.key).join(", ")}. This tool never performs lookups.`)); return; }
+      if (code !== 0) { reject(new Error(`Offline ${request.mode} synthesis failed (exit ${code ?? "signal"}).${request.deployment ? " Review the selected target's inputs and cached lookups." : `\n${output.slice(-4000)}`}`)); return; }
+      let missing: readonly { key: string }[];
+      try { missing = (readJson(path.join(request.outdir, "manifest.json")) as { missing?: readonly { key: string }[] }).missing ?? []; }
+      catch { reject(new Error("Synthesis completed without a readable cloud assembly.")); return; }
+      if (missing.length) { reject(new Error(`Synthesis needed context lookups that cdk-app/cdk.context.json does not hold${request.deployment ? "" : `: ${missing.map(entry => entry.key).join(", ")}`}. This tool never performs lookups.`)); return; }
       accept();
     });
   });
@@ -221,19 +266,30 @@ async function main(args: readonly string[]): Promise<number> {
   const [command, ...rest] = args;
   const repositoryRoot = frameworkRepositoryRoot();
   if (command === "capture") {
-    const mode = option(rest, "--mode");
-    if (mode !== "dev" && mode !== "prod") throw new Error("capture needs --mode dev or --mode prod.");
+    const deployment = option(rest, "--deployment");
+    const named = deployment ? repositoryTargets(repositoryRoot).find(target => target.name === deployment) : undefined;
+    if (deployment && !named) throw new Error("Choose a declared deployment name from cdk-app/cdk.json.");
+    const statedMode = option(rest, "--mode");
+    if (named && statedMode && statedMode !== named.mode) throw new Error("The selected deployment and mode disagree.");
+    const mode = named?.mode ?? statedMode;
+    if (mode !== "dev" && mode !== "prod") throw new Error("capture needs --deployment <name> or --mode dev|prod.");
     const out = option(rest, "--out");
     if (!out) throw new Error("capture needs --out <file>.");
-    const pinned = targetEnvironment(repositoryRoot, mode);
-    const account = option(rest, "--account") ?? pinned.account, region = option(rest, "--region") ?? pinned.region;
+    const pinned = named ?? targetEnvironment(repositoryRoot, mode);
+    const suppliedAccount = option(rest, "--account"), suppliedRegion = option(rest, "--region");
+    if (named && (pinned.account && suppliedAccount && pinned.account !== suppliedAccount || pinned.region && suppliedRegion && pinned.region !== suppliedRegion)) throw new Error("A named capture must match the deployment's pinned account and region.");
+    const account = suppliedAccount ?? pinned.account, region = suppliedRegion ?? pinned.region;
     if (!account || !region) throw new Error(`No single ${mode} target pins an account and region in cdk-app/cdk.json. Pass --account and --region.`);
     const requested = option(rest, "--assembly");
     const outdir = requested ? path.resolve(requested) : assemblyDirectory(repositoryRoot, mode);
     rmSync(outdir, { recursive: true, force: true });
     mkdirSync(outdir, { recursive: true });
-    await synthesizeOffline({ repositoryRoot, mode, outdir, account, region, bundling: rest.includes("--bundling") });
-    const identity = readAssemblyIdentity(outdir);
+    const bundling = rest.includes("--bundling");
+    await synthesizeOffline({ repositoryRoot, mode, deployment, outdir, account, region, bundling });
+    const identity: AssemblyIdentity = {
+      ...readAssemblyIdentity(outdir),
+      ...(deployment ? { namedTarget: { digest: createHash("sha256").update(canonical([deployment, mode, account, region])).digest("hex"), bundling } } : {}),
+    };
     mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
     writeFileSync(out, `${JSON.stringify(identity, null, 2)}\n`);
     const stacks = Object.values(identity.stacks);
@@ -243,14 +299,20 @@ async function main(args: readonly string[]): Promise<number> {
   if (command === "compare") {
     const [beforeFile, afterFile] = rest.filter(arg => !arg.startsWith("--"));
     if (!beforeFile || !afterFile) throw new Error("compare needs <before.json> <after.json>.");
-    const result = compareAssemblyIdentity(readJson(beforeFile) as AssemblyIdentity, readJson(afterFile) as AssemblyIdentity);
+    const before = readJson(beforeFile) as AssemblyIdentity, after = readJson(afterFile) as AssemblyIdentity;
+    if (rest.includes("--stateful")) {
+      const report = compareStatefulAssemblyIdentity(before, after);
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      return report.status === "changed" ? 1 : 0;
+    }
+    const result = compareAssemblyIdentity(before, after);
     const section = (title: string, lines: readonly string[]) => process.stdout.write(`${title}: ${lines.length ? `${lines.length}\n${lines.map(line => `  ${line}`).join("\n")}` : "none"}\n`);
     section("Identity changes", result.identity);
     section("Property changes", result.properties);
     section("Asset changes", result.assets);
     return result.identical && (!rest.includes("--strict") || (result.properties.length === 0 && result.assets.length === 0)) ? 0 : 1;
   }
-  process.stderr.write("Usage: infrastructure-identity capture --mode dev|prod --out <file> [--account A --region R] [--bundling] [--assembly <dir>]\n       infrastructure-identity compare <before.json> <after.json> [--strict]\n");
+  process.stderr.write("Usage: infrastructure-identity capture (--deployment <name> | --mode dev|prod) --out <file> [--account A --region R] [--bundling] [--assembly <dir>]\n       infrastructure-identity compare <before.json> <after.json> [--strict | --stateful]\n");
   return 2;
 }
 

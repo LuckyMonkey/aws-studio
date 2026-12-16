@@ -19,6 +19,8 @@ import { readWorkloadOperation } from "../shared/workload-operations";
 import { readIamPolicyEdit } from "../shared/permission-rules";
 import { apiGuard, hostGuard } from "./guards";
 import { developmentLogsRouter } from "./development-logs";
+import { runLocalCustomResources } from "./custom-resources";
+import { runLocalWorkflow } from "./workflow-run";
 import { CombinedDevelopmentLogReader, developmentLogCacheDirectory } from "aws-studio/local/development-logs";
 import type { EditIntent } from "./edits/plan";
 import { sha256 } from "./files";
@@ -64,7 +66,7 @@ import { GraphQLChainService } from "./graphql-chain/service";
 import { graphqlChainRouter } from "./graphql-chain/routes";
 import { graphqlWorkspaceRouter } from "./graphql-workspace/routes";
 import { GraphQLRuntimeService } from "./graphql-workspace/runtime";
-import { readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioInstallation, studioReleaseArchive } from "./project-release";
+import { isStudioDistribution, readProjectRelease, releaseIsOlder, studioInstallation, studioReleaseArchive } from "./project-release";
 
 /**
  * The studio's HTTP surface: one origin, on the loopback interface only.
@@ -175,7 +177,7 @@ export function readDraftEdits(entries: unknown): readonly DraftEdit[] {
 }
 
 export async function startServer(repositoryRoot: string, args: readonly string[]): Promise<Server> {
-  const port = portFrom(args);
+  let port = portFrom(args);
   const app = express();
   const server = createServer(app);
   const cleanups: (() => void | Promise<unknown>)[] = [];
@@ -225,11 +227,22 @@ export async function startServer(repositoryRoot: string, args: readonly string[
   try {
     startup = (async () => {
       // Claim the port before Vite, watchers or evaluators acquire resources.
-      await new Promise<void>((resolve, reject) => {
-        const failed = (error: Error) => reject(error);
+      const listen = (requested: number) => new Promise<void>((resolve, reject) => {
+        const failed = (error: Error) => { server.off("listening", bound); reject(error); };
+        const bound = () => { server.off("error", failed); resolve(); };
         server.once("error", failed);
-        server.listen(port, "127.0.0.1", () => { server.off("error", failed); resolve(); });
+        server.listen(requested, "127.0.0.1", bound);
       });
+      try { await listen(port); }
+      catch (error) {
+        // An explicit port is a contract with the caller. Only the default may move.
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || args.includes("--port") || process.env.STUDIO_PORT !== undefined || closing) throw error;
+        await listen(0);
+        const address = server.address();
+        if (!address || typeof address === "string") throw error;
+        process.stderr.write("Default Studio port is busy. Using port " + address.port + ".\n");
+        port = address.port;
+      }
       if (closing) return;
       await configureServer(repositoryRoot, port, app, server, (cleanup) => cleanups.push(cleanup), () => closing, shutdown);
     })();
@@ -341,7 +354,7 @@ async function configureServer(
     broadcast("snapshot", { revision, external });
   };
   let evaluating = false;
-  let evaluationFailed = false;
+  let evaluationFailure: { sourceMessage?: string } | undefined;
   const refresh = (external: readonly string[]): Promise<StudioState | undefined> => {
     if (isClosing()) return Promise.resolve(undefined);
     const task = (async () => {
@@ -349,7 +362,7 @@ async function configureServer(
       broadcast("status", { evaluating: true });
       try {
         const state = await builder.refresh();
-        evaluationFailed = false;
+        evaluationFailure = undefined;
         published(state.snapshot.revision, external);
         return state;
       } catch (error) {
@@ -357,7 +370,7 @@ async function configureServer(
           const { state, publication } = builder.presentation;
           if (state && publication.status === "busy") return state;
         }
-        evaluationFailed = true;
+        evaluationFailure = error instanceof SourceGateError ? { sourceMessage: error.message } : {};
         log(`Refresh failed: ${error instanceof Error ? error.message : String(error)}`);
         published("");
         return undefined;
@@ -416,7 +429,9 @@ async function configureServer(
   const appName = new AppNameService(repositoryRoot, (profile, region) => deploy.discover(profile, region, false) as ReturnType<DeploymentDiscovery>);
   api.use("/app-name", appNameRouter(appName, () => { void refresh([]); }));
   const identityService = new IdentityService(repositoryRoot, deploy, undefined, undefined, undefined, mode => builder.presented?.evaluation.inputMetadata?.[mode]);
-  api.use("/identity", identityRouter(identityService, new CognitoOperations(repositoryRoot, identityService)));
+  api.use("/identity", identityRouter(identityService, new CognitoOperations(repositoryRoot, identityService), {
+    localDomainHistoryOnly: true,
+  }));
   api.use("/stateful-resources", statefulResourceRouter(stateful, revision => published(revision)));
   const sourceJournal = new SourceJournal(repositoryRoot);
   const recoveryState = () => { try { return { sourceRecovery: sourceJournal.pending() }; } catch (error) { return { sourceRecoveryProblem: `Source recovery records cannot be read: ${error instanceof Error ? error.message : String(error)}. Source writes remain blocked; inspect .cache/framework-studio/transactions without discarding user files.` }; } };
@@ -476,8 +491,10 @@ async function configureServer(
 
   api.get("/snapshot", (_request, response) => {
     const { state, publication } = builder.presentation;
-    if (evaluationFailed) {
-      response.status(500).json({ error: `${state ? "Configuration evaluation failed" : "The first evaluation failed"}. Check the Studio terminal, fix the reported source or filesystem problem, then restart npm run studio. Preserve .cache and .framework recovery records.` });
+    if (evaluationFailure) {
+      const summary = state ? "Configuration evaluation failed." : "The first evaluation failed.";
+      const source = evaluationFailure.sourceMessage;
+      response.status(500).json({ error: [summary, source, "Check the Studio terminal, fix the reported source or filesystem problem, then restart npm run studio. Preserve .cache and .framework recovery records."].filter(Boolean).join(" ") });
       return;
     }
     if (!state) {
@@ -563,7 +580,7 @@ async function configureServer(
   api.post("/edits/plan", (request, response) =>
     send(response, () => edits.plan(readIntent(request.body), String((request.body as { revision?: unknown })?.revision ?? ""))),
   );
-  const draftErrorRoot = studioDistributionMetadata.frameworkIntegrity ? repositoryRoot : studioInstallation;
+  const draftErrorRoot = isStudioDistribution ? repositoryRoot : studioInstallation;
   api.post("/edits/batch/plan", (request, response) => {
     let report: InspectorDraftErrorReport | undefined;
     send(response, () => edits.planBatch(readDraftEdits(request.body?.edits), String(request.body?.revision ?? ""), readCommentOptions(request.body?.options), input => {
@@ -611,6 +628,16 @@ async function configureServer(
 
   api.get("/machine/docker", (request, response) => send(response, () => deploy.dockerStatus.read(request.query.force === "1")));
   api.use("/deploy", deployRouter(deploy));
+  api.post("/custom-resources/run", (request, response) => send(response, () => runLocalCustomResources(request.body, {
+    snapshot: () => builder.current?.snapshot,
+    localStatus: () => deploy.localStatus(true),
+    runnerOrigin: local => deploy.local.invocationRunnerOrigin(local),
+  })));
+  api.post("/workflows/run", (request, response) => send(response, () => runLocalWorkflow(request.body, {
+    snapshot: () => builder.current?.snapshot,
+    localStatus: () => deploy.localStatus(true),
+    runnerCommand: local => deploy.local.invocationRunnerCommand(local),
+  })));
   api.use("/development-logs", developmentLogsRouter({
     model: () => { const state = builder.current; if (!state) throw new Error("Studio source is not available yet."); return state.snapshot.models.dev; },
     readRuns: () => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).runs(),
@@ -633,7 +660,7 @@ async function configureServer(
 
   if (isClosing()) return;
   let pageForRequest: (url: string) => Promise<string>;
-  if (studioDistributionMetadata.frameworkIntegrity) {
+  if (isStudioDistribution) {
     const page = readFileSync(path.join(STUDIO_ROOT, "index.html"), "utf8");
     pageForRequest = async () => page;
     app.use(express.static(path.join(STUDIO_ROOT, "dist"), { index: false, redirect: false }));
@@ -670,7 +697,7 @@ async function configureServer(
         .status(200)
         .type("html")
         .setHeader("Cache-Control", "no-store")
-        .send(page.replace("</head>", `<meta name="studio-token" content="${token}" />\n<meta name="studio-protocol" content="${STUDIO_PROTOCOL_VERSION}" />\n</head>`));
+        .send(page.replace("</head>", `<meta name="studio-token" content="${token}" />\n<meta name="studio-protocol" content="${STUDIO_PROTOCOL_VERSION}" />\n<meta name="studio-domain-history-only" content="true" />\n</head>`));
     } catch (error) {
       next(error);
     }

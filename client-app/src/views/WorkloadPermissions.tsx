@@ -355,9 +355,12 @@ function AccessEditor({
 function AccessUsage({
   edit,
   className = "mt-0 mb-2",
+  local = false,
 }: {
   readonly edit: ConnectionEdit;
   readonly className?: string;
+  /** The Compose PostgreSQL half of a database binding, which has no IAM login or VPC placement. */
+  readonly local?: boolean;
 }) {
   const { snapshot } = useStudio();
   const destination = Object.values(snapshot.models)
@@ -396,8 +399,9 @@ function AccessUsage({
   if (edit.connection === "database")
     return (
       <p className={cx("text-caption text-graphite", className)}>
-        Connects to the application’s PostgreSQL database with IAM login and its private network
-        placement.
+        {local
+          ? "Connects to local PostgreSQL through the framework database binding during development."
+          : "Connects to the application’s PostgreSQL database with IAM login and its private network placement."}
       </p>
     );
   if (edit.connection === "resource") {
@@ -500,11 +504,12 @@ function AccessRow({
         ) : undefined
       }
     >
-      <AuthorizationDetails authorization={entry.authorization} />
+      {/* The row already shows a non-IAM badge; the details do not repeat it. */}
+      <AuthorizationDetails authorization={entry.authorization} badge={false} />
       {entry.edge?.readinessIssues?.map(issue => <p key={`${issue.code}:${issue.entity}:${issue.message}`} className={accessRowProblemClasses} role="status">{issue.message}</p>)}
       {alsoGranted.length ? <p className={accessRowNoteClasses} data-slot="permission-overlap">Also granted by {alsoGranted.join(", ")}. Changing this rule leaves those grants in place.</p> : null}
       {includesDeletion ? <p className={accessRowNoteClasses}>This native write helper includes deletion. Its existing permissions are preserved.</p> : null}
-      {entry.remove ? <AccessUsage edit={entry.remove} /> : null}
+      {entry.remove ? <AccessUsage edit={entry.remove} local={entry.authorization.kind === "local"} /> : null}
       {editing && consumer && editable ? <div className="mb-3"><AccessEditor target={consumer} destination={editable.destination} initial={{ ...editable, enabled: true }} replaces={replacement ? entry.remove : undefined} onDone={() => setEditing(false)} /></div> : null}
       {editingNative && consumer && nativeGrant && nativeMethods?.length ? <div className="mb-3"><NativeGrantEditor target={consumer.ref} destination={entry.edge!.to} grants={nativeMethods} initial={nativeGrant} onDone={() => setEditingNative(false)} /></div> : null}
       <div className={inspectorRowActionsClasses} data-slot="access-actions">
@@ -829,7 +834,7 @@ export function WorkloadConfigurationAccess({ target }: { readonly target: Model
   const add = useRef<HTMLButtonElement>(null);
   if (target.kind === "workflow" || !configuredAccessOptions(target, snapshot).some(option => option.configuration)) return null;
   const disabled = sourceEditBlocked({ draftState, draft, model, live });
-  return <div className={cx(accessSectionClasses, "mb-3")} data-slot="configuration-access">
+  return <div className={accessSectionClasses} data-slot="configuration-access">
     {editing ? <AccessEditor target={target} configuration onDone={() => { setEditing(false); requestAnimationFrame(() => add.current?.focus()); }} /> : <div className={inspectorEditorActionsClasses}><button ref={add} className={buttonClasses({ variant: "quiet" })} disabled={disabled} onClick={() => setEditing(true)}>Add input</button></div>}
     <div className={accessListClasses} data-slot="access-list">
       <PendingAccess target={target.ref} configuration />

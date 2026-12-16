@@ -7,7 +7,10 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as rds from "aws-cdk-lib/aws-rds";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as ssm from "aws-cdk-lib/aws-ssm";
-import { DATABASE_LOGIN, type CdkResourceGroup, type CloudMode, type FrameworkDatabase } from "aws-studio/config";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
+import * as sns from "aws-cdk-lib/aws-sns";
+import { DATABASE_LOGIN, DATABASE_RUNTIME_LOGIN, type CdkResourceGroup, type CloudMode, type DatabaseMonitoringPolicy, type FrameworkDatabase } from "aws-studio/config";
 import { bindDatabaseConnectionTarget, bindPostgresDatabase, type DatabaseEndpoint } from "./framework-database";
 import { resolveDatabaseSettings, type DatabaseSettings } from "./database-settings";
 import type { resolveDeploymentInputs } from "./deployment";
@@ -21,6 +24,7 @@ export interface RdsStackProps extends cdk.StackProps {
   primaryDatabaseName?: string;
   databaseSettings?: DatabaseSettings;
   retainStatefulResources?: boolean;
+  deletionProtection?: boolean;
   /** Reference an explicitly inspected retained instance without adopting its ownership. */
   reference?: DatabaseReference;
   /** Days of automated backups. Defaults to 7; 0 turns them off. */
@@ -41,8 +45,11 @@ export class RdsStack extends cdk.Stack {
     const primaryDatabaseName = props.primaryDatabaseName ?? definition.databaseName;
     const retainStatefulResources = props.retainStatefulResources ?? false;
     const settings = props.databaseSettings ?? resolveDatabaseSettings({ getContext: () => undefined, env: {}, defaults: definition.settings });
+    if (definition.rolePolicy === "split-v1" && Number(settings.engineVersion.split(".")[0]) < 16) throw new Error("The split-v1 database role policy requires PostgreSQL 16 or later.");
     if (props.reference) {
       const reference = props.reference;
+      if (definition.rolePolicy === "split-v1") throw new Error("The split-v1 database role policy requires managed SQL bootstrap. Retained database references currently use the existing app_user.");
+      if (definition.monitoring) throw new Error("Configure monitoring with the retained database's owner. Reference mode does not manage its alarms.");
       assertDatabaseReference(reference, { account: this.account, region: this.region });
       if (primaryDatabaseName !== reference.databaseName) throw new Error("Retained database name differs from the application declaration; review the expected database before reconnecting.");
       if (settings.proxyEnabled || settings.readReplicaCount > 0) throw new Error("Retained database reference currently uses its direct writer only. Disable Proxy/read replicas in the selected source or deployment inputs before review; existing instances are not modified or adopted.");
@@ -61,6 +68,7 @@ export class RdsStack extends cdk.Stack {
       };
       bindDatabaseConnectionTarget(this, definition.resource, {
         directWriter: endpoint, applicationWriter: endpoint, readers: [], databaseName: reference.databaseName, login: DATABASE_LOGIN,
+        writerResourceId: reference.instanceResourceId,
         bootstrap: () => { /* Existing app_user is a prerequisite; no SQL or secret read. */ },
       });
       // Imported constructs emit no CloudFormation resource. Keep even an
@@ -105,7 +113,7 @@ export class RdsStack extends cdk.Stack {
       iamAuthentication: true,
       databaseName: primaryDatabaseName,
       allocatedStorage: settings.allocatedStorage,
-      maxAllocatedStorage: settings.maxAllocatedStorage,
+      ...(settings.maxAllocatedStorage === 0 ? {} : { maxAllocatedStorage: settings.maxAllocatedStorage }),
       storageType, iops: settings.iops, storageThroughput: settings.throughput,
       multiAz: settings.multiAz,
       allowMajorVersionUpgrade: settings.allowMajorVersionUpgrade,
@@ -119,7 +127,7 @@ export class RdsStack extends cdk.Stack {
       // Kept after the instance is gone, so a mistaken deletion is recoverable
       // for the retention window.
       deleteAutomatedBackups: false,
-      deletionProtection: retainStatefulResources,
+      deletionProtection: props.deletionProtection ?? retainStatefulResources,
       // Unretained, deleting the database (by `cdk destroy` or a replacement)
       // still leaves a final snapshot behind.
       removalPolicy: retainStatefulResources
@@ -138,7 +146,7 @@ export class RdsStack extends cdk.Stack {
       // CloudFormation requires encryption to be inherited from the source writer.
       publiclyAccessible: false, iamAuthentication: true,
       // Inherit the writer's actual allocation, including prior storage autoscaling.
-      maxAllocatedStorage: settings.maxAllocatedStorage,
+      ...(settings.maxAllocatedStorage === 0 ? {} : { maxAllocatedStorage: settings.maxAllocatedStorage }),
       storageType, iops: settings.iops, storageThroughput: settings.throughput,
       multiAz: settings.readReplicaMultiAz,
       autoMinorVersionUpgrade: settings.autoMinorVersionUpgrade,
@@ -151,7 +159,7 @@ export class RdsStack extends cdk.Stack {
     let proxy: rds.DatabaseProxy | undefined;
     if (settings.proxyEnabled) {
       const role = new iam.Role(this, "DatabaseProxyRole", { assumedBy: new iam.ServicePrincipal("rds.amazonaws.com") });
-      database.grantConnect(role, DATABASE_LOGIN);
+      database.grantConnect(role, definition.rolePolicy === "split-v1" ? DATABASE_RUNTIME_LOGIN : DATABASE_LOGIN);
       proxy = new rds.DatabaseProxy(this, "DatabaseProxy", {
         proxyTarget: rds.ProxyTarget.fromInstance(database), vpc,
         vpcSubnets,
@@ -162,11 +170,39 @@ export class RdsStack extends cdk.Stack {
       });
       database.connections.allowDefaultPortFrom(proxy, "RDS Proxy writer connections");
     }
+    if (definition.monitoring) this.addDatabaseAlarms(definition.monitoring, settings, database, readReplicas);
     bindPostgresDatabase(this, definition.resource, { instance: database, proxy, readReplicas });
 
     this.linkDatabase(definition, props.catalog);
 
     this.publishDatabaseOutputs();
+  }
+
+  private addDatabaseAlarms(policy: DatabaseMonitoringPolicy, settings: DatabaseSettings, writer: rds.DatabaseInstance, readers: readonly rds.DatabaseInstanceReadReplica[]): void {
+    const topic = cdk.Arn.split(policy.alarmTopicArn, cdk.ArnFormat.NO_RESOURCE_NAME);
+    if (topic.account !== this.account || topic.region !== this.region || !cdk.Token.isUnresolved(this.partition) && topic.partition !== this.partition) {
+      throw new Error("Database alarms require a standard SNS topic in the selected deployment account and region.");
+    }
+    const destination = new SnsAction(sns.Topic.fromTopicArn(this, "DatabaseAlarmTopic", policy.alarmTopicArn));
+    const addAlarm = (id: string, instance: rds.DatabaseInstance | rds.DatabaseInstanceReadReplica, metric: string, threshold: number, low = false) => {
+      const alarm = new cloudwatch.Alarm(this, id, {
+        metric: instance.metric(metric, { period: cdk.Duration.minutes(1), statistic: low ? "Minimum" : "Maximum" }),
+        threshold,
+        comparisonOperator: low ? cloudwatch.ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD : cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 3,
+        datapointsToAlarm: 2,
+        treatMissingData: cloudwatch.TreatMissingData.MISSING,
+      });
+      alarm.addAlarmAction(destination);
+    };
+    addAlarm("WriterCpu", writer, "CPUUtilization", 80);
+    addAlarm("WriterLowStorage", writer, "FreeStorageSpace", (policy.lowStorageGiB ?? Math.ceil(settings.allocatedStorage * 0.1)) * 1024 ** 3, true);
+    if (policy.lowMemoryMiB !== undefined) addAlarm("WriterLowMemory", writer, "FreeableMemory", policy.lowMemoryMiB * 1024 ** 2, true);
+    if (policy.maxConnections !== undefined) addAlarm("WriterConnections", writer, "DatabaseConnections", policy.maxConnections);
+    const lagThreshold = policy.replicaLagSeconds;
+    if (lagThreshold !== undefined) {
+      readers.forEach((reader, index) => addAlarm(`ReadReplica${index + 1}Lag`, reader, "ReplicaLag", lagThreshold));
+    }
   }
 
   private linkDatabase(definition: FrameworkDatabase, catalog?: CdkResourceGroup<RdsStack>): void {
@@ -209,6 +245,7 @@ export function createFrameworkDatabase(scope: Construct, props: FrameworkDataba
     env: props.env,
     definition: database,
     retainStatefulResources: deployment.databaseRetention,
+    deletionProtection: deployment.stateful.database.deletionProtection,
     reference,
     backupRetentionDays: deployment.databaseBackupRetentionDays,
     databaseSettings: deployment.database,

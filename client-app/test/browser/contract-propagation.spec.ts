@@ -40,7 +40,7 @@ for (const width of [1440, 390]) {
     await page.keyboard.insertText("  slug String?\n");
     await expect(page.getByRole("region", { name: "Saved contract impact" })).toHaveCount(0);
     await page.getByRole("button", { name: "Validate draft", exact: true }).click();
-    await page.getByRole("button", { name: "Review source changes", exact: true }).click();
+    await page.getByRole("button", { name: "Review changes to source", exact: true }).click();
     await page.getByRole("button", { name: "Save schema", exact: true }).click();
     const impact = page.getByRole("region", { name: "Saved contract impact" });
     await expect(impact).toContainText("Next: Repository and API");

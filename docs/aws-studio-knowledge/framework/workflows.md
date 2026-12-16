@@ -34,6 +34,12 @@ Built-in integrations include Lambda, ECS tasks, nested workflows, agents, Dynam
 
 Local execution shares declared semantics, not Step Functions durability or exact service failure behavior. Runner restart discards in-flight runs/callbacks; task submission is not terminal success. Retryable side effects need application idempotency. [Local execution](../runtime/local-execution.md) owns process/container lifecycle; [agents/tools](agents-and-tools.md) owns agent sessions.
 
+Studio can start a locally enabled workflow directly from its [Development map preview](../../framework-studio/isometric-view.md#invoke-a-workflow).
+The host checks the current declaration and running checkout before submitting JSON input
+to the operator endpoint inside the owned runner container. The interpreter returns an
+execution ID on admission. Workload-started workflows continue to use their declared
+invocation bindings and the existing runner endpoint.
+
 `expr.at` uses whole-number indexes in both lanes. Negative/past-end indexes and
 missing operands are absent and can be coalesced. Present non-array operands or
 nonnumeric/fractional indexes fail evaluation even inside `coalesce`; the compiler

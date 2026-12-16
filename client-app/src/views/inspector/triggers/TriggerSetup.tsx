@@ -1,3 +1,4 @@
+import { iconSize } from "../../../ui/iconSizes";
 import { triggerFieldLabelClasses } from "./styles";
 import { ArrowLeft, Check, CircleAlert, Info, Trash2, TriangleAlert } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -252,7 +253,7 @@ export function TriggerSettingsStep({
           onClick={() => setForm({ ...current, step: "source" })}
           data-variant="quiet"
         >
-          <ArrowLeft size={13} aria-hidden />
+          <ArrowLeft size={iconSize.label} aria-hidden />
           Back
         </button>
         <button
@@ -278,7 +279,7 @@ export function TriggerSettingsStep({
             onClick={removeEditing}
             data-variant="quiet"
           >
-            <Trash2 size={13} aria-hidden />
+            <Trash2 size={iconSize.label} aria-hidden />
             Remove trigger
           </button>
         ) : null}
@@ -400,7 +401,7 @@ export function TriggerConfirmStep({
           onClick={() => setForm({ ...current, step: "settings" })}
           data-variant="quiet"
         >
-          <ArrowLeft size={13} aria-hidden />
+          <ArrowLeft size={iconSize.label} aria-hidden />
           Back
         </button>
         <button
@@ -427,7 +428,7 @@ export function TriggerConfirmStep({
             onClick={removeEditing}
             data-variant="quiet"
           >
-            <Trash2 size={13} aria-hidden />
+            <Trash2 size={iconSize.label} aria-hidden />
             Remove trigger
           </button>
         ) : null}

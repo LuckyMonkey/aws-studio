@@ -8,6 +8,7 @@ import {
 } from "../inspector-navigation";
 import { inspectorPanelClasses, inspectorContentClasses } from "../inspector-ui";
 import { useStudio } from "../studio";
+import { buttonClasses } from "../ui/Button";
 import { iconButtonClasses } from "../ui/IconButton";
 import { ConnectionMap } from "./ConnectionMap";
 import { DraftFooter } from "./DraftControls";
@@ -55,7 +56,7 @@ export function Inspector() {
 
 /** Every section, setting, action and source link for one selection, with its pending-change footer. */
 export function InspectorContent({ selected }: { readonly selected: string }) {
-  const { index, snapshot, model, inspectorNavigation } = useStudio();
+  const { index, snapshot, model, inspectorNavigation, mode, select } = useStudio();
   const content = useRef<HTMLDivElement>(null);
   const memory = inspectorNavigation.presentation;
   useLayoutEffect(() => {
@@ -155,7 +156,14 @@ export function InspectorContent({ selected }: { readonly selected: string }) {
         !schemaEntity &&
         !island &&
         !fixture ? (
-          <p className="mt-0 mb-2 px-6 py-10 text-graphite">{selected} is not in this graph.</p>
+          <div className="flex flex-col items-start gap-2 px-6 py-10">
+            <p className="m-0 text-graphite">
+              This resource isn’t in the {mode === "dev" ? "Development" : "Production"} source.
+            </p>
+            <button type="button" className={buttonClasses({ variant: "quiet" })} onClick={() => select(undefined)}>
+              Clear selection
+            </button>
+          </div>
         ) : null}
       </div>
       <DraftFooter />

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { domainOutcome } from "../server/operations/adapter";
+import { domainOutcome, stackHookFailureOutcome } from "../server/operations/adapter";
 import { OperationsClient } from "../server/operations/client";
 import { startCoordinator } from "../server/operations/coordinator";
 import { closeIpcAuthentication, privateEndpoint } from "../server/operations/ipc";
@@ -92,6 +92,25 @@ test("receipt verification is bound to accepted review bytes and destination, ne
   assert.equal(verifiedTeardownOutcome(f.state, f.intent), undefined, "editing the accepted review cannot shrink the scope of proof");
   rmSync(f.file);
   assert.equal(verifiedTeardownOutcome(f.state, f.intent), undefined);
+});
+
+test("a failed pre-delete hook reports the stopped deletion from its accepted production receipt", t => {
+  const f = fixture(t), text = JSON.stringify({ ...f.review, mode: "prod" });
+  writeFileSync(f.file, text);
+  const intent: OperationIntent = {
+    ...f.intent,
+    binding: createHash("sha256").update(JSON.stringify(text)).digest("hex"),
+    request: { ...f.intent.request, params: { ...f.intent.request.params, mode: "prod" } },
+    view: { ...f.intent.view, params: { ...f.intent.view.params, mode: "prod" } },
+  };
+  const receipt = { ...f.receipt, state: "failed", completed: [], stackHookRun: { operationId: "hook-test", phase: "preDelete", results: [{ id: "cleanup", status: "failed" }] } };
+  f.save(receipt);
+  const outcome = stackHookFailureOutcome(f.state, intent, 1, undefined);
+  assert.equal(outcome?.outcome, "uncertain");
+  assert.match(outcome?.summary ?? "", /Stack deletion did not start/);
+  assert.equal(stackHookFailureOutcome(f.state, f.intent, 1, undefined), undefined);
+  f.save({ ...receipt, pending: f.receipt.completed[0] });
+  assert.equal(stackHookFailureOutcome(f.state, intent, 1, undefined), undefined);
 });
 
 test("historical projection preserves raw evidence and never promotes lost, failed, cancelled or unfinished execution", t => {

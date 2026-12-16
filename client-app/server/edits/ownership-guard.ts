@@ -6,7 +6,7 @@ import { toRelative } from "../files";
 import { FRAMEWORK_SETTING_FILES, frameworkInputChoices, locateFrameworkSetting } from "../input-choices-source";
 import { parseOrigin } from "../model/origin";
 import { readConfiguredCatalog, type CatalogEntrySource } from "../source/catalog";
-import { matchesExportStack } from "../source/export-stacks";
+import { matchesStackSource, stackSourceId } from "../source/export-stacks";
 import { locateManagedDatabase } from "../source/database";
 import { findProperty, literalKey, unwrap } from "../source/syntax";
 import { entryValue, SourceFiles } from "../source";
@@ -82,9 +82,10 @@ export function protectedStackFiles(state: StudioState): Map<string, string> {
     if (guardedOwner(state, `resource:${key}`) !== "developer") files.set(entry.stack.location.file, `resource:${key}`);
   }
   // Export stacks also have a Studio ownership record when the app has no stack() entry.
-  for (const stack of state.built.exportStacks ?? []) {
-    const id = `framework-stack:${stack.className}`;
-    if (!catalogClasses.some(entry => matchesExportStack(entry, stack)) && guardedOwner(state, id) !== "developer") files.set(stack.location.file, id);
+  for (const stack of state.built.stackSources ?? []) {
+    if (!stack.outputs) continue;
+    const id = stackSourceId(stack);
+    if (!catalogClasses.some(entry => matchesStackSource(entry, stack)) && guardedOwner(state, id) !== "developer") files.set(stack.location.file, id);
   }
   return files;
 }

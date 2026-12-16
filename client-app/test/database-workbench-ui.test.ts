@@ -236,14 +236,14 @@ test("temporarily invalid drafts retain the labeled last-valid diagram and prese
 test("source review requires explicit Save schema and keeps text, comments and mapping through review", async () => {
   await mount();
   replaceText("title String", "displayName String"); await validateDraft();
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   await ui.screen.findByRole("dialog", { name: "Review source changes" });
   assert.equal(sourceReviews.length, 1); assert.equal(saves.length, 0);
   assert.match(ui.screen.getByLabelText("Proposed source").textContent!, /displayName String @map\("entry_title"\)/);
   assert.match(ui.screen.getByLabelText("Proposed source").textContent!, /do not lose this/);
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Back to editing" }));
   assert.equal(saves.length, 0); assert.match(editor().state.doc.toString(), /displayName/);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   await ui.screen.findByRole("dialog", { name: "Review source changes" });
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Save schema" }));
   await ui.waitFor(() => assert.ok(!ui.screen.queryByRole("dialog"), "source review closes after save"));
@@ -256,7 +256,7 @@ test("a saved Prisma change shows its impact and continues to the API stage with
   const application = await mount();
   replaceText("title String", "displayName String"); await validateDraft();
   assert.equal(ui.screen.queryByRole("region", { name: "Saved contract impact" }), null, "draft edits are not saved-source impact");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Save schema" }));
   const impact = await ui.screen.findByRole("region", { name: "Saved contract impact" });
   assert.ok(ui.within(impact).getByText("Next: Repository and API"));
@@ -284,7 +284,7 @@ test("the source opens an anchored policy popup and review includes policy impac
   contractImpact = { revision: "draft", beforeRevision: "source-revision", models: ["Entry"], diffs: [], accessChanges: [{ surface: "prisma", subject: "Entry", path: "Entry · rules", change: "changed", before: "read, update(title): ownerId == auth.id", after: "read: ownerId == auth.id" }], semantics: "changed", stages: ["api", "codegen", "client"], earliestStage: "api" };
   replaceText("read, update(title): ownerId", "read: ownerId");
   await validateDraft();
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   const review = await ui.screen.findByRole("dialog", { name: "Review source changes" });
   assert.ok(ui.within(review).getByRole("region", { name: "Access policy changes" }).textContent!.includes("Entry · rules"));
   assert.deepEqual(saves, []);
@@ -417,7 +417,7 @@ test("external save conflict preserves editor identity and offers an explicit la
   ui.fireEvent(window, new dom.window.Event("focus"));
   await ui.screen.findByText("Saved source changed outside this session.");
   assert.equal(editor().contentDOM, content); assert.match(editor().state.doc.toString(), /title String\?/);
-  assert.equal((ui.screen.getByRole("button", { name: "Review source changes" }) as HTMLButtonElement).disabled, true);
+  assert.equal((ui.screen.getByRole("button", { name: "Review changes to source" }) as HTMLButtonElement).disabled, true);
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review draft against latest source" }));
   await ui.screen.findByRole("dialog", { name: "Review source changes" });
   assert.equal(sourceReviews[0]?.expectedRevision, "external-revision");
@@ -514,7 +514,7 @@ test("fullscreen keeps layout switching and source review available; exit return
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Discard" }));
   await ui.screen.findByRole("dialog", { name: "Discard schema draft?" });
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Keep editing" }));
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   const review = await ui.screen.findByRole("dialog", { name: "Review source changes" });
   assert.ok(document.fullscreenElement!.contains(review), "review must be visible within the fullscreen element");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Back to editing" }));
@@ -542,7 +542,7 @@ test("save freezes the reviewed draft and remains a source success when graph re
   await ui.waitFor(() => assert.ok(document.fullscreenElement));
   let finish!: () => void;
   saveGate = new Promise<void>(resolve => { finish = resolve; }); refreshUnavailable = true;
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review source changes" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
   await ui.screen.findByRole("dialog", { name: "Review source changes" });
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Save schema" }));
   await ui.waitFor(() => assert.equal(editor().state.readOnly, true));
@@ -610,7 +610,8 @@ test("local pending migrations offer a separate reviewed action and mode changes
   assert.equal(ui.screen.queryByRole("button", { name: "Review pending migrations" }), null);
   await ui.waitFor(() => assert.equal((ui.screen.getByRole("button", { name: "Inspect database" }) as HTMLButtonElement).disabled, false));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Inspect database" }));
-  await ui.screen.findByText("Migrations pending", { selector: "h3" });
+  const pending = await ui.screen.findByRole("heading", { name: "Migrations pending", level: 3 });
+  assert.equal(ui.within(pending).getByRole("status").textContent, "Migrations pending");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review pending migrations" }));
   await ui.screen.findByRole("dialog", { name: "Authorize reviewed database application" });
   assert.equal((ui.screen.getByRole("button", { name: "Apply reviewed migration" }) as HTMLButtonElement).disabled, true);

@@ -167,11 +167,11 @@ export function createAccessRuntime(
     Object.entries(where ?? {}).find(([field, raw]) => !satisfies(row[field], raw, storedOf(model, field)))?.[0];
   const matches = (model: string, row: AccessRow, where: RowFilter | undefined): boolean => failing(model, row, where) === undefined;
 
-  const owns = (model: string, row: AccessRow, viewer: AccessViewer): boolean => {
+  const owns = (model: string, row: AccessRow, viewer: AccessViewer, inherited = false): boolean => {
     const access = rows.models[model];
     if (!access) return false;
     if (access.self && access.key.every((field) => same(model, field, row[field], viewer[field]))) return true;
-    return access.rules.some((rule) => rule.kind === "owner" && ("field" in rule
+    return access.rules.some((rule) => rule.kind === "owner" && !(inherited && rule.direct) && ("field" in rule
       ? same(model, rule.field, row[rule.field], viewer[rule.field])
       : rule.fields.every((field, index) => same(model, field, row[field], viewer[userKey[index]!]))));
   };
@@ -270,16 +270,18 @@ export function createAccessRuntime(
   const parentVisible = async (model: string, row: AccessRow, viewer: AccessViewer): Promise<boolean> => {
     for (const rule of rulesOf(model)) {
       if (rule.kind !== "via") continue;
-      for (const candidate of await related(model, rule.relation, row)) if (await visible(rule.model, candidate, viewer)) return true;
+      for (const candidate of await related(model, rule.relation, row)) if (await visible(rule.model, candidate, viewer, true)) return true;
     }
     return false;
   };
 
-  const visible = async (model: string, row: AccessRow, viewer: AccessViewer): Promise<boolean> => {
+  const visible = async (model: string, row: AccessRow, viewer: AccessViewer, inherited = false): Promise<boolean> => {
     const access = rows.models[model];
     if (!Object.keys(viewer).length || !access) return false;
     if (access.authenticated) return true;
-    if (owns(model, row, viewer)) return true;
+    if (owns(model, row, viewer, inherited)) return true;
+    // Only from: follows the role scope. An explicit relation.read follows the full parent policy.
+    const fromScope = policy.models[model]?.strict === true;
     for (const rule of rulesOf(model)) {
       if (rule.kind === "owner") continue;
       if (!matches(model, row, rule.own)) continue;
@@ -287,7 +289,7 @@ export function createAccessRuntime(
         if (!matches(rule.model, candidate, rule.where)) continue;
         if (rule.kind === "members") {
           if (isMember(rule.model, candidate, viewer)) return true;
-        } else if (await visible(rule.model, candidate, viewer) && (!rule.who || await holds(rule.model, candidate, viewer, rule.who))) return true;
+        } else if (await visible(rule.model, candidate, viewer, fromScope) && (!rule.who || await holds(rule.model, candidate, viewer, rule.who))) return true;
       }
     }
     return false;

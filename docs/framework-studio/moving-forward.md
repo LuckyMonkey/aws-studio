@@ -1,11 +1,10 @@
 # Moving Framework Studio forward
 
-What to know before changing the studio: the rules it depends on, how to extend it, how to
-verify a change, the traps already found, its known limits, and where it could go next.
+Use these implementation notes when an approved task touches the Studio model or editor.
 
 ## Where things stand
 
-- Map, Database, Deploy, Cognito, Domains and WebSockets are the six routed workspaces.
+- Map, Database, Deploy, GraphQL, Cognito, Domains and WebSockets are the routed workspaces.
   The shared shell owns source context and selection.
   Supported authoring uses a draft, validated review and guarded source application.
 - The [knowledge router](../aws-studio-knowledge/README.md) owns current subsystem
@@ -111,7 +110,7 @@ need a building (see the [isometric view's extension table](isometric-view.md#ex
 npm --workspace framework-studio run typecheck   # browser and server halves
 npm --workspace framework-studio test            # the studio's tests, against the real repository
 npm run verify                                   # everything the repository checks, studio included
-npm run studio -- --print                        # the snapshot as JSON, for a quick look at the model
+npm run studio -- --project "<app-path>" --print  # snapshot only
 ```
 
 | Test file | Holds |
@@ -128,7 +127,7 @@ Tests do not prove what a browser does. For a UI change, run the studio and use 
 1. Start a second studio:
 
    ```powershell
-   node --import tsx client-app/server/index.ts --port 4591
+   npm run studio -- --project "<app-path>" --port 4591
    ```
 
    The owner usually has one running on 4590. Leave it alone.
@@ -138,8 +137,7 @@ Tests do not prove what a browser does. For a UI change, run the studio and use 
    Record useful findings before removing raw output; preserve intentional visual
    references beside the browser specs. Follow the [repository hygiene guide](../REPOSITORY-HYGIENE.md)
    for retention and exact-target cleanup.
-4. Confirm that `git status` shows no change under `framework-config/` unless you meant
-   one.
+4. Check `git status` in the selected app and the Studio checkout. Keep only the intended source changes.
 
 Config-level checks are not a synth. Infrastructure claims still need both synth paths, as
 [Framework](../FRAMEWORK.md#generated-contracts-and-verification) describes.
@@ -149,8 +147,7 @@ Config-level checks are not a synth. Infrastructure claims still need both synth
 - **Ports.** The owner's own studio usually holds 4590. `EADDRINUSE` on 4590 means
   "use `--port`", not "kill something".
 - **Stopping on Windows.** Stopping `npm run studio` from a tool can leave the `node` child
-  running and holding the port. Run `node --import tsx client-app/server/index.ts`
-  directly, or stop it with Ctrl+C. The evaluator children exit by themselves when their
+  running and holding the port. Stop the launcher you started using Ctrl+C and verify its child process exited. The evaluator children exit by themselves when their
   parent's IPC channel closes.
 - **CommonJS.** The workspace is CommonJS on purpose (see Architecture, Evaluation). There
   is no top-level `await` in server code. A scratch script importing studio modules from

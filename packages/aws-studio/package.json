@@ -10,7 +10,7 @@
   "studioCompatibility": {
     "minimumStudio": "1.0.0",
     "protocol": 1,
-    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle", "application-database"]
+    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle", "application-database", "production-database-review", "database-production-policy", "custom-resource-lambdas"]
   },
   "exports": {
     "./cli": "./cli/aws-studio.cjs",
@@ -40,6 +40,7 @@
     "./runtime/tools": "./src/runtime/tools.ts",
     "./runtime/auth": "./src/runtime/auth.ts",
     "./runtime/callbacks": "./src/runtime/callbacks.ts",
+    "./graphql/access": "./src/graphql/access.ts",
     "./runtime/http": "./src/runtime/http.ts",
     "./runtime/database": "./src/runtime/database.ts",
     "./runtime/event-replay": "./src/runtime/event-replay.ts",
@@ -115,6 +116,7 @@
     "./database/access-graph-artifact": "./database/access-graph-artifact.ts",
     "./database/studio-migrations": "./database/studio-migrations.ts",
     "./database/studio-migrations-types": "./database/studio-migrations-types.ts",
+    "./database/production-migrations": "./cli/production-database-tasks.ts",
     "./database/configuration-inputs": "./database/configuration-inputs.ts",
     "./database/empty-database": "./database/empty-database.ts",
     "./database/access-runtime": "./database/access-runtime.ts"
@@ -167,6 +169,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@pothos/core": "4.12.0",
     "@types/aws-lambda": "^8.10.161",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
@@ -175,9 +178,13 @@
     "jsonata": "^2.2.2"
   },
   "peerDependencies": {
+    "@pothos/core": "^4.12.0",
     "@repo/framework-generated": "*",
     "aws-cdk-lib": "^2.274.0",
     "constructs": "^10.6.0"
+  },
+  "peerDependenciesMeta": {
+    "@pothos/core": { "optional": true }
   },
   "bin": {
     "aws-studio": "./cli/aws-studio.cjs"

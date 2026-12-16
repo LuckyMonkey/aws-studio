@@ -57,12 +57,18 @@ The code is in [client-app/src/scene/](../../client-app/src/scene) and
 Everything marked pure runs under Node and is unit-tested in
 [test/landscape.test.ts](../../client-app/test/landscape.test.ts).
 
-The **Add to application** button opens the supported creators for functions, stacks,
-VPCs, workflows, container services/tasks, routes, agents, agent tools, inputs and secrets.
+The **Add to application** button opens the supported creators for functions,
+VPCs, workflows, container services/tasks, APIs, agents, inputs and secrets.
+Its options share one row height, whatever their label's length, and each lights in its resource's
+map colour on hover and keyboard focus (see the design system's
+[resource identity](ui-design-system.md#interaction-selection-and-focus)). Arrow keys, Home and
+End move between options.
 Each creator previews declarations, implementation files and generated artifacts before
 application. See the [current creation guide](../../client-app/README.md#add-to-application)
 for the bounded templates and existing-code options.
 Close the menu with its close button, Escape, or by clicking outside it.
+The **Billing** button next to the theme toggle opens a compact **Cost estimates** menu above the map dock.
+The **Stacks** island shows application stack classes discovered in native CDK.
 
 Isometric has one side panel (`views/WorkspacePanel.tsx`), directly below its toolbar,
 that shows **Resources** or the **Inspector**, never both; Database keeps its
@@ -269,6 +275,31 @@ subnet terraces inside the VPC foundation.
   Deployment tags sit on the plinth's front edge, separate from name pills, so they
   never consume title width. Auth locks remain independent.
 
+### Custom Resource tests
+
+With Development source selected and the local runtime running, hover over a locally enabled
+Custom Resource Lambda to send that function a Create, Modify, or Delete event. Keyboard
+users can focus the resource in the map's entity list and tab into its preview.
+
+**Test Custom Resources** in the bottom-right controls lists the declared functions, including
+ones that are disabled locally. Drag a row by its handle or use its up and down buttons to
+change the order. Studio remembers the order in this browser for the checkout. The batch
+buttons send the chosen event to each locally enabled function in the displayed order.
+Tag and search filters do not change the batch. The test shows each function's outcome and
+records failures in Development Logs.
+
+### Invoke a workflow
+
+When the local runtime is running, hover over a locally enabled workflow in the
+Development map and choose **Invoke**. Enter the workflow's JSON input and submit it
+to the local interpreter. The dialog shows the execution ID when the runner accepts
+the invocation. Follow completion in the workflow's Development Logs. Keyboard users
+can focus the workflow in the map's entity list and tab into its preview.
+
+The project needs an invocation runner that supports manual Studio starts. A workflow
+can still call its configured Development AWS or external integrations from the local
+runner. [Execution semantics](../aws-studio-knowledge/framework/workflows.md)
+
 ## Terrain ([slabs.ts](../../client-app/src/scene/slabs.ts), [look.ts](../../client-app/src/scene/look.ts))
 
 Each island is drawn as continuous slabs, one per band, rather than a field of tiles:
@@ -307,13 +338,53 @@ Each island is drawn as continuous slabs, one per band, rather than a field of t
 - **Atmosphere.** A navy void, the grid under a vignette so it fades outward, and two soft
   additive blooms (teal upper left, violet lower right). Each island casts a soft
   shadow, drawn as four inflated layers, onto a floor five steps below it.
-- **Light theme.** The same geometry is drawn from `MAP_LOOK.light`: matte plaster slabs on
-  a pale table matching Studio's paper, trims as painted edges rather than additive glow
-  (adding light to a light ground washes to white), cool cast shadows at a fifth of their
-  dark strength, white caption cards with ink names, and ink island titles. Glyph-only
-  artwork keeps a slate tile, as AWS's general icons do; AWS service artwork, which brings
-  its own tile, sits in a light bezel. Wires and trims are deepened toward black until they
-  hold 3:1 (wires, on the ground) and 2.4:1 (trims, on the slab top), keeping their hue.
+- **Light theme.** The same geometry is drawn from `MAP_LOOK.light`, an architectural model in
+  daylight: porcelain tops over graphite walls on a table under a lamp. Dark's depth and colour
+  come from emission; light's come from value, shadow and the light its trims bounce:
+  - **Ground.** The workspace canvas's tone (`#e9ecef`→`#dde1e6`, `--paper` beside it) under a
+    lamp-pool vignette that deepens toward the edges, with dark's teal and violet washes kept
+    faint enough to read as the room's light. Islands are clearly lighter than the ground.
+  - **Slabs.** Tops are porcelain white and almost neutral (1.5 % of their trim): colour lives in
+    the trim, as dark keeps it in the glow, never in large pastel areas. Walls are real graphite
+    lit from the upper left (left face brightest, right darkest) and deepen toward the floor;
+    the top's front edge catches a white bevel. A development deck takes 8 % of the VPC violet.
+  - **Trims.** A painted band (2.2 px with a soft edge of its own colour) rather than additive
+    glow, since adding light to a light ground washes to white. Wall feet keep a faint line.
+  - **Shadows and bounce light.** Each island's cast shadow is blurred once into a cached bitmap
+    (`shadow.blur`; `shadowBlur` rather than a canvas `filter`, which WebKit ignores). Its contact
+    core stays neutral, and its outer layers take 90 % of the island's trim (`shadow.bounce`):
+    each island lights the table in its own colour, the daylight answer to dark's glow. A trim
+    darkened toward the shadow would read as brown, so bounce is nearly the trim itself.
+  - **Fading.** A receding building (outside a selection's spotlight, or a ghost outside this
+    environment) keeps 40 % or 48 % of its alpha and is muted to 8 % of its colour
+    (`fade.saturate`, `fade.brightness`): a quiet graphite ghost, not a pastel. Its plaque
+    hairline and role badges follow. Muted artwork is desaturated once per icon from its pixels
+    and cached. Dark keeps 32 % alpha and full colour, which recedes into the void.
+  - **Dimmed plaques are flat.** A dimmed solid plaque draws its depth only around its face and
+    nothing beneath its corner badges (`drawPlaqueGraphite`), so `fade.dimmed` is the weight it
+    keeps. Layered at a shared alpha, the dark depth and badge plates showed through the face: a
+    neutral glyph plaque, which muting cannot quiet, kept 93 % of its weight against the ground and
+    looked as selected as the selection. Flat at 40 %, it keeps 44 % and a service tile 40 %, near
+    dark's 45 % for the same glyph plaque. Dark keeps the layering, which sinks a plaque into the
+    void. The plinth stays solid in both themes.
+  - **Selection.** In ink (plaque hairline, hull and an inverted caption plate), as dark selects
+    in white. An island's outline uses Studio's focus indigo, as dark's islands use pale blue.
+  - **Artwork.** Glyph-only artwork sits on a mid-slate tile as heavy as AWS's service tiles (OKLCH
+    lightness about 0.52 against their 0.59 to 0.68), matching the DOM's `--glyph-tile`. AWS
+    service artwork, which brings its own tile, sits in a light bezel.
+  - **Contrast.** Wires deepen toward black, keeping their hue, until they hold 3.5:1 on the
+    ground's darker end. On this ground every declared wire colour deepens by 4 to 7 %.
+  - **Trims.** A trim is painted as its hue's accent (`accent`: OKLCH lightness 0.62–0.68,
+    chroma at most 0.19), a clean colour at one weight for every family, rather than mixed toward
+    ink, which made orange burnt and blue-grey navy. It deepens only if it would fall under 2.4:1
+    on the slab top; no declared trim does (2.48 to 3.68). Only the painted line, wall feet, pad
+    etch, deck dashes, VPC frame edge and subnet cue use the trim line: shadows and their bounce
+    read the trim itself, so recalibrating the line never changes a shadow.
+  - **Tests.** `landscape.test.ts` checks these floors, that deepening leaves a colour that holds
+    unchanged and goes no further than it needs, and that dark keeps every declared colour.
+  - **Performance.** Bounce, muting and blur are cached per island or per icon, so light paces
+    exactly as dark does. Measure any canvas filter, compositing or caching change with real
+    frame pacing (`perf-raf.cjs`, or `lab.cjs --perf`), not the renderer's CPU `lastFrameMs`.
 - **Readable names.** Island titles stay horizontal outside the left flank at every zoom.
   Production subnet names use horizontal dark cards with 13 px detail text and a
   short subnet-coloured cue. Each heading sits just outside the top-right edge, with a
@@ -330,7 +401,12 @@ Each island is drawn as continuous slabs, one per band, rather than a field of t
   headings retain full contrast down to 0.5× and ease to a 50% text floor at 0.08×.
   Cards dissolve faster than text. Below 0.65× zoom, typography and card
   geometry also shrink gently with the node-caption scale to keep overviews compact.
-  Resource captions yield to these section headings. No independent heading animation
+  Headings make room for resource names, not the reverse. Each heading slides the shortest
+  way along its own rim (`railSlide` in `labels.ts`) to clear every caption and deployment
+  tag standing on its network, never passing the previous heading. Development places
+  them the same way but draws none. The slots ignore selection, search and culling, so
+  headings move only with the camera and the Errors filter, which widens pinned names. A
+  name from another island yields to a painted heading. No independent heading animation
   runs while the camera is still.
 - **Ghosts.**
   - A development VPC is one
@@ -349,7 +425,9 @@ Each island is drawn as continuous slabs, one per band, rather than a field of t
   reduced motion disables it.
 - **Order.** Shadows, then the VPC foundation, then whole islands in `islandDrawOrder`.
   Of two islands that overlap on screen, the one wholly behind on the grid draws first.
-  Within an island, each terrace's slab is drawn, then what stands on it. Selection and
+  Within an island, each terrace's slab is drawn, then what stands on it. A development
+  deck is one flush surface: all of its subnets and the dashed rim round them paint
+  first, then everything standing on it, so the rim never crosses a building. Selection and
   hover outlines paint with the foundation and each terrace, before standing resources.
   Terrace strokes are clipped to that terrace's painted surface so later terrain cannot
   repaint a whole-island highlight over an earlier resource icon.
@@ -379,8 +457,10 @@ renderer; completion schedules a redraw even when motion is paused. Disposal cle
 their callbacks. Presence controls active versus ghost opacity and dashed outlines.
 Local execution is active in Development; local-only workloads are ghosted in Production.
 
-WebSocket routes and functions carry a small connection badge with the same border
-color, opacity and thickness as the managed lock badge; agent routes and tool
+WebSocket routes and functions carry white full-duplex arrows (⇄) on a solid WebSocket blue
+tile (`#2F6FEB`, Lambda orange's complement), with the same border opacity and thickness as the
+managed lock badge. Like the event badge, it is a solid tile, so it keeps its colour on light and
+dark slabs at overview zoom. Its glyph is never the "Not created" unplug; agent routes and tool
 Lambdas carry an AgentCore badge; event Lambdas carry a black lightning bolt on yellow.
 These sit at the main icon's lower-right corner, share its disabled/dimmed opacity and
 belong to its clickable silhouette. HTTP nodes keep their plain API Gateway or Lambda icon.
@@ -407,6 +487,11 @@ with everything outside the spotlight unless it serves the selected building's s
 from its workloads (see **Smallest VPCs** above). Adding endpoints widens the private
 subnet or deepens the whole VPC, whichever keeps the island smaller. Gateways lead
 the front row, along the left-facing edge.
+Each fixture carries a caption like a building's: "Internet gateway", "NAT gateway",
+"Egress-only gateway", or the endpoint picker's service name with "endpoint" ("S3 endpoint",
+"Bedrock · FIPS endpoint"). Unknown services keep their ID. A fixture's name dims, ghosts and
+highlights with its plaque. A building's name wins any overlap with a fixture's, and the wire
+router keeps clear of fixture plaques and captions as it does of buildings'.
 Every fixture retains its own cell and selectable silhouette. Production fixtures stay
 solid even when the VPC is unused; Development uses translucent icons and dashed plinths.
 
@@ -478,7 +563,7 @@ been removed; the renderer has one visual style.
    Ordinary arcs and parallel fans keep their exact paths; an unsafe correction
    falls back to the original. It runs after routing so neighboring wires and island
    positions cannot change in response.
-   Drawing, picking and packets share the same cached path, and Fit includes its crest.
+   Drawing, picking and flow share the same cached path, and Fit includes its crest.
    Three purpose categories filter background connections: Routes and events, Environment and secrets,
    and Resource interactions. Categories with no connections have no pill.
    All three connection filters start off. An **Errors** pill with a red alert icon appears only while errors
@@ -508,7 +593,7 @@ been removed; the renderer has one visual style.
      these input styles, even when a stack field appears as its owning stack.
    - **Conditional deployment.** Input-to-workload connections use the same dashed colour
      as Supplies input, with hover text `Conditional deployment: $inputPath` and the matching
-     condition. Arrows and animated packets travel from the controlling input toward the
+     condition. Arrows and animated flow travel from the controlling input toward the
      workload whose deployment it selects. Selection IDs and existing descriptions stay stable.
    - **Task launch capability.** A `runsTask(...)` binding follows the source-icon rule and reads
      `Runs task: task-id`. Its inspector retains the launch grants and configuration;
@@ -531,7 +616,7 @@ been removed; the renderer has one visual style.
    binding explanations expand under Configuration; complete authorization facts expand
    under Permissions. Replay reads `Local replay: handler-id`.
 
-   Hover eases a connection's brightness, width, glow, arrow and packets over 50 ms
+   Hover eases a connection's brightness, width, glow, arrow and flow over 50 ms
    in either direction, using `cubic-bezier(0.16, 1, 0.3, 1)` for a fast response and
    soft finish. Selection and search highlighting remain immediate. Switching
    Development/Production applies the new connection strengths instantly and clears
@@ -576,9 +661,36 @@ been removed; the renderer has one visual style.
    Selection, hover and search keep their own strengths. Resource structure is cyan.
    Recognized subscriptions and event failure delivery belong to Routes and events.
    Configuration exposes source evidence and its inference limits.
-   - **Lit arcs.** The selection's and the hovered arc's are bright, with an arrowhead.
-   - **Packets.** With motion on, the selection's arcs carry one to three packets at
-     60 world units a second.
+   - **Lit arcs.** The selection's and the hovered arc's are bright, with a head at the target
+     (`HEAD` and `connectionHead` in `src/scene/flow.ts`). Wires keep one screen width while
+     plaques scale with zoom, so the head follows the square root of zoom: 7 CSS pixels long
+     when zoomed out, 8.5 at 1×, 13 at most, and never more than a third of a short wire. It is
+     one notched shape (half-angle 0.44 rad, back notched 28 %) with softened corners and a
+     tighter glow than its wire. The wire and its flow stop inside the notch with a flat end, so
+     neither the wire's cap nor the flow's bright core runs through the head. A still dashed wire
+     is phased to end on a whole dash there. The tip stands 2 CSS pixels (scaled with the head)
+     clear of the plaque's top, so it points at the resource instead of into its selection ring.
+   - **Motion.** With motion on, every lit arc carries one flow (`src/scene/flow.ts`), like
+     fluid through a pipe at constant pressure. The wire's own stroke drops to the theme's
+     `wire.flow.conduit` strength and acts as the pipe.
+     - **Solid wires** (Routes and events, Resource interactions) are filled with the flow. A
+       halo, a coloured body and a core are stroked as gradient pieces about 40 CSS pixels long.
+       Their stops sample one texture where the curve actually runs. The texture sums three waves
+       of unrelated lengths (`FLOW.waves`) and is scaled, not clipped, so crest heights vary. It
+       moves toward the target at `FLOW.speed` world units a second, with no pause.
+     - **Dashed wires** (Environment and secrets, Resource structure) keep their dashes. The
+       dashes and the texture inside them travel together at `FLOW.dash.pace` (half) of that
+       speed. Their crests rise only `FLOW.dash.contrast` (a fifth) as far above the floor, so
+       configuration reads as a quieter delivery beside the traffic. The dash pattern is
+       `FLOW.dash.on`/`off` world units, and its offset continues across gradient pieces.
+     - Speed, wavelength and dash pattern are in world units, so motion scales with zoom rather
+       than sliding. Flow is measured from the selected node: outgoing wires from their source,
+       incoming wires from their target. Every wire touching the selection therefore moves in
+       unison at that node. Other lit wires are measured from their target. Dark adds the flow
+       as light with a warm white core. Light paints it, with a core deepened toward ink, like dye.
+     - Flow does not run under reduced or paused motion, during search, or on a wire with a
+       missing required input. Such a wire keeps its full-strength stroke and its screen-sized
+       5/4 CSS-pixel dashes.
 5. **Node captions** in screen space, centred above their plaques (see Labels).
 6. **Titles.** Flat island titles sit 10 CSS pixels outside the projected left flank,
    measured against the visible tops and walls (including a VPC's foundation), without
@@ -643,11 +755,12 @@ plaque faces and shared shadow circles. Scene preparation retains endpoint index
 wire lengths, bounds and required-input marker midpoints. Label cards and island
 title placement are cached for a stationary camera; selection, hover, focus,
 viewport, pixel ratio, scene and font changes invalidate the relevant caches.
-Connection packets repaint at the native pixel ratio and original quality. Island
+Connection flow repaints at the native pixel ratio and original quality. Island
 trim stays static; no bitmap scaling or reduced detail is used.
 
-Connections outside the viewport are culled with room for arrows, packets, glows
-and error markers. A frame requests another frame only when it paints moving
+Connections outside the viewport are culled with room for arrows, flow, glows
+and error markers. Flow pieces outside the viewport are skipped individually, so a long
+wire that leaves the screen paints only its visible stretch. A frame requests another frame only when it paints moving
 content; selecting a static network fixture or panning all motion off screen can
 settle. Pointer hover events are coalesced to one hit test per animation frame,
 while clicks remain synchronous. Connection bounds reject distant hit candidates
@@ -708,9 +821,22 @@ the query lives in the mounted isometric view and never writes configuration or 
 
 ## Labels
 
+- **Every resource is named.** Each building and each gateway or endpoint fixture standing
+  in view has a caption above it. Neither subnet headings nor viewport edges hide one. A name
+  is omitted only for the connected selection (below), or when its slot would cover a canvas
+  control, a missing-input marker, another building or another name (**Clearance**). The
+  lattice keeps the last two apart: in the reference app every name shows from 0.18× up. At
+  the 0.05× floor, names are a faint 2 px texture and diagonal neighbours may give way.
 - **Anchored captions.** Names end 64 world units above their tiles, centred on their
   plaques, with no leader lines. Hover and selection change styling and show full details;
   they never change caption position, size or truncation. Zoom preserves the same world anchor.
+- **Connected selection.** A selected node with any connection (`render.ts` `placeCards`)
+  omits its name, so the name does not cover the wires meeting at its plaque. The inspector
+  names the selection instead. Its environment tag stays. A selected node with no connections
+  keeps its name, and other captions keep their positions.
+- **Destination captions.** Below full caption contrast, a destination name crossed by a lit
+  connection head during selection uses an opaque fill. Its text and rim follow the zoom
+  fade. The head points to the plaque's top with the clearance defined by `connectionHead`.
 - **Measured truncation.** A caption uses at most 160 world units of width. Its text
   budget subtracts the authentication lock and padding before
   adding an ellipsis. Names shrink gently with the map instead of retaining a fixed
@@ -726,9 +852,12 @@ the query lives in the mounted isometric view and never writes configuration or 
   fade, with no zoom cutoff. Both-environment nodes have no tag. The same symbols,
   colors and presence rules apply, and clicking the tag selects its node.
 - **Clearance.** The four-cell lattice gives captions their own space. The shared wire
-  router reserves their world envelopes. Captions that collide with icons, corner badges,
-  subnet headings, missing-input markers or canvas controls, or cross a viewport edge, are omitted
-  until there is space. They never jump to another slot. Painting and picking use the same rectangles.
+  router reserves their world envelopes, fixtures' included. Captions that collide with other
+  buildings' icons and corner badges, missing-input markers or canvas controls are omitted
+  until there is space. A building's name wins over a fixture's. Subnet headings make room for
+  their own network's names (see **Readable names**). A caption that crosses a viewport edge
+  keeps its slot and the canvas clips it, as it clips the building beneath. Captions never
+  jump to another slot. Painting and picking use the same rectangles.
 
 ## Performance
 

@@ -18,7 +18,7 @@ export function webSocketDefaults(repositoryRoot: string): WebSocketDefaults {
   const values = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
   const port = values.LOCAL_WS_DEV_SERVER_HOST_PORT?.trim();
   return {
-    local: port && /^[1-9][0-9]*$/.test(port) ? `ws://localhost:${port}?token=` : "",
+    local: port && /^[1-9][0-9]*$/.test(port) ? `ws://localhost:${port}` : "",
     apiGateway: productionWebSocketUrl(repositoryRoot),
   };
 }

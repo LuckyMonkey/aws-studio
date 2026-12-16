@@ -1,7 +1,7 @@
 import { projectCli, writeTestToolchain, testProjectRoot } from "./support/test-project";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fakeAccount, frameworkStack, READ_VERB, REGION } from "./support/fake-aws-state";
@@ -88,6 +88,57 @@ test("a confirmed teardown deletes in order, lifts termination protection, remov
     const remaining = account.read().regions[REGION].stacks.filter((stack: any) => stack.StackStatus !== "DELETE_COMPLETE").map((stack: any) => stack.StackName);
     assert.deepEqual(remaining, ["my-aws-app-CognitoStack"], "only the other deployment remains");
     assert.match(result.output, /my-aws-app-prod: all reviewed stacks are deleted/);
+  } finally { account.dispose(); }
+});
+
+test("reviewed pre-delete hooks run before teardown and an unsuccessful hook blocks every stack deletion", () => {
+  const account = productionAccount();
+  const review = path.join(account.directory, "delete-review.json");
+  const hooks = [
+    { id: "check", events: { preDelete: true } },
+    { id: "cleanup", events: { postCreate: true, preDelete: true } },
+  ];
+  const arn = (id: string) => `arn:aws:lambda:${REGION}:222233334444:function:hook-${id}`;
+  try {
+    const state = account.read();
+    const region = state.regions[REGION];
+    const stack = frameworkStack("my-aws-app-prod", "CustomResourceLambdaFunctionsStack", "prod");
+    const template = stack.Template as { Outputs: Record<string, { Description: string; Value: string }> };
+    for (const hook of hooks) {
+      const OutputKey = `Hook${hook.id}`;
+      const Description = "framework:stack-hook:v1:" + JSON.stringify(hook);
+      stack.Outputs!.push({ OutputKey, Description, OutputValue: arn(hook.id) });
+      template.Outputs[OutputKey] = { Description, Value: arn(hook.id) };
+    }
+    region.stacks.push(stack);
+    region.failedHooks = [arn("cleanup")];
+    account.write(state);
+
+    const planned = destroy(account.env, "--deployment", "my-aws-app-prod", "-c", "prodDeployment=true", "--profile", "dev", "--plan", "--allow-disable-protection", "--save-plan", review, "--json");
+    assert.equal(planned.status, 0, planned.output);
+    assert.deepEqual(planned.json.stackHooks, hooks.map(({ id }) => ({ id, events: ["preDelete"] })));
+    assert.equal(account.calls().some(call => call.key === "lambda invoke"), false);
+
+    const failed = destroy(account.env, "--apply", review, "--profile", "dev", "--confirm", "my-aws-app-prod");
+    assert.notEqual(failed.status, 0, failed.output);
+    assert.match(failed.output, /before deletion\. Nothing was deleted/);
+    assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)).map(call => call.key), ["lambda invoke", "lambda invoke"]);
+    const failure = JSON.parse(readFileSync(review + ".result.json", "utf8"));
+    assert.deepEqual(failure.stackHookRun.results.map(({ status }: { status: string }) => status), ["succeeded", "failed"]);
+    const firstEvent = JSON.parse((account.calls().find(call => call.key === "lambda invoke")!.options.payload as string[])[0]);
+    assert.deepEqual(firstEvent, { operation: "delete", mode: "prod", operationId: failure.stackHookRun.operationId, deployment: { name: "my-aws-app-prod", account: "222233334444", region: REGION } });
+
+    const repaired = account.read();
+    repaired.regions[REGION].failedHooks = [];
+    account.write(repaired);
+    const beforeRetry = account.calls().length;
+    const applied = destroy(account.env, "--apply", review, "--profile", "dev", "--confirm", "my-aws-app-prod");
+    assert.equal(applied.status, 0, applied.output);
+    const writes = account.calls().slice(beforeRetry).filter(call => !READ_VERB.test(call.key));
+    assert.equal(writes[0]?.options["function-name"], arn("cleanup"));
+    assert.equal(writes.filter(call => call.key === "lambda invoke").length, 1);
+    assert.equal(JSON.parse((writes[0]!.options.payload as string[])[0]).operationId, firstEvent.operationId);
+    assert.equal(writes[1]?.key, "cloudformation delete-stack");
   } finally { account.dispose(); }
 });
 

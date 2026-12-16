@@ -38,7 +38,9 @@ test("the offline release archive contains the public runtime, verifier and appl
   assert.deepEqual(Object.keys(manifest.bin), ["aws-studio"]);
   assert.ok(contents.has(manifest.bin["aws-studio"].replace(/^\.\//, "")));
   assert.equal(typeof manifest.dependencies["@types/cookie"], "string");
-  assert.deepEqual(Object.keys(manifest.peerDependencies).sort(), ["@repo/framework-generated", "aws-cdk-lib", "constructs"]);
+  assert.deepEqual(Object.keys(manifest.peerDependencies).sort(), ["@pothos/core", "@repo/framework-generated", "aws-cdk-lib", "constructs"]);
+  assert.equal(manifest.peerDependencies["@pothos/core"], source.peerDependencies["@pothos/core"]);
+  assert.deepEqual(manifest.peerDependenciesMeta["@pothos/core"], { optional: true });
   for (const peer of Object.keys(manifest.peerDependencies)) assert.equal(manifest.dependencies[peer], undefined);
   for (const exported of Object.values<string>(manifest.exports)) {
     const target = exported.slice(2);

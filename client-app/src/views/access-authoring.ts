@@ -1,5 +1,6 @@
 import { accessDirectives, readClientAccess, type AccessModules, type SourceDirective } from "aws-studio/database/client-access";
 import { ACTIONS, commentStart, parseRule } from "aws-studio/database/access-syntax";
+import { GRAPH_ACTIONS } from "aws-studio/database/access-graph";
 
 export interface AccessProposal { readonly source: string; readonly problem?: string }
 type Parsed = ReturnType<typeof readClientAccess>;
@@ -74,6 +75,12 @@ export function setAccessRule(source: string, target: Target, existing: SourceDi
     if (existing && !current) throw new Error("This rule changed. Select it again in the draft.");
     return editRule(source, line, target, current, rule);
   }, modules);
+}
+
+/** A role matrix's rows: the actions any role holds, then the enum's named permissions. */
+export function rolePermissionItems(graph: Parsed["graph"]["enums"][string]) {
+  const masks = Object.values(graph.masks);
+  return [...GRAPH_ACTIONS.filter(action => masks.some(mask => mask.includes(action))), ...Object.keys(graph.permissions)];
 }
 
 /** What a role holds itself, what it gets from the roles it includes, and from which. */

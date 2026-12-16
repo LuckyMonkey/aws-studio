@@ -6,12 +6,14 @@ export type StatefulKind = "database" | "cognito";
 export type StatefulRetention = "retain" | "remove";
 export interface StatefulResourceSource {
   readonly retention?: StatefulRetention;
+  readonly deletionProtection?: boolean;
   readonly reference?: DatabaseReference | CognitoReference;
 }
 export interface StatefulSource {
   readonly file: string;
   readonly hash: string;
   readonly mode: Mode;
+  readonly editDatabaseDeletionProtection?: boolean;
   readonly resources: Readonly<Record<StatefulKind, StatefulResourceSource>>;
   readonly legacy: { readonly file: string; readonly retain: boolean; readonly configured: boolean };
   readonly problems: readonly string[];

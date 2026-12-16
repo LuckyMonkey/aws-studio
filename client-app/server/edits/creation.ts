@@ -5,6 +5,7 @@ import { defineNetwork, type InterfaceEndpointService } from "aws-studio/config"
 import { locateConfigSource } from "aws-studio/source-index";
 import { readCreationRequest, CreationValidationError, defaultImplementationDirectory, networkCreationProblem, webSocketCreationCondition, type CreationRequest } from "../../shared/creation";
 import { DESCRIPTION_FILE } from "../../shared/descriptions";
+import { STACK_HOOK_PHASES } from "../../shared/stack-hooks";
 import { rewriteDescription } from "../descriptions";
 import { toRelative } from "../files";
 import { insertExpression } from "../resources-source";
@@ -22,13 +23,18 @@ import { applicationDatabaseFactoryCall, frameworkExport } from "../source/facto
 import { SourceFiles } from "../source";
 import { apiGatewayId, gatewaysOf } from "../../shared/gateways";
 import { attachGatewayTool } from "./gateways";
+import { planDatabaseSettings } from "./database";
+import type { DatabaseSettings } from "aws-studio/config/database";
 
-export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly gatewayTool?: { readonly gateway: string; readonly tool: string }; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] }; readonly database?: { readonly id: string; readonly networkId: string; readonly subnet: "private" | "isolated"; readonly databaseName: string } }
+export interface CreationExpectation { readonly select: string; readonly targets: readonly string[]; readonly resources: readonly string[]; readonly routes: readonly string[]; readonly gateways?: readonly string[]; readonly gatewayTool?: { readonly gateway: string; readonly tool: string }; readonly kind: CreationRequest["kind"]; readonly httpHead?: { readonly route: string; readonly target: string }; readonly network?: { readonly id: string; readonly cidr: string; readonly zones: number; readonly natGateway: boolean; readonly egressOnlyInternetGateway: boolean; readonly gatewayEndpoints: readonly string[]; readonly interfaceEndpoints: readonly string[] }; readonly database?: { readonly id: string; readonly networkId: string; readonly subnet: "private" | "isolated"; readonly databaseName: string }; readonly databaseInput?: { readonly id: string; readonly field: keyof DatabaseSettings; readonly input: string } }
 export interface CreationSource { readonly overrides: ReadonlyMap<string, string>; readonly before: ReadonlyMap<string, string | null>; readonly expected: CreationExpectation; readonly impact: readonly string[]; readonly templates: readonly ScaffoldSnapshot[] }
 const q = JSON.stringify;
 function refuse(field: string, message: string): never { throw new CreationValidationError(field, message); }
 
 export function creationCapability(request: CreationRequest): { readonly feature: string; readonly field: string; readonly label: string } | undefined {
+  if (request.kind === "function" && request.category === "customResource") {
+    return { feature: "custom-resource-lambdas", field: "category", label: "Custom Resource functions" };
+  }
   if (request.kind === "database") return { feature: "application-database", field: "vpc", label: "Application-owned PostgreSQL" };
   if (request.kind === "gateway" && request.protocol && request.protocol !== "agentcore") {
     return { feature: "application-api-gateways", field: "protocol", label: "Application-owned HTTP and WebSocket gateways" };
@@ -46,7 +52,7 @@ export function creationCapability(request: CreationRequest): { readonly feature
  * This authority is used only for a server-generated creation batch. */
 export function assertCreationFile(root: string, relative: string): string {
   const allowed = isCreationGeneratedFile(relative) || relative === "framework.config.ts" || /^framework-config\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.ts$/.test(relative)
-    || /^(?:compute\/(?:http|websocket|events|services|tasks|agents|tools)|archived-workloads\/(?:lambda|service|task|agent))\/(?:[A-Za-z0-9_-]+\/)+(?:[A-Za-z0-9_.-]+\.(?:ts|tsx|js|mjs|cjs|json|py|txt|md)|Dockerfile|\.env\.example)$/.test(relative)
+    || /^(?:compute\/(?:http|websocket|events|custom-resources|services|tasks|agents|tools)|archived-workloads\/(?:lambda|service|task|agent))\/(?:[A-Za-z0-9_-]+\/)+(?:[A-Za-z0-9_.-]+\.(?:ts|tsx|js|mjs|cjs|json|py|txt|md)|Dockerfile|\.env\.example)$/.test(relative)
     || /^cdk-app\/lib\/app\/[a-z][a-z0-9-]*-stack\.ts$/.test(relative)
     || relative === "cdk-app/lib/application.ts" || /^cdk-app\/\.env\.(?:dev|prod)\.template$/.test(relative);
   if (!allowed || relative.startsWith("framework-config/templates/") || relative.split("/").some((part) => part === ".." || part === ".") || relative.includes("\\")) throw new EditError(422, "This is not a creator-owned source path.");
@@ -227,12 +233,13 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
   };
   const models = Object.values(state.snapshot.models);
   const targetExists = (id: string) => models.some((model) => model.targets.some((target) => target.id === id));
-  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; gatewayTool?: CreationExpectation["gatewayTool"]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"]; database?: CreationExpectation["database"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
+  const expected: { select: string; targets: string[]; resources: string[]; routes: string[]; gateways?: string[]; gatewayTool?: CreationExpectation["gatewayTool"]; kind: CreationRequest["kind"]; httpHead?: CreationExpectation["httpHead"]; network?: CreationExpectation["network"]; database?: CreationExpectation["database"]; databaseInput?: CreationExpectation["databaseInput"] } = { select: "", targets: [], resources: [], routes: [], kind: request.kind };
   const impact = ["Creates the reviewed source as one reviewed operation. AWS deployment and secret provisioning remain separate actions."];
   const selectedVpc = "vpc" in request && request.vpc ? state.built.located?.networks.find(network => network.id === request.vpc) : undefined;
   if ("vpc" in request && request.vpc && !selectedVpc) return refuse("vpc", "Select a registered VPC with a source declaration.");
   function register(section: string, _id: string, expression: string, imports = "") {
-    const relative = `framework-config/workloads/${section === "apiGateways" ? "api-gateways" : section.toLowerCase()}.ts`;
+    const fileName = section === "apiGateways" ? "api-gateways" : section === "customResources" ? "custom-resources" : section.toLowerCase();
+    const relative = `framework-config/workloads/${fileName}.ts`;
     const absolute = path.join(root, relative);
     const types: Record<string, string> = { http: "HttpSection", webSocket: "WebSocketSection", events: "EventsSection", workflows: "WorkflowsSection", services: "ServicesSection", tasks: "TasksSection", agents: "AgentsSection", tools: "ToolsSection", gateways: "GatewaysSection" };
     let rootText = read("framework.config.ts");
@@ -275,10 +282,11 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
       text = insertGeneratedEntry(relative, text, source, object, key, property.initializer.getText(generated));
       put(relative, text);
     } else {
-      const sectionType = section === "webSocket" ? "Partial<WebSocketSection>" : types[section];
+      const frameworkType = section === "apiGateways" ? "FrameworkApiGateways" : section === "customResources" ? "FrameworkCustomResources" : undefined;
+      const sectionType = frameworkType ?? (section === "webSocket" ? "Partial<WebSocketSection>" : types[section]);
       const merged = creationImports(absolute, "", imports, expression);
-      const typeImport = section === "apiGateways" ? 'import type { FrameworkApiGateways } from "aws-studio/config";' : `import type { ${types[section]} } from "../workload-types";`;
-      fresh(relative, formatNewModule(relative, `${merged.text}${typeImport}\n\nexport const ${exported} = ${merged.expression} satisfies ${section === "apiGateways" ? "FrameworkApiGateways" : sectionType};\n`));
+      const typeImport = frameworkType ? `import type { ${frameworkType} } from "aws-studio/config";` : `import type { ${types[section]} } from "../workload-types";`;
+      fresh(relative, formatNewModule(relative, `${merged.text}${typeImport}\n\nexport const ${exported} = ${merged.expression} satisfies ${sectionType};\n`));
     }
     if (composed.length) return;
     const merged = creationImports(path.join(root, "framework.config.ts"), rootText, `import { ${exported} } from ${q("./" + relative.replace(/\.ts$/, ""))};\n`, exported);
@@ -368,6 +376,21 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     }
     catalog(keys, expression);
     expected.select = `resource:${keys.join(".")}`; expected.resources.push(expected.select);
+    if (request.kind === "input" && request.databaseId && request.databaseField) {
+      const database = state.snapshot.models.prod.managedDatabase;
+      if (database?.id !== request.databaseId || database.provisioning !== "framework" || !database.settingsInputs) {
+        refuse("kind", "Choose a framework-provisioned database that supports input mappings.");
+      }
+      if (database.settingsInputs[request.databaseField]) refuse("kind", "This setting already has a mapping. Review that mapping before replacing it.");
+      const binding = { id: database.id, field: request.databaseField, input: expected.select };
+      const planned = planDatabaseSettings(root, state, binding.id, database.authored, new SourceFiles(overrides), {
+        ...database.settingsInputs, [binding.field]: binding.input,
+      }, { id: binding.input, path: keys, kind: "input", absent: false,
+        ...(linkedToEnv ? { fromEnv: request.envName } : { authoredValue: request.value }) });
+      put(toRelative(root, planned.file), planned.after);
+      expected.databaseInput = binding;
+      impact.push(`Maps the new public input to production RDS settings.${binding.field}. The inline fallback stays in place.`);
+    }
     if (request.consumer) {
       const target = models.flatMap((model) => model.targets).find((target) => target.ref === request.consumer);
       const origin = target?.origins[0] && parseOrigin(target.origins[0]);
@@ -396,6 +419,17 @@ export function planCreation(root: string, state: StudioState, raw: CreationRequ
     impact.push(linkedToEnv
       ? "Adds the catalog declaration and commented template keys. Authored environment files are never written. Inputs are strings; secret values are accepted only by the separate protected input lifecycle."
       : "Adds the input's value in its source declaration. Environment files and templates are unchanged.");
+  } else if (request.kind === "function" && request.category === "customResource") {
+    uniqueTarget(request.id);
+    const directory = request.directory || defaultImplementationDirectory(request.kind, request.id, request.category)!;
+    const hooks = Object.fromEntries(STACK_HOOK_PHASES.filter(phase => request[phase]).map(phase => [phase, true]));
+    const production = Object.keys(hooks).length ? `productionHooks: ${q(hooks)},` : "";
+    starter("lambda/custom-resource", directory);
+    const declaration = `{ tags: ${q(request.tags ?? {})}, directory: ${q(directory)}, deploy: ${q(request.deploy)}, runtime: ${q(request.runtime)}, packaging: "zip", architecture: ${q(request.architecture)}, memorySize: ${request.memory}, timeoutSeconds: ${request.timeout}, subnet: ${q(request.subnet)}, ${selectedVpc ? "vpc: studioVpc," : ""} ${production} ${binding(request, false)} }`;
+    register("customResources", request.id, `{ ${q(request.id)}: ${declaration} }`, request.bindingResource ? bindingImport : "");
+    expected.select = `lambda:${request.id}`;
+    expected.targets.push(expected.select);
+    impact.push(`Handler: ${directory}/index.ts. Run development events manually. Automatic hooks use the production deployment review.`);
   } else if (request.kind === "function" || request.kind === "route") {
     const section = request.category === "event" ? "events" : request.category === "http" ? "http" : "webSocket";
     const protocol = request.category === "http" ? "http" : "websocket";

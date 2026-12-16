@@ -174,7 +174,7 @@ test("the saved teardown review binds the primary writer's immutable identity be
   stack.Resources = [{ LogicalResourceId: logicalId, PhysicalResourceId: physicalId, ResourceType: "AWS::RDS::DBInstance" }];
   const account = fakeAccount({ allowWrites: true, regions: { [REGION]: { stacks: [stack], databases: [{
     DBInstanceIdentifier: physicalId, DbiResourceId: "db-ORIGINAL1", Engine: "postgres",
-    DBInstanceArn: `arn:aws:rds:${REGION}:${ACCOUNT}:db:${physicalId}`, TagList: stack.Tags,
+    DBInstanceArn: `arn:aws:rds:${REGION}:${ACCOUNT}:db:${physicalId}`, TagList: stack.Tags, DeletionProtection: false,
   }] } } });
   const review = path.join(copy.directory, "review.json");
   const args = ["--deployment", name, "-c", "prodDeployment=true", "--profile", "dev", "--region", REGION, "--plan", "--json"];

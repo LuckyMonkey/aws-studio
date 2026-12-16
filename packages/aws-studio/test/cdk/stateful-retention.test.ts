@@ -22,3 +22,10 @@ test("each resource and environment resolves independently while incomplete sour
   assert.throws(() => resolveStatefulResources({ staging: {} } as any, "dev", false), /only dev and prod/);
   assert.throws(() => resolveStatefulResources({ dev: { database: { reference: {} } } } as any, "dev", false), /local PostgreSQL/);
 });
+
+test("production deletion protection is independent of the teardown policy", () => {
+  assert.deepEqual(resolveStatefulResources({ prod: { database: { retention: "remove", deletionProtection: true } } }, "prod", false).database,
+    { retention: "remove", retentionSource: "source", deletionProtection: true });
+  assert.equal(resolveStatefulResources({ prod: { database: { retention: "retain" } } }, "prod", false).database.deletionProtection, undefined);
+  assert.throws(() => resolveStatefulResources({ dev: { database: { deletionProtection: true } } }, "dev", false), /Invalid dev.database lifecycle policy/);
+});

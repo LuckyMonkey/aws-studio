@@ -27,6 +27,7 @@ import { appInvocationRegistry } from "./framework-tasks";
 import { publishLocalWorkflowIntegrations } from "./framework-integrations";
 import { HttpApiGatewayStack, type CognitoResources } from "./http-api-gateway-stack";
 import { SynchronousLambdaFunctionsStack } from "./synchronous-lambda-functions-stack";
+import { CustomResourceLambdaFunctionsStack } from "./custom-resource-lambda-functions-stack";
 import { WebSocketApiStack } from "./websocket-api-stack";
 import { WebSocketLambdaFunctionsStack } from "./websocket-lambda-functions-stack";
 import { appEventRegistry, type EventLambdaContext } from "./framework-events";
@@ -225,6 +226,7 @@ export interface FrameworkWorkloads {
    */
   readonly httpHandlers?: SynchronousLambdaFunctionsStack;
   readonly webSocketHandlers?: WebSocketLambdaFunctionsStack;
+  readonly customResourceHandlers?: CustomResourceLambdaFunctionsStack;
   readonly services?: EcsServicesStack;
   readonly privateHostedZones?: readonly PrivateHostedZoneStack[];
   readonly httpApi?: HttpApiGatewayStack;
@@ -301,6 +303,14 @@ export function createFrameworkWorkloads(
       )
     : undefined;
 
+  // Retain an explicitly registered empty section so that removing the last
+  // hook clears the previously deployed functions and lifecycle outputs.
+  const customResourceHandlers = mode === "prod" && config.customResources !== undefined
+    ? new CustomResourceLambdaFunctionsStack(scope, stackId("CustomResourceLambdaFunctionsStack"), {
+        env, config, targets: getCloudTargets(config, ["customResource"], mode, { inputs: cloud.inputs }),
+      })
+    : undefined;
+
   for (const dependency of props.handlerDependencies ?? []) {
     httpHandlers?.addStackDependency(dependency);
     webSocketHandlers?.addStackDependency(dependency);
@@ -317,6 +327,7 @@ export function createFrameworkWorkloads(
     // ran, because their callers need the handles.
     appInvocationRegistry(scope),
     ...(webSocketHandlers ? [webSocketHandlers.targets] : []),
+    ...(customResourceHandlers ? [customResourceHandlers.targets] : []),
     ...(services ? [services.targets] : []),
   );
   registerPermissionTargets(scope, targets);
@@ -362,6 +373,7 @@ export function createFrameworkWorkloads(
 
   return {
     httpHandlers, webSocketHandlers, services, targets, skippedTargets,
+    ...(customResourceHandlers ? { customResourceHandlers } : {}),
     httpApi: httpApis.http, webSocketApi: webSocketApis.websocket, httpApis, webSocketApis,
     ...(privateHostedZones.length ? { privateHostedZones } : {}),
   };

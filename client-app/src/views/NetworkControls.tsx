@@ -14,6 +14,7 @@ import {
   inspectorFullWidthHelpClasses,
   inspectorNoteClasses,
   inspectorIntroClasses,
+  inspectorActionLinkClasses,
 } from "../inspector-ui";
 import { CREATORS } from "../../shared/creation";
 import type { ModelTarget } from "../../shared/model";
@@ -169,9 +170,6 @@ export function NetworkControls({ id }: { readonly id: string }) {
   const database = Object.values(snapshot.models).flatMap((graph) =>
     graph.managedDatabase?.networkId === network.id ? [graph.managedDatabase] : [],
   )[0];
-  const pendingRemoval = draftState.entries.some(
-    (entry) => entry.kind === "removeNetwork" && entry.network === network.id,
-  );
   return (
     <>
       <InspectorDisclosure
@@ -295,7 +293,7 @@ export function NetworkControls({ id }: { readonly id: string }) {
           </p>
           {source ? (
             <a
-              className={cx(buttonClasses({ variant: "link" }), "text-caption")}
+              className={inspectorActionLinkClasses}
               href={editorLink(snapshot.repositoryRoot, source)}
             >
               Open VPC declaration in VS Code
@@ -303,14 +301,27 @@ export function NetworkControls({ id }: { readonly id: string }) {
           ) : null}
         </div>
       </InspectorDisclosure>
-      <ResourceRemoval
-        disabled={disabled || draft.dirty}
-        status={pendingRemoval ? "modified" : undefined}
-        onReview={() => {
-          draft.removeNetwork(network.id);
-          void draft.review();
-        }}
-      />
     </>
+  );
+}
+
+/** A VPC island's removal. It is the island's last section, after its entries, as on every removable resource. */
+export function NetworkRemoval({ id }: { readonly id: string }) {
+  const { model, draft, draftState, live } = useStudio();
+  const network = model.networks?.find((network) => `island:vpc:${network.id}` === id);
+  if (!network) return null;
+  const disabled = sourceEditBlocked({ draftState, draft, model, live });
+  const pendingRemoval = draftState.entries.some(
+    (entry) => entry.kind === "removeNetwork" && entry.network === network.id,
+  );
+  return (
+    <ResourceRemoval
+      disabled={disabled || draft.dirty}
+      status={pendingRemoval ? "modified" : undefined}
+      onReview={() => {
+        draft.removeNetwork(network.id);
+        void draft.review();
+      }}
+    />
   );
 }

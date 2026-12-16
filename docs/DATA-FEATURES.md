@@ -103,11 +103,15 @@ uses workspace-relative glob paths and requires the returned file identities to 
 the required operation/transport inventory, in addition to complete passing test counts.
 This keeps Windows path handling from turning present tests into unavailable evidence.
 
-Use the deterministic CLI from the repository root:
+Run the review CLI from the application root, with that application's dependencies
+installed. Set `STUDIO_INSTALL` to the absolute path of the compatible Studio
+installation containing `scripts/studio.mjs`. In a Studio source checkout, the
+same variable can point to the checkout.
 
 ```sh
-node --import tsx client-app/server/graphql-chain/cli.ts status --json
-node --import tsx client-app/server/graphql-chain/cli.ts --check
+STUDIO_CHAIN_CLI="$STUDIO_INSTALL/client-app/server/graphql-chain/cli.ts"
+node --import tsx "$STUDIO_CHAIN_CLI" status --json
+node --import tsx "$STUDIO_CHAIN_CLI" --check
 npm run contract:check
 ```
 
@@ -160,9 +164,9 @@ After inspecting status and resolving the selected work, use its `revision` as `
 with exactly one acceptance scope:
 
 ```sh
-node --import tsx client-app/server/graphql-chain/cli.ts accept --model Project --expected REVISION
-node --import tsx client-app/server/graphql-chain/cli.ts accept --api --expected REVISION --decision "Preserve the reviewed exposure and ownership rules." --evidence "Reviewed repository filters, schema behavior and current backend checks."
-node --import tsx client-app/server/graphql-chain/cli.ts accept --client --expected REVISION --decision "Preserve the reviewed selections and cache behavior." --evidence "Reviewed operations, consumers and current client/integration checks."
+node --import tsx "$STUDIO_CHAIN_CLI" accept --model Project --expected REVISION
+node --import tsx "$STUDIO_CHAIN_CLI" accept --api --expected REVISION --decision "Preserve the reviewed exposure and ownership rules." --evidence "Reviewed repository filters, schema behavior and current backend checks."
+node --import tsx "$STUDIO_CHAIN_CLI" accept --client --expected REVISION --decision "Preserve the reviewed selections and cache behavior." --evidence "Reviewed operations, consumers and current client/integration checks."
 ```
 
 Replace the example decisions with the actual reviewed intent and evidence. Passing tests
@@ -172,8 +176,16 @@ of credentials, tokens, environment values and sensitive request payloads.
 Re-read status between accept commands because each changes the revision. Model acceptance
 updates only that model after backend validation. API acceptance requires all model reviews
 current and independently validates the repository/Pothos implementation against the current
-database contract. Client acceptance additionally requires verified API/Codegen confidence
-and passing client, consumer and integration checks. A private field can leave public SDL and
+database contract. When a starter's API review is current but its Codegen proof is stale,
+open **Codegen** and run **Regenerate GraphQL** if offered. This records the exact hashes
+from the current checkout. Choose **Renew Codegen proof** to approve just that stage,
+then review the **Client** decision and its receipt diff.
+
+From the application CLI, run `npm run codegen` and `npm run contract:record -- --codegen`
+to refresh that ledger, then read `status --json` again. An explicit `accept --client`
+with the resulting revision, decision and evidence records the Codegen and client receipts
+after checking the verified API, current generated files and passing client, consumer and
+integration checks. Use `npm run contract:check` to verify the resulting chain. A private field can leave public SDL and
 generated GraphQL unchanged, but still requires model, API and client proof renewal.
 
 The GraphQL page has stage-specific draft shortcuts and **Draft full contract task**.

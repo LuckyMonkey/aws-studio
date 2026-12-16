@@ -32,7 +32,7 @@ related:
 ---
 # Source to snapshot to browser
 
-`main` in [server/index.ts](../../../client-app/server/index.ts) discovers the checkout, admits its framework release and resolves its Node/npm before it prints a snapshot (`--print`) or calls `startServer`. [server.ts](../../../client-app/server/server.ts) binds loopback (default port 4590), builds services and watches source. Installed Studio serves its compiled frontend. The source checkout uses Vite.
+`main` in [server/index.ts](../../../client-app/server/index.ts) discovers the checkout, admits its framework release and resolves its Node/npm before it prints a snapshot (`--print`) or calls `startServer`. [server.ts](../../../client-app/server/server.ts) binds loopback (default port 4590), builds services and watches source. The `aws-studio-distribution` package serves its compiled frontend. The source checkout uses Vite, including when it pins a framework archive digest.
 
 Interactive startup initializes each missing conventional CDK input file from its
 own template after binding the port and before watching or evaluating the project.

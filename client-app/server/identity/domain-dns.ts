@@ -100,15 +100,16 @@ export class DomainDnsService {
     if (this.busy) throw new EditError(409, "Wait for the current DNS operation.");
     const plan = await this.prepare(input); if (this.plans.size >= 20) this.plans.clear(); this.plans.set(plan.view.id, plan); return plan.view;
   }
-  private recordPath(id: string): string {
+  private recordPath(id: string, createDirectory = false): string {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new EditError(400, "Choose a saved DNS operation ID.");
     let directory = this.root;
     for (const segment of [".cache", "framework-studio", "domain-dns"]) { directory = path.join(directory, segment); try { if (lstatSync(directory).isSymbolicLink()) throw new EditError(422, "DNS operation storage must not traverse symbolic links."); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
-    ensurePrivateDirectory(directory); const file = path.join(directory, `${id}.json`);
+    if (createDirectory || existsSync(directory)) ensurePrivateDirectory(directory);
+    const file = path.join(directory, `${id}.json`);
     if (existsSync(file) && lstatSync(file).isSymbolicLink()) throw new EditError(422, "DNS operation receipts must be regular files.");
     return file;
   }
-  private save(receipt: DomainDnsReceipt): void { const file = this.recordPath(receipt.id); const temporary = `${file}.${randomUUID()}.tmp`; const fd = openPrivateFileSync(temporary); try { writeFileSync(fd, JSON.stringify(receipt)); fsyncSync(fd); } finally { closeSync(fd); } renameSync(temporary, file); let directory: number | undefined; try { directory = openSync(path.dirname(file), "r"); fsyncSync(directory); } catch (error) { if (process.platform !== "win32" || !["EPERM", "EACCES", "EISDIR", "EBADF", "EINVAL", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; } finally { if (directory !== undefined) closeSync(directory); } }
+  private save(receipt: DomainDnsReceipt): void { const file = this.recordPath(receipt.id, true); const temporary = `${file}.${randomUUID()}.tmp`; const fd = openPrivateFileSync(temporary); try { writeFileSync(fd, JSON.stringify(receipt)); fsyncSync(fd); } finally { closeSync(fd); } renameSync(temporary, file); let directory: number | undefined; try { directory = openSync(path.dirname(file), "r"); fsyncSync(directory); } catch (error) { if (process.platform !== "win32" || !["EPERM", "EACCES", "EISDIR", "EBADF", "EINVAL", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; } finally { if (directory !== undefined) closeSync(directory); } }
   receipt(id: string): DomainDnsReceipt {
     const file = this.recordPath(id); if (!existsSync(file)) throw new EditError(404, "No saved DNS receipt was found.");
     const result = JSON.parse(readFileSync(file, "utf8")) as DomainDnsReceipt;
@@ -117,6 +118,7 @@ export class DomainDnsService {
   }
   history(): DomainDnsReceipt[] {
     const directory = path.dirname(this.recordPath("00000000-0000-0000-0000-000000000000"));
+    if (!existsSync(directory)) return [];
     return readdirSync(directory).filter(name => /^[0-9a-f-]{36}\.json$/.test(name)).map(name => this.receipt(name.slice(0, -5))).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)).slice(0, 20);
   }
   async apply(id: string, confirmation: string): Promise<DomainDnsReceipt> {

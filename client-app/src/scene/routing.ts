@@ -37,49 +37,57 @@ export function connectionMidpoint(points: readonly Point[]): Point {
   }
   return points[0] ?? { x: 0, y: 0 };
 }
-/** One cached route per real relationship, shared by paint, packets and hit testing.
+/** One cached route per real relationship, shared by paint, flow and hit testing.
  * Independent wires that compete for one corridor are spread apart after their arcs are chosen. */
 export function routeConnections(links: readonly LayoutLink[], obstacles: readonly Obstacle[]): ConnectionRoutes {
   const wires = routeArcs(links, obstacles), moved = separateCorridors(wires, obstacles);
   const paths = wires.map(wire => ({ ...wire, points: moved.get(wire.id) ?? wire.points }));
-  trimNarrowCrests(paths, links, obstacles);
+  trimAvoidanceDetours(paths, links, obstacles, moved);
   return Object.fromEntries(paths.map((wire) => {
     const points = wire.points;
     return [wire.id, { points, length: pathLength(points) }];
   }));
 }
 
-/** A steep, almost depth-aligned wire can buy a tiny collision improvement with the
- * largest upward detour, producing a tall hairpin. Correct only those outliers after
- * routing/separation, so the correction cannot influence any other wire or the layout.
- * Keep the ordinary physical/projected lift and try only small sideways adjustments.
- * Unsafe candidates leave the original route intact. Parallel-type fans stay together. */
-function trimNarrowCrests(paths: CorridorWire[], links: readonly LayoutLink[], obstacles: readonly Obstacle[]): void {
+/** Trim outlying detours after routing and corridor separation. Keep ordinary
+ * attachment clearance and fall back to the original after any unsafe move.
+ * Parallel-type fans stay together. */
+function trimAvoidanceDetours(paths: CorridorWire[], links: readonly LayoutLink[], obstacles: readonly Obstacle[], moved: ReadonlyMap<string, readonly Point[]>): void {
   if (paths.length > CORRIDOR_LIMIT) return;
   const byId = new Map(links.map(link => [link.id, link]));
   const groups = new Map<string, number>();
   for (const path of paths) groups.set(path.group, (groups.get(path.group) ?? 0) + 1);
   for (let at = 0; at < paths.length; at++) {
     const wire = paths[at]!, a = wire.points[0]!, b = wire.points.at(-1)!;
-    const width = Math.abs(b.x - a.x), height = Math.abs(b.y - a.y);
+    if (groups.get(wire.group)! > 1) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, chord = Math.hypot(dx, dy);
+    if (!chord) continue;
+    const width = Math.abs(dx), height = Math.abs(dy);
     const crest = Math.min(a.y, b.y) - Math.min(...wire.points.map(point => point.y));
-    // Ordinary 24-unit crests, wide arcs, short spans and intentional parallel fans
-    // retain their exact samples. No resource names or relationship types are special.
-    if (groups.get(wire.group)! > 1 || height < 320 || width > height * 0.1 || crest <= Math.max(48, width)) continue;
+    const narrowCrest = height >= 320 && width <= height * 0.1 && crest > Math.max(48, width);
     const link = byId.get(wire.id)!;
-    const controlY = (a.y + b.y) / 2 - connectionLift(link.from, link.to, 0);
+    const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const ordinaryY = middle.y - connectionLift(link.from, link.to, 0);
     const midpoint = wire.points[(wire.points.length - 1) / 2]!;
-    const controlX = 2 * midpoint.x - (a.x + b.x) / 2;
+    const control = { x: 2 * midpoint.x - middle.x, y: 2 * midpoint.y - middle.y };
+    const bow = (dx * (control.y - middle.y) - dy * (control.x - middle.x)) / chord;
+    if (!narrowCrest && (!moved.has(wire.id) || Math.abs(bow) <= chord / 2)) continue;
+    // A quadratic peaks at half its control's perpendicular offset. Move that
+    // control toward the chord to keep the rendered bow within a quarter span.
+    const excess = bow - Math.sign(bow) * Math.max(0, chord / 2 - 0.5);
+    const compact = { x: control.x + excess * dy / chord, y: control.y - excess * dx / chord };
+    const controls = narrowCrest ? [0, 24, -24, 48, -48].map(shift => ({ x: control.x + shift, y: ordinaryY })) : [compact];
     const blocked = obstacles.filter(obstacle => !wire.exempt.includes(obstacle.id) && !pathHits(wire.points, obstacle.bounds));
     const crossings = (points: readonly Point[]) => paths.reduce((sum, other, index) => sum + Number(index !== at && pathsCross(points, other.points)), 0);
     const originalCrossings = crossings(wire.points);
     const focus = new Set([at]);
     const congestion = () => corridorConflicts(paths, undefined, undefined, focus).reduce((sum, conflict) => sum + conflict.length, 0);
     const originalCongestion = congestion();
-    for (const shift of [0, 24, -24, 48, -48]) {
-      const points = arcPoints(a, { x: controlX + shift, y: controlY }, b, wire.points.length - 1);
+    for (const proposal of controls) {
+      if (proposal.y > ordinaryY) continue;
+      const points = arcPoints(a, proposal, b, wire.points.length - 1);
       const nextCrest = Math.min(a.y, b.y) - Math.min(...points.map(point => point.y));
-      if (nextCrest >= crest || nextCrest > Math.max(48, width)
+      if ((narrowCrest && (nextCrest >= crest || nextCrest > Math.max(48, width)))
         || blocked.some(obstacle => pathHits(points, obstacle.bounds)) || crossings(points) > originalCrossings) continue;
       paths[at] = { ...wire, points };
       if (congestion() <= originalCongestion) break;

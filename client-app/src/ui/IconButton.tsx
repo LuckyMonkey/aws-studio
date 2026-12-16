@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from "react";
 import { cx } from "./classes";
-import type { ButtonAppearance } from "./Button";
+import { filledDisabledClasses, type ButtonAppearance } from "./Button";
 
 const sizes = {
   custom: "",
@@ -20,7 +20,7 @@ export function iconButtonClasses({
     "inline-flex shrink-0 items-center justify-center gap-2 rounded-md border p-0 font-sans text-label font-medium leading-[1.5] cursor-pointer transition-[background-color,border-color,color] duration-120 disabled:opacity-45 disabled:cursor-not-allowed [&>svg]:shrink-0",
     sizes[size],
     variant === "primary"
-      ? "border-ink bg-ink text-sheet not-disabled:hover:bg-[color-mix(in_srgb,var(--ink)_85%,var(--sheet))]"
+      ? cx("border-ink bg-ink text-sheet theme-light:shadow-filled not-disabled:hover:bg-[color-mix(in_srgb,var(--ink)_85%,var(--sheet))]", filledDisabledClasses)
       : quiet
         ? cx(
             "border-transparent bg-transparent not-disabled:hover:bg-wash",
@@ -28,7 +28,7 @@ export function iconButtonClasses({
               ? "text-graphite not-disabled:hover:text-refuse not-disabled:focus-visible:text-refuse"
               : "not-disabled:hover:text-ink",
           )
-        : "border-rule-strong bg-sheet not-disabled:hover:bg-wash not-disabled:hover:border-graphite",
+        : "border-rule-strong bg-sheet theme-light:shadow-control not-disabled:hover:bg-wash not-disabled:hover:border-graphite",
     tone === "danger" && !quiet && "text-refuse",
     className,
   );

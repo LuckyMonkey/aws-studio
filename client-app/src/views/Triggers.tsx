@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ModelResource, ModelTarget } from "../../shared/model";
@@ -273,12 +274,12 @@ export function Triggers({
                       onClick={() => draft.restoreNative(edge.id)}
                       data-variant="quiet"
                     >
-                      <RotateCcw size={13} aria-hidden />
+                      <RotateCcw size={iconSize.label} aria-hidden />
                       Restore
                     </button>
                   ) : (
                     <button
-                      className={iconButtonClasses()}
+                      className={iconButtonClasses({ variant: "quiet", tone: "danger" })}
                       aria-label={`Remove native trigger ${edge.label}`}
                       title={refused ?? `Remove from ${edge.source?.file}`}
                       aria-disabled={!!refused}
@@ -333,7 +334,7 @@ export function Triggers({
                 trailing={
                   <>
                     <button
-                      className={iconButtonClasses()}
+                      className={iconButtonClasses({ variant: "quiet" })}
                       aria-label={`Edit trigger ${binding.id}`}
                       title="Edit"
                       onClick={() => edit(binding)}
@@ -341,7 +342,7 @@ export function Triggers({
                       <Pencil size={14} aria-hidden />
                     </button>
                     <button
-                      className={iconButtonClasses()}
+                      className={iconButtonClasses({ variant: "quiet", tone: "danger" })}
                       aria-label={`Remove trigger ${binding.id}`}
                       title="Remove"
                       onClick={() =>
@@ -378,7 +379,7 @@ export function Triggers({
                   }
                   data-variant="quiet"
                 >
-                  <RotateCcw size={13} aria-hidden />
+                  <RotateCcw size={iconSize.label} aria-hidden />
                   Restore
                 </button>
               }

@@ -10,7 +10,7 @@ import type { CatalogEntrySource } from "./source/catalog";
 import { readDeclaredSchema, readLocalDatabases, withLocalDatabases } from "./database";
 import { frameworkSettingOwnership, withDeploymentInputs } from "./deployment-inputs";
 import { EMPTY_INPUT_METADATA } from "./evaluator/input-metadata";
-import { withExportStacks } from "./source/export-stacks";
+import { withSourceStacks } from "./source/export-stacks";
 import { readDescriptions } from "./descriptions";
 import { namingCapabilities, readDisplayNames } from "./naming-metadata";
 import { disposeNamingWorkers } from "./naming-service";
@@ -245,7 +245,7 @@ export class SnapshotBuilder {
     const base = !dev.stale && dev.targets.length > 0 ? dev : prod;
     // One parse of each source file serves the index and both modes' evidence.
     const sources = new SourceFiles();
-    const built = base.stale && this.latest ? this.latest.built : buildSourceIndex(this.repositoryRoot, base, sources);
+    const built = base.stale && this.latest ? this.latest.built : buildSourceIndex(this.repositoryRoot, base, sources, prod);
     const schema = readDeclaredSchema(this.repositoryRoot);
     const localDatabase = readLocalDatabases(this.repositoryRoot);
     const clientMappings = readClientMappings(this.repositoryRoot);
@@ -256,7 +256,7 @@ export class SnapshotBuilder {
     };
     const stackFiles = Object.fromEntries([...built.catalog].flatMap(([key, entry]) => entry.stack?.location ? [[`resource:${key}`, entry.stack.location.file]] : []));
     const enrich = (model: ModeModel): ModeModel => {
-      const declared = model.stale ? model : withExportStacks(withClassMembers(model, built.catalog, built.index.cdkLinks.edges), built.exportStacks);
+      const declared = model.stale ? model : withSourceStacks(withClassMembers(model, built.catalog, built.index.cdkLinks.edges), built.stackSources);
       const comparisons = Object.values(clientMappings.mappings).flatMap(mapping => [clientBindingFor(mapping, "dev"), clientBindingFor(mapping, "prod")].flatMap(binding => binding.when ? [binding.when] : []));
       const enriched = withClientEnvironment(withDeploymentInputs(this.repositoryRoot, withLocalDatabases(declared, localDatabase.services), { dev, prod }, comparisons, this.inputSetupProblems(), metadata(model.mode)), clientMappings);
       return withPermissionReadiness(withConnectionAuthorizations(withConnectionEvidence(this.repositoryRoot, enriched, built.index, built.catalog, sources)), built.index);

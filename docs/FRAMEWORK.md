@@ -266,6 +266,7 @@ shows the full example. Deployment mode separately says what the AWS graph const
 | Replay infrastructure | Yes | No |
 | Website, RDS, HTTP gateway | No | Yes |
 | Routed Lambdas, services, tasks, workflows | No; execute locally | If cloud-enabled |
+| Custom Resource Lambdas | Manual tests on the local stack | If cloud-enabled; lifecycle events are opt-in |
 | WebSocket API and its handlers | No; local-ws-dev-server runs them | Yes, for enabled route handlers |
 | Network (VPC) and database | No | RDS is constructed by the production entry point; VPCs are built lazily when a native resource or placed workload uses its declared network |
 
@@ -320,6 +321,30 @@ Studio exposes both in each function's **Resources → Settings** panel. Enablin
 a switch reveals its execution count; disabling removes that optional declaration.
 Changes use the normal source review and apply flow. AWS changes take effect on
 the next authorized deployment.
+
+### Custom Resource Lambdas
+
+Register a `customResources` section in `defineFrameworkConfig` and key each Lambda by its stable
+target ID. The conventional source directory is `compute/custom-resources/<id>`. Custom Resource
+Lambdas inherit standard Lambda settings and accept the usual deployment, resource, and IAM
+bindings. Studio's **Function → Custom Resource** creator supplies a TypeScript handler starter.
+
+The handler receives `CustomResourceEvent` from `aws-studio/config`. Switch on `operation` (`create`,
+`modify`, or `delete`), use `mode` to distinguish Development and Production, and use `operationId`
+to correlate or deduplicate side effects. The Production event includes the verified deployment name,
+account, and region under `deployment`. Throw to report a failed hook.
+
+In the Development map, **Stack Hooks** tests the selected event against every locally enabled
+Custom Resource Lambda while the local runtime is ready. The button reports per-function results.
+Production uses the per-function `productionHooks: { postCreate, postModify, preDelete }` settings,
+which each default to off. Edit these switches in the Production inspector and apply the source review.
+Keep the `customResources` section registered when removing the final hook so the next reviewed
+production deploy can clear its deployed functions and hook configuration.
+
+Studio dispatches production hooks as part of whole-deployment operations. The corresponding CLI
+flows are `deploy:resources --all` and `destroy:resources`. Create and Modify run after verified
+infrastructure completion. Delete runs before stack deletion and a failure blocks teardown. The
+operator's selected AWS principal needs `lambda:InvokeFunction` on the enabled hook functions.
 
 ## Resources, inputs, and permissions
 
@@ -969,7 +994,7 @@ In a production deployment, `database: true` on a Lambda:
 
 - places it in the private subnets (or the isolated ones it declares), in the client group
   for its selected endpoint;
-- grants it `rds-db:connect` for the selected writer's IAM login, `app_user`;
+- grants it `rds-db:connect` for its SQL login on the selected endpoint;
 - sets `PRIMARY_DATABASE_URL` (no password) and `PRIMARY_DATABASE_AUTH=iam`, from which
   `databaseConnection()` signs a 15-minute IAM token for every new connection, locally, with
   the workload's own role, over TLS verified against the RDS certificate authorities;
@@ -992,6 +1017,26 @@ uses the writer, and local readers use Compose Postgres. Configured replica fail
 the helper keeps one randomly selected replica per execution environment and never retries
 against the writer. Read-after-write consistency and transactions belong on the writer.
 See [Database](DATABASE.md#writer-and-reader-connections) for pooling and consistency details.
+
+For a fresh framework-provisioned PostgreSQL 16 or newer writer, set
+`rolePolicy: "split-v1"` in `defineDatabase` and use
+`database: { role: "migrator" }` on the cloud-only migration task. The task uses the
+direct writer with `app_user`, which creates and owns the application tables
+and migration ledger. Application workloads use `app_runtime` with connection
+and schema usage privileges, table DML in `public`, and sequence usage on
+objects that `app_user` creates. Other schemas need explicit reviewed grants.
+`runsTask` bindings and workflow steps cannot launch the operator task. The
+bootstrap refuses unrecognized role names or nonempty storage on first activation. Existing and
+retained writers require a separately reviewed role transition. Native writers
+keep their own role policy. The local Compose login remains independent, so
+local development cannot qualify deployed role separation. The operator task's
+inspection still uses read-only connections with its migration login.
+
+The reference starter uses two connections and a three-second connection wait
+per pool. Cognito post-confirmation uses one connection and a one-second wait
+because the provider's deadline also includes cold start and SQL execution.
+Choose concurrency and SQL/lock budgets for the actual workload and writer.
+This pool setting controls connection acquisition.
 
 Projects with a custom database stack can keep an explicit `resource` reference in
 `defineDatabase`. In that layout the native class and integration remain the app's
@@ -1041,15 +1086,11 @@ direct writer. This instance topology proxies writer traffic; replicas are direc
 See [AWS Proxy IAM setup](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy-iam-setup.html)
 and [Proxy limitations](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html).
 
-RDS insists on a master user with a password. The framework reads that password exactly
-once, on deploy: a custom resource in the database's stack logs in as the master and creates
-`app_user`, with `rds_iam`, no password, database `CONNECT` and `CREATE`, and the right to
-create tables in `public`. Database `CREATE` allows Prisma to create its `prisma_contract`
-tracking schema and migrations to create schemas. The login is not a superuser.
-Versioned bootstrap permissions are reapplied on redeployment. Migrations run as
-`app_user` too, so it owns every table. A release
-therefore deploys first and then migrates: `npm run db:migrate:cloud -- --profile <PROFILE>`
-runs the `db-migrate` task inside the network with `database: { connection: "direct" }`.
+RDS requires a master user. A custom resource reads the master secret when it
+creates or updates managed IAM roles. With the legacy policy, `app_user` is the
+shared workload and migration login. It can create the Prisma tracking schema
+and application tables. Select a reviewed production migration path after
+deploying the writer and task. [Production database release](PROD-DEPLOYMENT.md#database-release)
 
 ### Containers
 

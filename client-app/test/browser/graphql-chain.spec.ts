@@ -101,6 +101,37 @@ test("saved hashes keep loading and recorded approvals survive a fresh page", as
   await expect(page.getByRole("button", { name: "Draft client task", exact: true })).toBeDisabled();
 });
 
+for (const width of [320, 390, 2560]) test(`cold contract hashes settle without moving the Explorer at ${width}px`, async ({ page, studio }) => {
+  await page.setViewportSize({ width, height: width < 400 ? 844 : 1440 });
+  const seed = graphqlChainFixture();
+  const diagnostics = [{ code: "INSPECTION_STALE", message: "No current contract check. Choose Check again to inspect saved source." }];
+  const codegen = seed.links.find(link => link.id === "pothos-generated")!;
+  const chain = withChainLink(seed, { ...codegen, state: { status: "unknown", diagnostics } });
+  const hashes = ["1", "2", "3", "4"].map(digit => digit.repeat(64));
+  let ready = false;
+  studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: {
+    ...chain, inspection: { status: "stale" }, fingerprints: ready ? "ready" : "checking",
+    nodes: chain.nodes.map((node, index) => ({ ...node,
+      fingerprint: ready ? { status: "available", value: hashes[index] } : { status: "unavailable", diagnostics: [] },
+      reviewedAgainst: index === 1 ? "9".repeat(64) : hashes[index - 1] ?? null,
+      recordedOutput: hashes[index],
+    })),
+  } }));
+  await studio.goto("/graphql/explorer");
+  const token = page.getByLabel("Cognito ID token", { exact: true });
+  await expect(token).toBeVisible();
+  const gate = page.getByRole("button", { name: "Codegen: Reading hashes…", exact: true });
+  await expect(gate).toBeVisible();
+  const gateBefore = await gate.boundingBox();
+  const before = await token.boundingBox();
+  expect(before).not.toBeNull();
+  ready = true;
+  const settledGate = page.getByRole("button", { name: "Codegen: Waiting for upstream", exact: true });
+  await expect(settledGate).toBeVisible();
+  expect(await token.boundingBox()).toEqual(before);
+  if (width < 400) expect(await settledGate.boundingBox()).toEqual(gateBefore);
+});
+
 test("the rail stays in sync to the left of a changed handoff and waits to its right", async ({ page, studio }) => {
   const chain = graphqlChainFixture();
   const saved = ["a", "b", "c", "d"].map(letter => letter.repeat(64));

@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
@@ -11,7 +12,7 @@ import { CONTRACT_STAGES, contractLinkForStage, contractStageForLink, nextContra
 import { openCodingTask, prepareCodingTask } from "../coding-task-navigation";
 import { useCodingTasks } from "../agent-tasks";
 import { api } from "../api";
-import { ledgerStatus, stageStatus, type ChainAvailability } from "../graphql-chain";
+import { codegenProofRecovery, ledgerStatus, stageStatus, type ChainAvailability } from "../graphql-chain";
 import { ApiError } from "../http";
 import { AppWindow, CircleHelp, Compass, FileCode2, History, PenLine, RefreshCw } from "lucide-react";
 import { useStudio } from "../studio";
@@ -19,7 +20,7 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { iconButtonClasses } from "../ui/IconButton";
 import { Notice, workspaceToolbarClasses } from "../ui/Surface";
-import { documentSupportClasses, pageWidthClasses } from "./DocumentUI";
+import { DocumentCard, documentCardTitleClasses, pageWidthClasses } from "./DocumentUI";
 import { RetryNotice } from "./RetryNotice";
 import { workbenchEmptyClasses, workbenchPageClasses } from "./WorkbenchUI";
 import { GraphQLChainBand } from "./graphql/GraphQLChainBand";
@@ -112,6 +113,12 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const checkingEvidence = readOutdated || chain.data?.inspection?.status === "checking";
   const readingHashes = !chain.error && (chain.isPending || chain.data?.fingerprints === "checking");
   const checkingChain = readingHashes || checkingEvidence;
+  const loadingChain = chain.isPending && !chain.isFetched;
+  const taskHistoryUnavailable = Boolean(coding.listError);
+  const chainStatus = chain.data?.inspection?.status === "checking"
+    ? chain.data.inspection.message ?? "Checking the contract chain in the background…"
+    : readingHashes && !loadingChain ? "Reading saved contract hashes…"
+    : taskHistoryUnavailable ? "Task history is unavailable." : undefined;
   useEffect(() => {
     if (previousRevision.current !== snapshotRevision) { previousRevision.current = snapshotRevision; setReadOutdated(true); void refetch(); void workspace.refetch(); }
   }, [snapshotRevision, refetch, workspace.refetch]);
@@ -123,7 +130,8 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const [review, setReview] = useState<ReviewPlan>();
   const [decisionReview, setDecisionReview] = useState<{ readonly scope: Exclude<ReviewScope, { readonly kind: "model" }>; readonly expectedRevision: string }>();
   const [pending, setPending] = useState<"idle" | "reviewing" | "recording">("idle");
-  const [regenerating, setRegenerating] = useState(false);
+  const [codegenWork, setCodegenWork] = useState<"regenerate" | "renew">();
+  const regenerating = codegenWork !== undefined;
   const regenerationRunning = useRef(false);
   const [problem, setProblem] = useState<string>();
   const [recorded, setRecorded] = useState<string>();
@@ -173,10 +181,13 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const selectedStage = link ? contractStageForLink(link.id) : undefined;
   const standing = selectedStage ? statusForStage(selectedStage) : undefined;
   const nextStage = chain.data && !chain.error ? nextContractStage(chain.data) : null;
+  const recovery = savedSourceCurrent && !chain.error ? codegenProofRecovery(chain.data) : undefined;
+  const codegenLabel = codegenWork === "renew" ? "Renewing Codegen proof…" : codegenWork === "regenerate" ? "Regenerating GraphQL…" : recovery === "renew" ? "Renew Codegen proof" : "Regenerate GraphQL";
   const actionDisabled = (stage: ContractStage | "full") => {
     if (pending !== "idle") return true;
-    if (stage === "full") return CONTRACT_STAGES.every(item => statusForStage(item).shape === "passed");
+    if (stage === "full") return chain.isPending || readingHashes || CONTRACT_STAGES.every(item => statusForStage(item).shape === "passed");
     const status = statusForStage(stage);
+    if (stage === "codegen" && recovery) return checkingChain || regenerating || checking;
     return status.shape === "passed" || stage === "codegen" && (checkingChain || regenerating || status.label === "Waiting for upstream");
   };
   const draftContractTask = (stage: ContractStage | "full") => {
@@ -184,18 +195,26 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
     try { prepareCodingTask(repositoryRoot, { id: crypto.randomUUID(), prompt: graphQLCodingDrafts[stage].prompt }); }
     catch (error) { setProblem(error instanceof Error ? error.message : "The coding draft could not be opened."); }
   };
-  const regenerateGraphQL = async () => {
+  const runCodegenAction = async () => {
     if (regenerationRunning.current || actionDisabled("codegen")) return;
     regenerationRunning.current = true;
-    setRegenerating(true); setProblem(undefined); setRecorded(undefined);
+    setCodegenWork(recovery ?? "regenerate"); setProblem(undefined); setRecorded(undefined);
     try {
-      const result = await api.command("graphql:regenerate", true);
-      if (result.exitCode !== 0) throw new Error(`GraphQL regeneration stopped. ${result.output.trim().slice(-4000)}`);
-      setRecorded("GraphQL outputs regenerated.");
-      void chain.refetch(); void workspace.refetch();
+      if (recovery === "renew" && chain.data) {
+        const result = await graphqlChainApi.renew({ expectedRevision: chain.data.revision, stage: "codegen", run: "stage", onlySelectedStage: true });
+        if (result.status === "recorded") setRecorded(result.message);
+        else setProblem("Codegen proof needs remediation. Check the current schema, documents and generated files before trying again.");
+      } else {
+        const result = await api.command("graphql:regenerate", true);
+        if (result.exitCode !== 0) throw new Error(`GraphQL regeneration stopped. ${result.output.trim().slice(-4000)}`);
+        setRecorded("GraphQL outputs regenerated.");
+        void workspace.refetch();
+      }
+      setReadOutdated(true); readMode.current = "fresh"; await chain.refetch(); setReadOutdated(false);
     } catch (error) {
-      setProblem(error instanceof ApiError && error.status === 404 ? "Restart Studio to use GraphQL regeneration." : error instanceof Error ? error.message : "GraphQL regeneration failed.");
-    } finally { regenerationRunning.current = false; setRegenerating(false); }
+      setProblem(error instanceof ApiError && error.status === 404 ? "Restart Studio to use this GraphQL action." : error instanceof Error ? error.message : "The Codegen action failed.");
+      if (error instanceof ApiError && error.status === 409) { setReadOutdated(true); readMode.current = "fresh"; await chain.refetch(); setReadOutdated(false); }
+    } finally { regenerationRunning.current = false; setCodegenWork(undefined); }
   };
   const contractTasks = coding.list.data?.tasks.filter(task => task.contract && task.status !== "rejected") ?? [];
   const contractTask = contractTasks.find(task => codingTaskActive(task) || task.contract?.approval?.status === "checking") ?? contractTasks[0];
@@ -205,7 +224,7 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
       <div data-ui="workspace-toolbar graphql-navigation" className={cx(workspaceToolbarClasses, "flex flex-none items-center justify-between gap-2")}>
         <NavigationStrip className="min-w-0 flex-1" label="GraphQL sections" activeKey={activeSection}>
           {sections.map(item => <a key={item.id} href={`/graphql/${item.id}`} className={navigationItemClasses} aria-current={activeSection === item.id ? "page" : undefined} onClick={event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); changeSection(item.id); } }}>
-            <item.icon size={15} aria-hidden />
+            <item.icon size={iconSize.label} aria-hidden />
             {item.label}
           </a>)}
         </NavigationStrip>
@@ -215,11 +234,10 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
       </div>
       {help ? <GraphQLHelp onClose={() => setHelp(false)} /> : null}
       <div ref={scrollRegion} data-ui="graphql-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
-        <GraphQLChainBand chain={chain.data} selected={selectedId} focused={sectionLinks[activeSection]} availability={availability} checking={checkingEvidence} retained={!readOutdated} onSelect={id => { const target = linkSections[id]; if (target !== activeSection) changeSection(target); else setSelected(selectedId === id ? null : id); }}
+        <GraphQLChainBand chain={chain.data} selected={selectedId} focused={sectionLinks[activeSection]} availability={availability} status={chainStatus} checking={checkingEvidence} retained={!readOutdated} onSelect={id => { const target = linkSections[id]; if (target !== activeSection) changeSection(target); else setSelected(selectedId === id ? null : id); }}
           actions={<>
             <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled("full")} onClick={() => draftContractTask("full")}><PenLine size={14} aria-hidden />{graphQLCodingDrafts.full.label}</Button>
-            {/* Polling retries in the background; staying enabled keeps the toolbar from blinking with each attempt. */}
-            {coding.listError ? <Button type="button" variant="quiet" onClick={coding.retry}><History size={14} aria-hidden />Retry task history</Button> : null}
+            <Button type="button" variant="quiet" className={taskHistoryUnavailable ? undefined : "invisible"} disabled={!taskHistoryUnavailable} onClick={coding.retry}><History size={14} aria-hidden />Retry task history</Button>
             <Button ref={refreshButton} type="button" variant="quiet" disabled={checkingChain || regenerating || pending !== "idle"} aria-busy={checkingChain} onClick={check}><RefreshCw size={14} aria-hidden className={checkingChain ? "motion-safe:animate-spin" : undefined} />
               {/* Both labels share one cell so the button keeps the wider width: a background check never re-wraps the header. */}
               <span className="grid">
@@ -230,21 +248,28 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
           </>} />
         <div id="graphql-chain-detail" role="region" aria-label="Contract chain detail">
           <div data-ui="graphql-page" className={cx(pageWidthClasses, workbenchPageClasses, "pb-6")}>
-            {chain.data?.inspection?.status === "checking" ? <p role="status" className={documentSupportClasses}>{chain.data.inspection.message ?? "Checking the contract chain in the background…"}</p> : null}
-            {readingHashes ? <p role="status" className={documentSupportClasses}>{chain.isPending ? "Checking contract chain…" : "Reading saved contract hashes…"}</p> : null}
+            {loadingChain ? <DocumentCard aria-busy="true">
+              <p role="status" className={documentCardTitleClasses}>Checking contract chain…</p>
+              <div aria-hidden="true" className="grid gap-3">
+                <span className="h-8 w-28 rounded-md bg-wash" />
+                <span className="h-4 w-20 rounded-sm bg-wash" />
+                <span className="h-5 max-w-prose rounded-sm bg-wash vp-560:h-16" />
+                <span className="h-8 rounded-sm bg-wash" />
+              </div>
+            </DocumentCard> : null}
             {!chain.error && chain.data?.fingerprints === "failed" ? <Notice role="alert">Saved contract hashes are unavailable. Use Check again to retry.</Notice> : null}
             {chain.error ? <RetryNotice message={restart ? "Restart Studio, then reload this page to use the contract chain." : <>Couldn’t read the contract chain. {chain.error.message}</>} retryLabel="Try again" retrying={chain.isFetching} onRetry={check} /> : null}
             {problem && !review && !decisionReview ? <Notice role="alert" className="whitespace-pre-wrap">{problem}</Notice> : null}
             {recorded ? <Notice role="status" tone="success">{recorded}</Notice> : null}
             {/* The open gate's stem lands on the review it opens, so that review is the first card under the chain. */}
-            {!chain.error && link && selectedStage ? <GraphQLChainDetails link={link} standing={standing} verification={chain.data?.verification} proof={chain.data?.proof} proofCurrent={savedSourceCurrent} retained={!readOutdated} onAcknowledge={scope => { void acknowledge(scope); }} pending={pending === "idle" && (checking || regenerating) ? "checking" : pending} onDraft={draftContractTask} onRegenerate={() => void regenerateGraphQL()} regenerating={regenerating} actionDisabled={actionDisabled(selectedStage)} /> : null}
-            <GraphQLContractWorkflow stage={nextStage} task={contractTask} taskCurrent={!coding.listError} sourceCurrent={!!chain.data && !chain.error && savedSourceCurrent} checking={regenerating || (nextStage !== null && actionDisabled(nextStage))} onStart={draftContractTask} onRegenerate={() => void regenerateGraphQL()} onOpen={task => openCodingTask(repositoryRoot, task)} />
+            {!chain.error && link && selectedStage ? <GraphQLChainDetails link={link} standing={standing} verification={chain.data?.verification} proof={chain.data?.proof} proofCurrent={savedSourceCurrent} retained={!readOutdated} onAcknowledge={scope => { void acknowledge(scope); }} pending={pending === "idle" && (checking || regenerating) ? "checking" : pending} onDraft={draftContractTask} onRegenerate={() => void runCodegenAction()} codegenLabel={codegenLabel} regenerating={regenerating} actionDisabled={actionDisabled(selectedStage)} /> : null}
+            <GraphQLContractWorkflow stage={nextStage} task={contractTask} taskCurrent={!coding.listError} sourceCurrent={!!chain.data && !chain.error && savedSourceCurrent} checking={regenerating || (nextStage !== null && actionDisabled(nextStage))} onStart={draftContractTask} onRegenerate={() => void runCodegenAction()} codegenLabel={codegenLabel} onOpen={task => openCodingTask(repositoryRoot, task)} />
             {chain.data?.history ? <GraphQLChainHistory history={chain.data.history} /> : null}
-            {workspace.isPending ? <p role="status" className={workbenchEmptyClasses}>Reading GraphQL source…</p> : workspace.error ? <RetryNotice message={<>Couldn’t read GraphQL source. {workspace.error.message}</>} retryLabel="Retry source read" retrying={workspace.isFetching} onRetry={() => { void workspace.refetch(); }} /> : workspace.data ? <>
+            {!loadingChain && (workspace.isPending ? <p role="status" className={workbenchEmptyClasses}>Reading GraphQL source…</p> : workspace.error ? <RetryNotice message={<>Couldn’t read GraphQL source. {workspace.error.message}</>} retryLabel="Retry source read" retrying={workspace.isFetching} onRetry={() => { void workspace.refetch(); }} /> : workspace.data ? <>
               <div hidden={activeSection !== "schema"} inert={activeSection !== "schema"}><GraphQLSchema schema={workspace.data.schema} /></div>
               <div hidden={activeSection !== "explorer"} inert={activeSection !== "explorer"}><GraphQLExplorer client={workspace.data.client} repositoryRoot={repositoryRoot} visible={activeSection === "explorer"} prepared={prepared} /></div>
               <div hidden={activeSection !== "client"} inert={activeSection !== "client"}><GraphQLClient client={workspace.data.client} repositoryRoot={repositoryRoot} onExplore={explore} /></div>
-            </> : null}
+            </> : null)}
           </div>
         </div>
       </div>

@@ -130,7 +130,7 @@ for (const width of [1440, 390]) {
     await expect(details).toBeHidden();
     await expect(page.getByRole("textbox", { name: "Prisma schema source" })).toBeFocused();
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("sentMessages");
-    await expect(page.getByRole("button", { name: "Review source changes", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Review changes to source", exact: true })).toBeDisabled();
     expect(studio.requests.filter(request => /\/(save|install|execute|apply)$/.test(request.path))).toEqual([]);
   });
 }

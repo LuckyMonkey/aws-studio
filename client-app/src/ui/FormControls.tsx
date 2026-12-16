@@ -13,7 +13,7 @@ const sizes = {
 } as const;
 // Native controls inherit context typography and color, matching the existing document/inspector rhythm.
 const control =
-  "min-w-0 max-w-full rounded-md border border-field-rule bg-field px-3 py-1 transition-[border-color,background-color] duration-120 placeholder:text-faint placeholder:opacity-100 enabled:hover:not-focus:border-graphite disabled:opacity-55 disabled:cursor-not-allowed aria-invalid:border-refuse";
+  "min-w-0 max-w-full rounded-md border border-field-rule bg-field theme-light:shadow-field px-3 py-1 transition-[border-color,background-color] duration-120 placeholder:text-faint placeholder:opacity-100 enabled:hover:not-focus:border-graphite disabled:opacity-55 disabled:cursor-not-allowed aria-invalid:border-refuse";
 export function inputClasses({
   controlSize = "regular",
   className,

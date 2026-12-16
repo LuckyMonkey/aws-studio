@@ -34,10 +34,15 @@ export const DEPLOYMENT_BADGES = {
   off: { label: "Off", description: "Not enabled in development or production", dark: { color: "#9aa3b0", background: "#282d35" }, light: { color: "#59626e", background: "#e6e8eb" }, paths: ["M8 5v14", "M16 5v14"] },
 } as const;
 
-/** A badge's colours as CSS that follows Studio's theme. */
-export function deploymentBadgeCss(kind: DeploymentBadgeKind): { readonly color: string; readonly background: string } {
+/**
+ * A badge's colours as CSS that follows Studio's theme. A pill's dot is a signal: in light it takes the
+ * environment's signal colour (`--dev-signal`, `--prod-signal`), lighter than the badge's text, which would
+ * make a dark bead; in dark it stays the badge's own colour.
+ */
+export function deploymentBadgeCss(kind: DeploymentBadgeKind): { readonly color: string; readonly background: string; readonly dot: string } {
   const { dark, light } = DEPLOYMENT_BADGES[kind];
-  return { color: `light-dark(${light.color}, ${dark.color})`, background: `light-dark(${light.background}, ${dark.background})` };
+  const color = `light-dark(${light.color}, ${dark.color})`;
+  return { color, background: `light-dark(${light.background}, ${dark.background})`, dot: kind === "off" ? color : `light-dark(var(--${kind}-signal), ${dark.color})` };
 }
 
 /** Friendly labels; edit intents still carry the framework's original tokens. */

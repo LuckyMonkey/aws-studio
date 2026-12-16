@@ -59,7 +59,7 @@ export function preflight(
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === "error");
   const predicted = ok ? request.target.startsWith("defaults:")
     ? projectDefaults(patched, targets, DEFAULT_FIELDS).fields[request.target]?.find((fact) => fact.field === request.field)
-    : target ? fieldFacts(patched, target).find((fact) => fact.field === request.field) : undefined : undefined;
+    : target ? fieldFacts(patched, target, options.mode).find((fact) => fact.field === request.field) : undefined : undefined;
   return {
     mode: options.mode,
     ok,

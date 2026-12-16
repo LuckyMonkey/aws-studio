@@ -46,10 +46,37 @@ repository gates above.
 
 For a single test command run from the repository root, preserve workspace conditions (`--conditions=development --import tsx`). When failures appear in a changing checkout, report the actual failure and working-tree context; don't restore unrelated source to make verification pass.
 
+## Verify first launch
+
+Run `npm run studio` in a terminal without a selected project. The [picker](../../../client-app/server/starter-picker.ts) reads the current public catalog and materializes the selected directory from that same commit. The distribution fallback and noninteractive creation use the packaged starter. For source fallback, provide the pinned local catalog. Test both with a new sibling folder.
+
+Open a clean clone with `--project`. The [project installer](../../../client-app/server/project-install.ts) checks the lock, archive, protocol and runtime before launching npm. Verify that reopening skips installation, an interrupted upgrade takes precedence and a partial dependency tree is preserved. A project selected implicitly cannot trigger first install.
+
 ## Qualify Studio and framework releases
 
-Set Studio's version in the root `package.json`. From the Studio checkout,
-`npm version patch --no-git-tag-version` updates the version and lockfile together.
+Studio's framework upgrade review verifies the candidate installation, source
+preflight, and the Contract Chain. It reports production stateful impact as
+unverified. Compare the exact production target in disposable, independently
+installed copies of the before and after revisions. Use the same version of the
+identity tool in both copies, the target's selected deployment inputs and cached
+lookup context, and the same assembly location relative to each app root.
+
+```sh
+npm run infrastructure:identity -- capture --deployment <name> --out <before-or-after.json>
+npm run infrastructure:identity -- compare <before.json> <after.json> --stateful
+```
+
+Repeat with `--bundling` on both captures to compare built assets. For an older
+framework that predates named capture, invoke the current tool's
+`cli/infrastructure-identity.ts` with the project Node and `--import tsx` from
+the older app root. The synth still runs that app's own CDK entry point and
+installed release. The count-only stateful report checks target and bundling
+agreement for named captures and groups identity, property, and asset changes.
+Keep raw captures and assemblies private. CloudFormation replacement and
+deployed state still require the separately reviewed deployment change set.
+
+Publish the exact framework archive selected by the starter lock and verify both the interactive server and snapshot mode.
+The Studio identity lives in the root `package.json` and its lockfile.
 The packer reads that version and records it in the installed package. Set the
 bundled framework version and host runtime in `scripts/studio-release.json`.
 When changing a managed Node pin, update `scripts/studio-node-archives.json` using
@@ -61,12 +88,11 @@ Retain the exact framework archive when releasing a Studio-only change.
 `npm run pack:studio -- <destination> <retained-framework-archive>` packages that
 artifact in the new Studio distribution. [Independent release decision](../architecture/decisions.md#adr-010--evolve-studio-and-projects-independently)
 
-| Release | Studio toolchain | Reference application toolchain |
+| Historical packer and fixture pins | Studio toolchain | Reference application toolchain |
 | --- | --- | --- |
 | Studio 1.0.0 with Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
 
-Framework 1.0.0 requires Studio 1.0.0 or newer and supports the
-`http-get-with-head` capability. Qualify an actual artifact on each intended
+Use the archive integrity to distinguish the public 1.0.0 build from earlier internal fixtures. Qualify an actual artifact on each intended
 native host and runtime pair before advertising support. A source workspace
 verification and a packaged native-host smoke establish different results.
 
@@ -84,7 +110,7 @@ On Windows set `$env:npm_config_cache`, use the corresponding `node.exe` paths
 and run in an unelevated terminal with a user-owned NTFS directory. The smoke
 installs Studio and a new app offline, records toolchain paths and versions,
 verifies the embedded framework pin, and compares protected file digests before
-and after reopening Development and Production. Keep its `evidence.jsonl`
+and after loading Development and Production snapshots with `--print`. Also start the installed interactive server and open the app in a browser. Snapshot mode alone skips interactive server startup. Keep its `evidence.jsonl`
 with the archive SHA-256 digests and the exact starter commit. Record native or
 emulated execution explicitly.
 
@@ -105,7 +131,7 @@ Studio installation on Node 26 with a separate Studio and framework version,
 and an embedded starter pinned to the historical framework. Use this fixture
 for testing an eligible lockfile change, reviewed dependency activation,
 compatible reopen, minimum Studio refusal and rollback to the saved version.
-Use the single-release smoke above for the public 1.0.0 baseline.
+Keep this fixture as historical compatibility evidence.
 
 When the two fixture distributions and recorded digests are available, run:
 

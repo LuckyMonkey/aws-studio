@@ -179,10 +179,18 @@ above the declaration, and field badges appear inline. A role value's own settin
 enum's widest value. Put the caret inside a rule's source, or directly after its badge
 (End on its line), to show and edit the authored text; moving away folds it again. Switch to
 **Comments** to edit the highlighted authorization syntax directly. Click a badge or
-press Ctrl/Cmd+. in **Interactive** to open an access popup. Put the caret at the end
-of an eligible declaration without a trailing comment. **+ Access** appears once the
-draft passes validation. **Configure access** applies a validated edit to the draft.
-Source links open the underlying rule for editing.
+press Ctrl/Cmd+. in **Interactive** to open an access popup. It opens beside the
+badge or caret. On short screens, scroll inside the popup to reach more details.
+Existing rules show their effect first. Choose **Configure access** to edit and
+**Apply to draft** to stage a validated rule. The result shows the applied rule and
+offers **Undo** inside the popup while that draft is current. Undo and Redo use the
+shared editor history. If the target has one authored rule, **Add a rule** opens
+the **New rule** form and **Edit existing rule** returns to the existing rule. For targets
+with multiple rules, choose from the **Rule** list. Choose **Remove rule**, then
+**Remove from draft** to stage a removal, or **Keep rule** to return to editing.
+Put the caret at the end of an eligible
+declaration without a trailing comment to reach **+ Access** after the draft passes
+validation. Source links open the underlying rule for editing.
 
 Click **Role permissions** beside a role enum to open its popup, or enable **Inline matrix**
 on its declaration to replace the stacked permission badges with the table. Inline, the
@@ -190,10 +198,26 @@ table is those rows' rendered form: one code line per permission, in the rows' r
 with the source's exact role names; it scrolls inside its block on narrow panes. Each
 enum-level row, ability or CRUD action, links to its holder list. Toggling a cell stages an undoable edit to one role.
 Clearing its last holder leaves the permission in the draft as `[]`. Faint checks show
-grants inherited through role inclusions. **Jump to** keeps the caret on the declaration
+grants inherited through role inclusions.
+
+Both presentations mark what changed since the last saved schema. Toggles and hand edits
+count alike. Added access is a green ✓ or ↳ in a box. Removed access keeps the lost ✓ or ↳
+in red with a diagonal through its box. A solid border is the cell whose own grant changed.
+A dashed border is a cell that changed through a role it includes. A dotted neutral border is
+the same access now held directly or through a role. Each changed cell's name states the change, for
+example "MANAGER delete: removed since saved, was a direct grant". A saved row whose last grant
+is removed stays in place with its name struck, so the grant can be toggled back. A new row or role shows a
+green "+" before its name. A role deleted from the enum is named in a note with what it held,
+and an enum that is new since saved shows one note and no marks. The **Since saved** legend
+appears only while a cell is marked. Marks clear when the draft returns to the saved bytes.
+With no saved schema, or one that does not parse, the matrix shows no marks. Marks are not
+shown on the stacked badges while **Inline matrix** is off. **Jump to** keeps the caret on the declaration
 and scrolls its leading comments and rules into view. A field's read and write details link to its individual directive
 or the shared model-level `fields(…)` rule. GraphQL table registrations appear at the model
-level when the saved inventory and generated schema agree.
+level when the saved inventory and generated schema agree. Studio recognizes the starter's
+`builder.objectRef(...).implement({ access: { model } })` with literal type and model names
+and the older `tableObject` registration. The inspector reports the registered type.
+Verify request-time enforcement through the bound application API.
 
 **Preview with sample data** uses the authorization engine and synthesized rows to explain
 policy decisions. The diagram shows relationships and access edges from the compiled policy.
@@ -259,6 +283,8 @@ No task starts merely from selecting a target, refreshing or preparing its desti
 The declaration mode selects the visible local or production context. Every execution
 review still names its exact destination; switching modes invalidates pending reviews
 and never starts or retargets a task.
+
+The production settings preview and draft checks use the Studio installation's resolver. The project evaluator supplies serialized declarations. Studio reads the input files and draft values in its own process. Verify effective settings against the selected deployment's synthesis and plan. Require the app capability, reviewed CLI and writer-bound task before using the production examples. [Preview boundary](../../client-app/server/database-settings-preview.ts) · [Production DB prerequisites](../PROD-DEPLOYMENT.md#database-release)
 
 ## History and migration planning
 
@@ -397,7 +423,11 @@ so target resolution, operation history and Compose cannot escape its own fixtur
 This is real local service/driver evidence. Browser acceptance, application recovery,
 RDS IAM/networking, CloudFormation import and snapshot restoration remain separate.
 
-Production inspection reads metadata, marker and ledger through a session forced read-only;
+Production inspection first confirms the deployed task's direct writer against
+RDS metadata. The exact database name and immutable writer resource ID are bound
+to review and apply, including when the same writer is reached after failover.
+Older deployed tasks without the writer-identity capability receive an update
+diagnostic before launch. Production inspection reads metadata, marker and ledger through a session forced read-only;
 it returns canonical pending packages, SQL and executable source in bounded, correlated
 CloudWatch envelope chunks. Review binds the image's authored config/migration inputs,
 full marker-map and ledger identities, SQL, account, region and exact task definition.

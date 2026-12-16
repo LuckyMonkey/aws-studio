@@ -64,6 +64,7 @@ test("chain HTTP routes guard exact-source review, apply and guided receipt rene
       method: "POST", headers, body: JSON.stringify({ expectedRevision, stage: "api", run: "stage", ...overrides }),
     });
     assert.equal((await renewal(chain.revision, { decisions: fixtureDecisionsFor({ kind: "api" }) })).status, 400);
+    assert.equal((await renewal(chain.revision, { run: "sequential", onlySelectedStage: true })).status, 400);
     assert.equal((await renewal("a".repeat(64))).status, 409);
     assert.equal((await (await renewal(chain.revision)).json()).status, "remediation-required");
     assert.equal(recordContents(root), null);
@@ -105,6 +106,19 @@ test("chain HTTP routes guard exact-source review, apply and guided receipt rene
     assert.equal(contractGateExitCode(await service.load()), 0, "unchanged downstream stages remain approved with the renewed predecessor");
     assert.equal(evaluations, checkedEvaluations, "a warmed renewal reuses the current independent check");
 
+    put("packages/database/src/generated/contract.d.ts", "export interface Contract { changedAgain: true }\n");
+    const next = await service.load();
+    const beforeScoped = JSON.parse(recordContents(root)!);
+    const apiOnly = await renewal(next.revision, { onlySelectedStage: true });
+    assert.equal((await apiOnly.json()).status, "recorded");
+    assert.deepEqual(JSON.parse(recordContents(root)!).proofs.client, beforeScoped.proofs.client);
+    assert.deepEqual(JSON.parse(recordContents(root)!).proofs.codegen, beforeScoped.proofs.codegen);
+    const afterApi = await service.load();
+    assert.equal((await renewal(next.revision, { stage: "codegen", onlySelectedStage: true })).status, 409);
+    const codegenOnly = await renewal(afterApi.revision, { stage: "codegen", onlySelectedStage: true });
+    assert.equal((await codegenOnly.json()).message, "Codegen approval recorded.");
+    assert.deepEqual(JSON.parse(recordContents(root)!).proofs.client, beforeScoped.proofs.client);
+    assert.deepEqual((await service.load()).proof.stages.map(view => view.status), ["verified", "verified", "verified", "stale"]);
     const renewedRecord = recordContents(root);
     put(apiFile, "export const ownerCheck = false;\n");
     const changed = await service.load();

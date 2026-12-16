@@ -94,8 +94,8 @@ function EnvironmentLabel({ mode, className }: { readonly mode: Mode; readonly c
   return (
     <span
       className={cx(
-        "inline-flex items-center gap-[5px] text-meta font-semibold leading-[1.5] before:size-1.5 before:flex-none before:rounded-full before:bg-current before:content-['']",
-        mode === "dev" ? "text-dev" : "text-prod",
+        "inline-flex items-center gap-[5px] text-meta font-semibold leading-[1.5] before:size-1.5 before:flex-none before:rounded-full before:content-['']",
+        mode === "dev" ? "text-dev before:bg-dev-signal" : "text-prod before:bg-prod-signal",
         className,
       )}
       data-environment={mode}

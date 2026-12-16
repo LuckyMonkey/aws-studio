@@ -12,13 +12,14 @@ import { lineAndColumn, literalKey, unwrap } from "./syntax";
 import { triggerFacts } from "./trigger-facts";
 import { readStatefulSource, STATEFUL_SOURCE_FILE } from "../stateful-source";
 import { descriptorFactory } from "./factories";
-import { matchesExportStack, type ExportStackSource } from "./export-stacks";
+import { matchesStackSource, stackSourceId, type StackSource } from "./export-stacks";
+import type { ConstructorSites } from "./stack-usage";
 
-interface Discovery { readonly catalog: ReadonlyMap<string, CatalogEntrySource>; readonly exportStacks: readonly ExportStackSource[]; readonly capabilities: readonly TriggerCapability[]; readonly permissionCapabilities: readonly PermissionCapability[]; readonly files: Readonly<Record<string, string>> }
+interface Discovery { readonly catalog: ReadonlyMap<string, CatalogEntrySource>; readonly stackSources: readonly StackSource[]; readonly capabilities: readonly TriggerCapability[]; readonly permissionCapabilities: readonly PermissionCapability[]; readonly files: Readonly<Record<string, string>> }
 // Only serializable type/source facts are retained. No program, excerpts or evaluated resource values.
 const cache = new Map<string, { key: string; result: Discovery }>();
 
-export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, CatalogEntrySource>, adapters: readonly TriggerAdapterMetadata[], exportStacks: readonly ExportStackSource[] = []): Discovery {
+export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, CatalogEntrySource>, adapters: readonly TriggerAdapterMetadata[], exportStacks: readonly StackSource[] = [], constructorSites?: ConstructorSites): Discovery {
   const fileNames = [...new Set([
     ...[...catalog.values()].map((entry) => path.join(root, entry.value.file)),
     ...typeScriptFiles(path.join(root, "cdk-app/lib")), ...typeScriptFiles(path.join(root, "cdk-app/bin")),
@@ -27,7 +28,7 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
     path.join(root, STATEFUL_SOURCE_FILE),
   ])].filter(existsSync).sort();
   const hashes = Object.fromEntries(fileNames.map((file) => [path.relative(root, file).replaceAll("\\", "/"), sha256(readFileSync(file, "utf8"))]));
-  const key = sha256(JSON.stringify([hashes, adapters, [...catalog].map(([id, entry]) => [id, entry.value]), exportStacks]));
+  const key = sha256(JSON.stringify([hashes, adapters, [...catalog].map(([id, entry]) => [id, entry.value]), exportStacks, [...(constructorSites?.constructors ?? [])]]));
   const previous = cache.get(root);
   if (previous?.key === key) return previous.result;
   // Trigger source is authored for both graphs. The canonical application's
@@ -190,7 +191,20 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
     return ts.isCallExpression(value) && ts.isPropertyAccessExpression(value.expression) && value.expression.name.text === "fromUserPoolId" && value.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword && !!value.arguments[2] && accessPath(value.arguments[2])?.join(".") === `${parameter.text}.reference.userPoolId` && !!signature?.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/aws-cdk-lib/");
   };
   const resultCatalog = new Map(catalog);
-  const resultStacks = new Map(exportStacks.map(stack => [stack.className, stack]));
+  const resultStacks = new Map(exportStacks.map(stack => [stackSourceId(stack), stack]));
+  const exportedClasses = new Set(exportStacks.map(stack => `${stack.location.file}#${stack.className}`));
+  const nativeStacks: StackSource[] = [];
+  for (const file of program.getSourceFiles()) {
+    const relative = path.relative(root, file.fileName).replaceAll("\\", "/");
+    if (!/^cdk-app\/(?:lib|bin)\//.test(relative) || file.isDeclarationFile) continue;
+    for (const declaration of file.statements) {
+      if (!ts.isClassDeclaration(declaration) || !declaration.name) continue;
+      const className = declaration.name.text;
+      const sites = constructorSites?.constructors.get(`${path.resolve(file.fileName)}#${className}`);
+      if (!sites?.length || exportedClasses.has(`${relative}#${className}`)) continue;
+      nativeStacks.push({ className, location: locate(declaration.name), usage: { status: "referenced", sites } });
+    }
+  }
   const capabilities: TriggerCapability[] = [];
   const permissionCapabilities: PermissionCapability[] = [];
   const permissionTypes = [...new Set([...RESOURCE_ACCESS_DEFINITIONS.flatMap(definition => definition.types),
@@ -201,15 +215,15 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
     return matches(type, canonicalSymbol(module!, symbol!));
   });
   const entries = [
-    ...[...catalog].map(([id, entry]) => ({ id, resourceId: `resource:${id}`, entry, nativeStack: undefined as ExportStackSource | undefined })),
-    ...exportStacks.map(nativeStack => ({
-      id: nativeStack.className, resourceId: `framework-stack:${nativeStack.className}`, nativeStack,
+    ...[...catalog].map(([id, entry]) => ({ id, resourceId: `resource:${id}`, entry, nativeStack: undefined as StackSource | undefined })),
+    ...[...exportStacks, ...nativeStacks].map(nativeStack => ({
+      id: nativeStack.className, resourceId: stackSourceId(nativeStack), nativeStack,
       entry: { key: nativeStack.location, value: nativeStack.location } as CatalogEntrySource,
     })),
   ];
   for (const { id, resourceId, entry, nativeStack } of entries) {
     // Process the catalog first so type aliases and re-exports have their actual defining file.
-    if (nativeStack && [...resultCatalog.values()].some(item => matchesExportStack(item.stack, nativeStack))) continue;
+    if (nativeStack && [...resultCatalog.values()].some(item => matchesStackSource(item.stack, nativeStack))) continue;
     const source = program.getSourceFile(path.join(root, entry.value.file));
     let argument: ts.TypeNode | undefined;
     let standalone = false;
@@ -245,6 +259,11 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
       const category = secret ? "secret" : value ? "value" : "construct";
       if (!value && !secret && !matches(fieldType, policySymbol) && !matches(fieldType, constructSymbol)) continue;
       const location = locate(member.name ?? member);
+      const typeText = value ? "string" : member.type?.getText() ?? fieldType.getSymbol()?.name ?? "unknown";
+      if (nativeStack && !nativeStack.outputs) {
+        members.push({ name: symbol.name, typeText, category, location });
+        continue;
+      }
       const initial = initialization(member);
       const signature = initial.expression && ts.isCallExpression(initial.expression) ? checker.getResolvedSignature(initial.expression)?.declaration : undefined;
       const imported = initial.expression && ts.isCallExpression(initial.expression) && ts.isPropertyAccessExpression(initial.expression.expression) && initial.expression.expression.name.text.startsWith("from") && signature?.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/aws-cdk-lib/");
@@ -258,7 +277,6 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
       const otherWrites = constructedType ? additionalWrites(member, declaration, initial.assignment) : [];
       const nativeProof = !!constructedType && (!otherWrites.length || canonicalCognito && managedCognitoPolicy && otherWrites.every(write => canonicalReferenceWrite(write, member, initial.assignment)));
       const owned = !imported && !lifecycleReason && adapters.some((adapter) => adapter.types.some((item) => item.mutable && (matches(fieldType, canonicalSymbol(item.module, item.name)) || nativeProof && matches(constructedType!, canonicalSymbol(item.module, item.name)))));
-      const typeText = value ? "string" : member.type?.getText() ?? fieldType.getSymbol()?.name ?? "unknown";
       const original = entry.stack?.members.find((item) => item.name === symbol.name);
       members.push({ ...original, name: symbol.name, typeText, category, location, assignments: initial.assignment ? [locate(initial.assignment)] : [] });
       if (!value) {
@@ -301,6 +319,10 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
         adapters: matching.map((adapter) => ({ kind: adapter.kind, ...(lifecycleReason ? { reason: lifecycleReason } : manual ? { reason: "Manual wiring, review required: inherited native wiring or unavailable stack implementation." } : adapter.requiresOwned && !owned ? { reason: "Imported or immutable public type; an owned mutable construct is required." } : fieldType.isUnion() && fieldType.types.length !== parts.length ? { reason: "Public field may be absent; review required." } : {}) })),
       });
     }
+    if (nativeStack) {
+      resultStacks.set(resourceId, { ...nativeStack, members });
+      continue;
+    }
     const sites: SourceLocation[] = [];
     const classSymbol = declaration.name && checker.getSymbolAtLocation(declaration.name);
     for (const file of program.getSourceFiles().filter((file) => path.resolve(file.fileName).startsWith(path.join(root, "cdk-app/bin") + path.sep))) {
@@ -314,10 +336,9 @@ export function discoverCapabilities(root: string, catalog: ReadonlyMap<string, 
       };
       visitNew(file);
     }
-    if (nativeStack) resultStacks.set(nativeStack.className, { ...nativeStack, members });
-    else resultCatalog.set(id, { ...entry, ...(sites.length ? { stackUsage: { status: "referenced" as const, sites } } : {}), stack: { ...entry.stack, className: declaration.name?.text ?? entry.stack?.className ?? "Stack", location: locate(declaration.name ?? declaration), members } });
+    resultCatalog.set(id, { ...entry, ...(sites.length ? { stackUsage: { status: "referenced" as const, sites } } : {}), stack: { ...entry.stack, className: declaration.name?.text ?? entry.stack?.className ?? "Stack", location: locate(declaration.name ?? declaration), members } });
   }
-  const result = { catalog: resultCatalog, exportStacks: [...resultStacks.values()], capabilities, permissionCapabilities, files: hashes };
+  const result = { catalog: resultCatalog, stackSources: [...resultStacks.values()], capabilities, permissionCapabilities, files: hashes };
   if (cache.size > 8) cache.delete(cache.keys().next().value!);
   cache.set(root, { key, result });
   return result;

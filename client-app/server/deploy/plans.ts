@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { PlanSummaryView, PlanView, TeardownPlanView } from "../../shared/deploy";
+import { STACK_HOOK_PHASES, type StackHookPhase, type StackHookRunView, type StackHookView } from "../../shared/stack-hooks";
 import { writeDeploymentRecordAtomic } from "aws-studio/cli/deployment-artifact";
 import { deploymentPreparationFingerprint } from "./preparation";
 import { ensurePrivateDirectory, writePrivateFileSync } from "aws-studio/cli/private-files";
@@ -14,6 +15,29 @@ import { ensurePrivateDirectory, writePrivateFileSync } from "aws-studio/cli/pri
  */
 
 const KEY = /^[a-z0-9][a-z0-9-]{5,63}$/;
+const hookPhase = (value: unknown): value is StackHookPhase => STACK_HOOK_PHASES.some(phase => phase === value);
+
+function reviewedHooks(value: unknown): readonly StackHookView[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const hooks = value.flatMap(hook => {
+    if (typeof hook?.id !== "string" || !Array.isArray(hook.events)) return [];
+    const events = hook.events.filter(hookPhase);
+    return events.length ? [{ id: hook.id, events }] : [];
+  });
+  return hooks.length ? hooks : undefined;
+}
+
+function reviewedHookRun(value: unknown): StackHookRunView | undefined {
+  const run = value as Partial<StackHookRunView> | undefined;
+  if (typeof run?.operationId !== "string" || !hookPhase(run.phase) || !Array.isArray(run.results)) return undefined;
+  return {
+    operationId: run.operationId,
+    phase: run.phase,
+    results: run.results.flatMap(result => typeof result?.id === "string" && (result.status === "succeeded" || result.status === "failed")
+      ? [{ id: result.id, status: result.status, ...(typeof result.problem === "string" ? { problem: result.problem } : {}) }]
+      : []),
+  };
+}
 
 export type PlanSummary = PlanSummaryView;
 
@@ -79,7 +103,7 @@ export class PlanStore {
     try {
       if (existsSync(resultFile)) {
         const saved = JSON.parse(readFileSync(resultFile, "utf8"));
-        result = saved && ["succeeded", "partial", "unverified", "failed", "interrupted", "export-failed"].includes(saved.status) ? saved : unreadable;
+        result = saved && ["succeeded", "partial", "unverified", "failed", "interrupted", "export-failed", "hook-failed"].includes(saved.status) ? saved : unreadable;
       }
     }
     catch { result = unreadable; }
@@ -89,9 +113,11 @@ export class PlanStore {
         const operation = JSON.parse(readFileSync(operationFile, "utf8"));
         let alive = false;
         if (Number.isInteger(operation.pid) && operation.pid > 0) { try { process.kill(operation.pid, 0); alive = true; } catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; } }
-        if (!alive) result = { status: "interrupted", deferred: [], secretUpdates: operation.secretUpdates ?? [], problem: "No terminal result was recorded. Last phase: " + operation.stage + ". Inspect AWS before planning again.", verification: { verified: false, stacks: [] } };
+        if (!alive) result = { status: "interrupted", deferred: [], secretUpdates: operation.secretUpdates ?? [], problem: "No terminal result was recorded. Last phase: " + operation.stage + ". Inspect AWS before planning again.", verification: { verified: false, stacks: [] }, stackHookRun: operation.stackHookRun };
       } catch { result = unreadable; }
     }
+    const stackHooks = document.identity.mode === "prod" ? reviewedHooks(document.stackHooks) : undefined;
+    const stackHookRun = document.identity.mode === "prod" ? reviewedHookRun(result?.stackHookRun) : undefined;
     return {
       key,
       ...(this.root ? { synthesis: this.synthesis(key, document, fingerprints) } : {}),
@@ -122,9 +148,11 @@ export class PlanStore {
       iamBroadening: Boolean(document.iamBroadening),
       confirmation: document.confirmation ?? { level: "click", reasons: [] },
       uncertainties: document.uncertainties ?? [],
+      ...(Array.isArray(document.databaseConsequences) ? { databaseConsequences: document.databaseConsequences.filter((value: unknown) => typeof value === "string") } : {}),
       retainedStacks: document.retainedStacks ?? [],
       ...(document.reviewEvidence ? { reviewEvidence: document.reviewEvidence } : {}),
-      ...(result ? { result: { status: result.status, deferred: result.deferred ?? [], verification: result.verification ?? { verified: false, stacks: [] }, ...(result.problem ? { problem: result.problem } : {}), ...(result.secretUpdates ? { secretUpdates: result.secretUpdates } : {}) } } : {}),
+      ...(stackHooks ? { stackHooks } : {}),
+      ...(result ? { result: { status: result.status, deferred: result.deferred ?? [], verification: result.verification ?? { verified: false, stacks: [] }, ...(result.problem ? { problem: result.problem } : {}), ...(result.secretUpdates ? { secretUpdates: result.secretUpdates } : {}), ...(stackHookRun ? { stackHookRun } : {}) } } : {}),
     };
   }
 
@@ -187,19 +215,23 @@ export function teardownReviewPath(stateDirectory: string, key: string): string 
 }
 
 /** Deletion reviews are private fixed snapshots; clients select a key, never a path. */
+interface ScopedTeardownPlan extends TeardownPlanView {
+  readonly scope?: { readonly root: string; readonly profile: string; readonly appId: string; readonly stage: string };
+}
+
 export class TeardownStore {
   readonly directory: string;
   constructor(stateDirectory: string) { this.directory = path.join(stateDirectory, "teardowns"); if (existsSync(this.directory)) ensurePrivateDirectory(this.directory); }
-  save(plan: TeardownPlanView): TeardownPlanView {
+  save(plan: TeardownPlanView, scope: NonNullable<ScopedTeardownPlan["scope"]>): TeardownPlanView {
     ensurePrivateDirectory(this.directory);
     const key = "delete-" + Date.now().toString(36) + "-" + randomBytes(6).toString("hex");
-    writePrivateFileSync(this.path(key), JSON.stringify(plan, null, 2) + "\n");
+    writePrivateFileSync(this.path(key), JSON.stringify({ ...plan, scope }, null, 2) + "\n");
     return { ...plan, key };
   }
   path(key: string): string {
     return teardownReviewPath(path.dirname(this.directory), key);
   }
-  read(key: string): TeardownPlanView {
+  read(key: string): ScopedTeardownPlan {
     try { return JSON.parse(readFileSync(this.path(key), "utf8")); }
     catch { throw Object.assign(new Error("Teardown review unavailable. Review deletion again."), { status: 409 }); }
   }

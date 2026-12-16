@@ -20,7 +20,7 @@ related:
 ---
 # Making every layer updatable
 
-**Status:** research, 2026-11-25. These are proposals, not decisions. This page
+Historical public-release research from 2026-11-25.
 continues the layer table in [managed database platform](managed-database-platform.md#the-platforms-layers).
 
 ## What "updatable" has to mean

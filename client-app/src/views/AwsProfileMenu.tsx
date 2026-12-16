@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Settings, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -13,7 +14,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useStudio } from "../studio";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
+import { wrapPopoverTab } from "../ui/Popover";
 import { Select } from "../ui/FormControls";
+import { overlayRadiusClass, popoverTitleClasses } from "../ui/Surface";
 import { AwsProfileConfiguration } from "./AwsProfileConfiguration";
 import { connectionGeneration } from "../connection-generations";
 
@@ -59,7 +62,7 @@ function ProfileDetails({ onConfigure }: { readonly onConfigure: () => void }) {
             title="Configure AWS profiles"
             onClick={onConfigure}
           >
-            <Settings size={15} aria-hidden />
+            <Settings size={iconSize.control} aria-hidden />
           </IconButton>
         </div>
         <Select
@@ -180,6 +183,7 @@ export function AwsProfileMenu({
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const [top, setTop] = useState(0);
   const [configurationOpen, setConfigurationOpen] = useState(false);
   useEffect(() => {
@@ -214,7 +218,7 @@ export function AwsProfileMenu({
         aria-controls={id}
         onClick={() => setTop((trigger.current?.getBoundingClientRect().bottom ?? 0) + 8)}
       >
-        <ChevronDown size={15} className={open ? "rotate-180" : undefined} aria-hidden />
+        <ChevronDown size={iconSize.control} className={open ? "rotate-180" : undefined} aria-hidden />
       </IconButton>
       <div
         ref={panel}
@@ -222,25 +226,32 @@ export function AwsProfileMenu({
         popover="auto"
         role="dialog"
         aria-labelledby={titleId}
-        onToggle={(event) => onOpenChange(event.newState === "open")}
+        onToggle={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const opened = event.newState === "open";
+          onOpenChange(opened);
+          if (opened) close.current?.focus({ preventScroll: true });
+        }}
+        onKeyDown={wrapPopoverTab}
         style={{ top, maxHeight: `calc(100dvh - ${top + 12}px)` }}
-        className="fixed right-4 bottom-auto left-auto z-30 m-0 w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-lg border border-rule-strong bg-sheet p-0 text-ink shadow-popover vp-560:right-3"
+        className={`${overlayRadiusClass} fixed right-4 bottom-auto left-auto z-30 m-0 w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-rule-strong bg-sheet p-0 text-ink shadow-popover vp-560:right-3`}
       >
-        <header className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
+        <div className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
           <div className="grid gap-1">
             <span className="text-caption text-graphite">Declaration mode</span>
-            <h2 id={titleId} className="m-0 text-body font-semibold">
+            <h2 id={titleId} className={popoverTitleClasses}>
               {label}
             </h2>
           </div>
           <IconButton
+            ref={close}
             variant="quiet"
             aria-label="Close AWS profile"
             onClick={() => panel.current?.hidePopover?.()}
           >
-            <X size={15} aria-hidden />
+            <X size={iconSize.control} aria-hidden />
           </IconButton>
-        </header>
+        </div>
         {open ? (
           <ProfileDetails
             onConfigure={() => {

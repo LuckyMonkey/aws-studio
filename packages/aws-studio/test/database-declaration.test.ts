@@ -106,7 +106,7 @@ test("database setting inputs resolve through the public catalog with literal fa
   assert.throws(() => resolve({ APP_DATABASE_STORAGE: "bad" }), /whole number/);
 });
 
-test("database settings accept registered public inputs, fall through when blank, and reject invalid values safely", () => {
+test("database settings accept registered public inputs and honor required and invalid mappings", () => {
   const inputs = defineInputs({ sizing: input.fromEnv("APP_DATABASE_CLASS").enum("db.t3.micro", "db.t4g.micro").required(), privateKey: input.secret("PRIVATE_KEY") });
   const shadow = defineInputs({ sizing: input.value("db.t3.micro") });
   const database = defineDatabase({ ...declaration, settingsInputs: { instanceClass: inputs.sizing } });
@@ -115,8 +115,10 @@ test("database settings accept registered public inputs, fall through when blank
   const native = defineStacks({ other: stack<{ endpoint: string }>() });
   assert.throws(() => defineDatabase({ ...declaration, settingsInputs: { instanceClass: native.other.endpoint } }), /declared public input/);
   const resolve = (env: Record<string, string>) => resolveDatabaseSettings({ getContext: () => undefined, env, inputs: database.settingsInputs });
-  assert.equal(resolve({}).instanceClass, "db.t3.micro");
-  assert.equal(resolve({ APP_DATABASE_CLASS: "  " }).instanceClass, "db.t3.micro");
+  assert.throws(() => resolve({}), /settingsInputs.instanceClass: .*requires a value/);
+  assert.throws(() => resolve({ APP_DATABASE_CLASS: "  " }), /settingsInputs.instanceClass: .*requires a value/);
+  const optional = defineInputs({ sizing: input.fromEnv("APP_DATABASE_CLASS") });
+  assert.equal(resolveDatabaseSettings({ getContext: () => undefined, env: { APP_DATABASE_CLASS: "  " }, inputs: { instanceClass: optional.sizing } }).instanceClass, "db.t3.micro");
   assert.throws(() => resolve({ APP_DATABASE_CLASS: "deny-this-value" }), error => {
     assert.ok(error instanceof Error);
     assert.match(error.message, /settingsInputs.instanceClass: .*does not match its allowed values/);
@@ -125,7 +127,7 @@ test("database settings accept registered public inputs, fall through when blank
   });
 });
 
-test("the settings inspector reports winning sources and faults without exposing values", () => {
+test("the settings inspector reports winning sources and only safe effective values", () => {
   const inputs = defineInputs({ sizing: { storage: input.fromEnv("APP_DB_STORAGE"), instance: input.value("db.t4g.micro") } });
   const settingsInputs = { allocatedStorage: inputs.sizing.storage, instanceClass: inputs.sizing.instance };
   const preview = (env: Record<string, string>, context: Record<string, unknown> = {}) => inspectDatabaseSettings({
@@ -135,6 +137,9 @@ test("the settings inspector reports winning sources and faults without exposing
   assert.deepEqual(fallback.sources.allocatedStorage, { kind: "literal", input: "resource:sizing.storage" });
   assert.deepEqual(fallback.sources.instanceClass, { kind: "mapping", input: "resource:sizing.instance" });
   assert.deepEqual(fallback.sources.engineVersion, { kind: "default" });
+  assert.equal(fallback.values?.allocatedStorage, 40);
+  assert.equal(fallback.values?.instanceClass, "db.t4g.micro");
+  assert.equal(fallback.values?.engineVersion, "16");
   assert.equal(fallback.issue, undefined);
   const invalid = preview({ APP_DB_STORAGE: "unpublished-fixture-value" });
   assert.deepEqual(invalid.sources.allocatedStorage, { kind: "mapping", input: "resource:sizing.storage", variable: "APP_DB_STORAGE" });
@@ -143,10 +148,15 @@ test("the settings inspector reports winning sources and faults without exposing
   assert.doesNotMatch(JSON.stringify(invalid), /unpublished-fixture-value/);
   const overridden = preview({ APP_DB_STORAGE: "unpublished-fixture-value", DATABASE_ALLOCATED_STORAGE_GIB: "50" });
   assert.deepEqual(overridden.sources.allocatedStorage, { kind: "override", variable: "DATABASE_ALLOCATED_STORAGE_GIB" });
+  assert.equal(overridden.values?.allocatedStorage, undefined);
   assert.equal(overridden.issue, undefined);
   const context = preview({ DATABASE_ALLOCATED_STORAGE_GIB: "another-invalid-fixture-value" }, { databaseAllocatedStorageGib: "45" });
   assert.deepEqual(context.sources.allocatedStorage, { kind: "context", contextKey: "databaseAllocatedStorageGib" });
+  assert.equal(context.values?.allocatedStorage, undefined);
   assert.equal(context.issue, undefined);
+  const writerOverride = preview({ DATABASE_INSTANCE_CLASS: "db.r7g.large" });
+  assert.equal(writerOverride.values?.readReplicaInstanceClass, undefined);
+  assert.doesNotMatch(JSON.stringify(writerOverride), /db\.r7g\.large/);
 });
 
 test("malformed settings and unsafe database placement fail with an authoring fix", () => {

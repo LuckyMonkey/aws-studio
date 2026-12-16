@@ -4,7 +4,7 @@ import path from "node:path";
 import { advanceStep, changesAws, type JobLogLine, type JobStep, type JobView } from "../../shared/operations";
 import { summaryText, type StepContext } from "../deploy/jobs";
 import { lineSplitter, start, stopTree, tethered, type CommandSpec } from "../deploy/process";
-import { domainOutcome, executionSpec, privateValues } from "./adapter";
+import { domainOutcome, executionSpec, privateValues, stackHookFailureOutcome } from "./adapter";
 import { LocalRuntimeConflict } from "../deploy/local";
 import { processIdentity } from "aws-studio/source/identity";
 import { StreamingRedactor } from "./redaction";
@@ -128,9 +128,12 @@ export async function runWorker(root: string, state: string, id: string, token: 
     }
     if (abort.signal.aborted) status = "cancelled";
     const mutating = changesAws({ kind: record.intent.request.kind, params: record.intent.view.params });
+    const hookFailure = status === "failed" && executing && mutating
+      ? stackHookFailureOutcome(state, record.intent, exitCode, store.get(id)?.view.planId)
+      : undefined;
     // The deployment registry appends automatic Apply as the second planning step.
     const outcome = status === "succeeded" ? domainOutcome(state, record.intent, { autoApplyStep: steps[1]?.status })
-      : executing && mutating ? { outcome: "uncertain" as const, recovery: "Inspect the saved operation and AWS. This attempt will never be automatically replayed." }
+      : executing && mutating ? hookFailure ?? { outcome: "uncertain" as const, recovery: "Inspect the saved operation and AWS. This attempt will never be automatically replayed." }
       : { outcome: "unverified" as const };
     if (abort.signal.aborted && spec.cancelNote) write(spec.cancelNote);
     const result: Partial<JobView> = { status, execution: "finished", ...outcome, endedAt: new Date().toISOString(), ...(exitCode !== undefined ? { exitCode } : {}) };

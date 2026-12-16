@@ -31,7 +31,7 @@ npm run studio -- "../my-app" --print       # the whole model as JSON, then exit
 | GraphQL | `/graphql` | Saved schema, generated documents, client query options, local Explorer and reviewed Contract Chain evidence |
 | Authentication | `/cognito` | User pools, identity pools, providers and permissions; source and deployed evidence remain distinct |
 | DNS / Domains | `/domains` | Private DNS source declarations, production public-domain intent, explicit deployment inspection and separately approved operations |
-| WebSockets | `/websockets` | One connection panel for the Source mode: local-ws-dev-server in Development or API Gateway in Production, with client launch-link token handoff |
+| WebSockets | `/websockets` | One connection panel for the Source mode: local-ws-dev-server in Development or API Gateway in Production. Authenticated tester launch is restricted for private use |
 | Inspector | beside any view | One entity: source location, resolved settings and where they come from, relationships, and the editable fields |
 
 A Development/Production switch picks which deployment graph Isometric describes.
@@ -72,7 +72,7 @@ separate deployment states.
 | [Inspector interaction system](inspector-design.md) | You are adding or refining inspector sections, forms, disclosures, menus or edit workflows |
 | [UI design system](ui-design-system.md) | You are styling a Studio surface or checking shared control, spacing, responsive and keyboard conventions |
 | [Lambda invocation design](lambda-invocations-design.md) | You are adding Lambda type conversion, resource-specific event triggers or function creation |
-| [Moving forward](moving-forward.md) | You are about to extend the studio: invariants, recipes, gotchas, known limits, the roadmap |
+| [Moving forward](moving-forward.md) | You need contributor recipes, invariants or historical design ideas |
 | [Deploy & Run](deploy-and-run.md) | You are working on deployment discovery, planning, deploys, teardown or the local development lifecycle |
 
 The [Studio workspace README](../../client-app/README.md) describes the implementation.

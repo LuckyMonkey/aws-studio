@@ -63,6 +63,9 @@ function declared(role: "writer" | "reader" = "writer"): { readonly url: URL; re
       if (typeof url !== "string") return true;
       try { const parsed = new URL(url); return !["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname; } catch { return true; }
     })) throw new Error("PRIMARY_DATABASE_READ_URLS must be a JSON array of PostgreSQL URLs.");
+    const fallback = process.env.PRIMARY_DATABASE_READER_FALLBACK;
+    if (fallback !== undefined && fallback !== "refuse") throw new Error('PRIMARY_DATABASE_READER_FALLBACK must be "refuse" when set.');
+    if (readers.length === 0 && fallback === "refuse") throw new Error("This workload requires a database read replica, but this environment has none.");
     if (readers.length > 0) {
       selected = selectedReaders.get(raw) ?? readers[randomInt(readers.length)]!;
       selectedReaders.set(raw, selected);

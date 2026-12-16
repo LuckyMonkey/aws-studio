@@ -1,39 +1,44 @@
 # Quick Start
 
-The AWS Studio 1.0.0 distribution runs on Node 26.13.0 with npm 11.20.0. The
-reference starter uses Framework 1.0.0 on Node 24.22.2 with npm 11.19.1.
-Framework 1.0.0 requires Studio 1.0.0 or newer.
-[Install and update Studio](README.md#install-and-open-studio)
+[Download and install AWS Studio](README.md#install-and-open-studio) or [run it from source](README.md#run-studio-from-source).
 
 ## Create a project
 
-From the installed Studio directory, choose a new or empty directory outside
-Studio whose parent already exists. Studio copies its pinned starter, assigns
-a new deployment identity, installs the project’s locked dependencies, and opens it.
+Run `npm run studio`, select **Task Board**, then enter your project name and the parent folder. Confirm the path to create and open the app. For a scripted launch, use the pinned default starter.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
 ```
 
-Add `--name my-app` to choose a different app and package name. For a first
-offline launch, have the pinned Node/npm pairs and lockfile packages available locally.
+The parent folder must exist. For offline setup, use the distribution with the runtime pairs and npm packages already cached.
 
 ## Open a local project
 
-From the Studio directory, point the launcher at a project with its dependencies installed:
-
 ```sh
-npm run studio "../projects/my-app"
+npm run studio -- --project "../projects/my-app"
 ```
 
-Use an absolute path or a path relative to where you ran the command. On npm 11,
-`npm run studio --project "../projects/my-app"` also works. Studio finds compatible
-Node/npm installations or downloads its supported pinned pairs as needed.
+For a clean trusted checkout, Studio runs `npm ci` with the app's runtime and install scripts. You can also pass the path directly. Automatic installation does not apply to an implicit working-directory selection or `STUDIO_PROJECT`.
 
 Open the printed loopback URL. Select **Development** or **Production** and inspect
 workloads, resources and their source. Reviewed changes save to the selected
 project. Concurrent source changes expire reviews. Preserve the project's
 `.cache/framework-studio/` directory when inspecting interrupted work.
+
+## Use the agent with the opened project
+
+Open **Agent** on the bottom bar. **Context** shows the Sightline evidence for
+your current selection. Use **Conversation** with an available, signed-in local
+provider CLI, or **Coding** to prepare a task and review its proposed source
+changes. GraphQL's **Draft full contract task** opens the same Coding workflow.
+**Activity** lists Studio operations independently of provider availability.
+[Local agent setup and review](docs/framework-studio/local-agent-lab.md)
+
+If a newly created project's full Coding check reports a pending contract review,
+open **GraphQL → Schema** and choose **Check again**. A starter's approval can
+refer to a different lockfile. Inspect the API, Codegen and client evidence in
+order, then record the reviews you accept for this app. The app owns the resulting
+`graphql-chain.review.json`. Run the Coding task against that reviewed revision.
 
 ## Adopt a framework capability
 

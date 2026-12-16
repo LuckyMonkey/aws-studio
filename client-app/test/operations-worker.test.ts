@@ -263,8 +263,13 @@ test("successful local discard confirms only its accepted server-derived scope",
 test("discard reconstruction rejects captured scope that differs from the bound review", async context => {
   const f = fixture("console.log('unused')");
   const key = "review-discard", directory = path.join(f.state, "plans", key);
+  const target = { mode: "dev", account: "123456789012", region: "us-east-1" };
+  writeFileSync(path.join(f.root, "cdk-app/cdk.json"), JSON.stringify({ context: {
+    "framework:app": "fixture", "framework:appId": "00000000-0000-4000-8000-000000000001",
+    "framework:targets": { dev: target },
+  } }));
   const document = JSON.stringify({ planId: "plan-discard-abcdef", status: "ready", review: "template", profile: "dev",
-    identity: { deployment: "fixture-dev", mode: "dev", account: "123456789012", region: "us-east-1" },
+    identity: { deployment: "fixture-dev", ...target },
     createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), stacks: [] });
   mkdirSync(directory, { recursive: true }); writeFileSync(path.join(directory, "plan.json"), document);
   context.mock.method(Tools.prototype, "cli", function (this: Tools, _script: string, _args: readonly string[], env: NodeJS.ProcessEnv) {

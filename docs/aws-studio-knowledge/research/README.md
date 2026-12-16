@@ -13,7 +13,9 @@ related:
 ---
 # Architecture research
 
-These pages record research done before the public release. Each one states its
+The studies below are historical architecture references.
+
+These pages preserve the November research for a proposed public release. Each one states its
 question, what the current source shows, the options considered and a
 recommendation. A recommendation is not a decision. To adopt one, record it in
 the [decision records](../architecture/decisions.md) and update the canonical

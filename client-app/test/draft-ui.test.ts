@@ -14,6 +14,7 @@ import { aggregateConnections } from "../src/connections";
 import { networkSettings, unusedNetworkCidr } from "../shared/networks";
 import { withConnectionAuthorizations } from "../shared/permissions";
 import { frameworkManagedIds } from "../shared/framework-management";
+import { managedDatabaseTopology } from "../shared/managed-database";
 import { buildScene } from "../src/scene/build";
 import { indexModel } from "../src/lookup";
 import { hoverEnvironmentDescriptions, nodeHoverFacts } from "../src/scene/hover";
@@ -129,7 +130,9 @@ async function mount(selected = target, mode: "dev" | "prod" = "dev", onClient?:
 function openSection(title: string) {
   if (title === "Environment") title = "Configuration and inputs";
   if (title === "Workload access") title = "Access to this resource";
-  if (title === "Build and runtime" || title === "Production placement") openSection("Settings");
+  // Workload and database groups are embedded in their resource's Settings disclosure.
+  if (["Build and runtime", "Production placement", "Placement", "Retention and recovery", "Capacity and storage",
+    "Availability and backups", "Proxy and connections", "Maintenance and logs"].includes(title)) openSection("Settings");
   const summary = [...document.querySelectorAll<HTMLElement>("[data-inspector-disclosure] > details > summary")].find((summary) => summary.querySelector("span")?.textContent === title)!;
   assert.ok(summary, `section: ${title}`);
   if (!summary.closest("details")!.open) ui.fireEvent.click(summary);
@@ -269,6 +272,20 @@ test("managed resource families explain inferred deployment without a Deploy sel
   ids.push("gateway:http", "gateway:websocket", "island:vpc:application", "island:inputs");
   for (const id of ids) {
     await mount(id);
+    if (model.gateways?.some(gateway => gateway.protocol !== "agentcore" && gateway.id === id && gateway.origin)) {
+      assert.ok(ui.screen.getByRole("combobox", { name: "Deploy" }), `${id} has a source declaration`);
+      ui.cleanup();
+      // The pinned app declares its gateways. Exercise the inferred version with the same routes and lanes.
+      const inferred = (graph: Snapshot["models"]["dev"]) => ({ ...graph,
+        gateways: graph.gateways?.map(gateway => gateway.protocol !== "agentcore" && gateway.id === id ? { ...gateway, origin: undefined } : gateway),
+      });
+      const entities = { ...baseline.source.entities };
+      delete entities[id];
+      persisted = { ...baseline, source: { ...baseline.source, entities }, models: {
+        dev: inferred(baseline.models.dev), prod: inferred(baseline.models.prod),
+      } };
+      await mount(id);
+    }
     assert.equal(ui.screen.queryByRole("combobox", { name: "Deploy" }), null, id);
     const resource = model.resources.find(resource => resource.id === id);
     const input = id === "island:inputs" || resource?.deploymentFile || resource?.deploymentFiles || resource?.clientEnvironment || ["input", "secret", "group"].includes(resource?.kind ?? "");
@@ -284,6 +301,7 @@ test("managed resource families explain inferred deployment without a Deploy sel
       assert.equal(headerPill("prod").getAttribute("data-enabled"), String(!!built));
     }
     ui.cleanup();
+    persisted = baseline;
   }
 });
 
@@ -497,13 +515,13 @@ test("every configurable workload keeps Deploy in Settings and previews drafts i
     const mapLocations = hoverEnvironmentDescriptions(nodeHoverFacts({ entity: "target", id: item.ref }, { dev: indexModel(baseline.models.dev), prod: indexModel(baseline.models.prod) }));
     for (const mode of ["dev", "prod"] as const) {
       if (headerPill(mode).getAttribute("data-enabled") === "true") {
-        assert.equal(environmentDescription(mode), `${mode === "dev" ? "Development" : "Production"} · ${mapLocations[mode]}`, `${role}: ${mode} matches the map`);
+        assert.equal(environmentDescription(mode), `${mode === "dev" ? "Dev" : "Prod"}: ${mapLocations[mode]}`, `${role}: ${mode} matches the map`);
       }
     }
     assert.equal(document.querySelector<HTMLDetailsElement>("[data-slot=deployment-controls]")?.closest("details")?.open, false, "Settings starts closed");
     ui.fireEvent.change(deployControl(), { target: { value: "none" } });
-    assert.equal(environmentDescription("dev"), "Development · not enabled", role);
-    assert.equal(environmentDescription("prod"), "Production · not enabled", role);
+    assert.equal(environmentDescription("dev"), "Dev: not enabled", role);
+    assert.equal(environmentDescription("prod"), "Prod: not enabled", role);
     assert.match(openSection("Settings").querySelector("summary")!.textContent!, /Modified/);
     assert.equal(applyCalls + planCalls.length, 0, "changing deployment only stages a draft");
     ui.cleanup();
@@ -835,13 +853,17 @@ test("description edits use navigation guards and discard restores the authored 
   assert.equal(planCalls.length, 0);
 });
 
-test("stack inspectors surface unattached status and the database's framework ownership in their headers", async () => {
+test("stack inspectors show unattached status and database aliases preserve application ownership", async () => {
   await mount("resource:referenceExamples");
   const panel = ui.screen.getByRole("complementary", { name: "Inspector" });
   assert.ok(ui.within(panel.querySelector("header")!).getAllByText("Not created in application.ts").length >= 1);
   ui.cleanup();
   await mount("resource:rds");
-  assert.ok(ui.within(ui.screen.getByRole("complementary", { name: "Inspector" }).querySelector("header")!).getByText("Framework managed"));
+  const database = ui.screen.getByRole("complementary", { name: "Inspector" });
+  assert.ok(ui.within(database.querySelector("header")!).getByRole("heading", { name: "Application database" }));
+  assert.equal(database.querySelector("header [data-resource-status=managed]"), null);
+  openSection("Ownership");
+  assert.equal(database.querySelector("[data-slot=ownership-owner]")?.textContent, "Application developer");
 });
 
 test("inspector headers carry their Dev | Prod pair at the right of the type label, including input groups", async () => {
@@ -974,8 +996,8 @@ test("API routes show their target's environment pills, owner and owning config"
     assert.equal(headerPill("prod").getAttribute("data-enabled"), String(productionTarget.lanes.prod));
     if (target.lanes.local || target.lanes.dev) assert.match(environmentDescription("dev"), /Your machine|API Gateway|Amazon ECS|AgentCore/);
     ui.fireEvent.change(deployControl(), { target: { value: "none" } });
-    assert.equal(environmentDescription("dev"), "Development · not enabled");
-    assert.equal(environmentDescription("prod"), "Production · not enabled");
+    assert.equal(environmentDescription("dev"), "Dev: not enabled");
+    assert.equal(environmentDescription("prod"), "Prod: not enabled");
     await ui.act(async () => { ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review Changes" })); });
     await waitDialog("Review 1 change");
     assert.deepEqual(planCalls.at(-1), [{ kind: "deploy", target: target.ref, value: "none" }], "route and target share the same deployment declaration");
@@ -1022,8 +1044,8 @@ test("route pills retain disabled environments and show AWS-only development pla
       targets: baseline.models.dev.targets.map((target) => target.ref === route.target ? { ...target, lanes: { ...target.lanes, local: false, dev: enabled, prod: false } } : target),
     }, prod: { ...baseline.models.prod, targets: baseline.models.prod.targets.map(target => target.ref === route.target ? { ...target, lanes: { ...target.lanes, prod: false } } : target) } } };
     await mount(route.id);
-    assert.equal(environmentDescription("dev"), enabled ? "Development · API Gateway WebSocket API" : "Development · not enabled");
-    assert.equal(environmentDescription("prod"), "Production · not enabled");
+    assert.equal(environmentDescription("dev"), enabled ? "Dev: API Gateway WebSocket API" : "Dev: not enabled");
+    assert.equal(environmentDescription("prod"), "Prod: not enabled");
     assert.equal(ui.screen.queryByRole("button", { name: "Review Changes" }), null, "opening a managed route stages no edits");
     ui.cleanup();
   }
@@ -1039,8 +1061,8 @@ test("WebSocket cloud deployment choice previews production-only AWS execution",
   const control = deployControl();
   assert.equal(ui.within(control).getByRole("option", { name: "Prod only" }).getAttribute("value"), "cloud-only");
   ui.fireEvent.change(control, { target: { value: "cloud-only" } });
-  assert.equal(environmentDescription("dev"), "Development · not enabled");
-  assert.equal(environmentDescription("prod"), "Production · AWS Lambda · outside the VPC");
+  assert.equal(environmentDescription("dev"), "Dev: not enabled");
+  assert.equal(environmentDescription("prod"), "Prod: AWS Lambda · outside the VPC");
   assert.equal(applyCalls + planCalls.length, 0);
 });
 
@@ -1051,10 +1073,10 @@ test("event Lambda local replay switches stage true or property removal through 
     const control = ui.screen.getByRole("switch", { name: "Local replay" });
     assert.equal(control.getAttribute("aria-checked"), String(enabled));
     assert.equal(ui.screen.queryByRole("switch", { name: "API user-pool authorizer" }), null);
-    const development = () => environmentDescription("dev").replace("Development · ", "");
+    const development = () => environmentDescription("dev").replace("Dev: ", "");
     const locations = hoverEnvironmentDescriptions(nodeHoverFacts({ entity: "target", id: `lambda:${id}` }, { dev: indexModel(baseline.models.dev), prod: indexModel(baseline.models.prod) }));
     assert.equal(development(), locations.dev);
-    assert.equal(environmentDescription("prod"), `Production · ${locations.prod}`);
+    assert.equal(environmentDescription("prod"), `Prod: ${locations.prod}`);
     ui.fireEvent.click(control);
     assert.equal(control.getAttribute("aria-checked"), String(!enabled));
     assert.equal(development(), locations.dev, "the pill retains the map location while replay changes are staged");
@@ -1629,7 +1651,8 @@ test("the creation chooser enters the guarded wizard; review/back retains form a
   await mount();
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Add to application" }));
   const menu = ui.screen.getByRole("dialog", { name: "Add to application" });
-  for (const label of ["Function", "Stack", "VPC", "Workflow", "Container service", "Container task", "API", "Agent", "Input parameter or secret"]) assert.equal((ui.within(menu).getByRole("button", { name: label }) as HTMLButtonElement).disabled, false);
+  for (const label of ["Function", "VPC", "Workflow", "Container service", "Container task", "API", "Agent", "Input parameter or secret"]) assert.equal((ui.within(menu).getByRole("button", { name: label }) as HTMLButtonElement).disabled, false);
+  assert.equal(ui.within(menu).queryByRole("button", { name: "Stack" }), null);
   assert.equal(ui.within(menu).queryByRole("button", { name: "Secret" }), null, "one shared creator covers both catalog input kinds");
   ui.fireEvent.click(ui.within(menu).getByRole("button", { name: "Input parameter or secret" }));
   await waitDialog("Create input parameter or secret");
@@ -1721,7 +1744,7 @@ test("inspector tag rows focus additions, show delete controls, and stage edits 
   ui.fireEvent.change(key, { target: { value: "Team" } });
   ui.fireEvent.change(tags.getByRole("textbox", { name: "Tag 2 value" }), { target: { value: "realtime-ui" } });
   const remove = tags.getByRole("button", { name: "Remove tag Team" });
-  assert.ok(remove.textContent?.includes("Delete"));
+  assert.equal(remove.getAttribute("title"), "Remove tag", "tag removal is the shared quiet icon action");
   ui.fireEvent.click(remove);
   assert.equal(tags.queryByRole("textbox", { name: "Tag 2 key" }), null);
   assert.equal(document.activeElement, tags.getByRole("textbox", { name: "Tag 1 key" }), "deletion restores focus to a remaining key");
@@ -1967,18 +1990,23 @@ test("the database and its development and production aliases open the same insp
   for (const id of ["database:application", "local:postgres", "resource:rds.database", "resource:rds"]) {
     await mount(id);
     assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
-    assert.deepEqual([...document.querySelectorAll("[data-slot=database-environment] strong")].map(node => node.textContent), ["Development", "Production"]);
+    // Where each environment runs the database and its shared schema are header facts.
+    assert.deepEqual([...document.querySelectorAll("[data-slot=database-environments] dt")].slice(0, 3).map(node => node.textContent), ["Development", "Production", "Schema"]);
     assert.equal(document.querySelector("[data-slot=database-environments] [data-entity-icon]"), null);
-    assert.ok(ui.screen.getByText(/Independent data in development and production/));
-    assert.ok(ui.screen.getByRole("link", { name: "View schema" }));
+    assert.ok(document.querySelector("[data-slot=database-environments] [data-slot=schema-link]")?.textContent?.match(/tables?$|No tables yet/));
     assert.ok(openSection("Placement"));
     assert.equal(ui.screen.queryByRole("combobox", { name: "Deploy" }), null);
     ui.fireEvent.click(headerPill("prod"));
-    assert.ok(ui.screen.getByText(/production RDS follows its owning stack/i));
+    const production = ui.within(ui.screen.getByRole("dialog"));
+    const database = managedDatabaseTopology(baseline.models.dev)!;
+    const placement = database.declaration.provisioning !== "framework" && database.stack
+      ? /production RDS follows its owning stack/i
+      : `Amazon RDS · ${baseline.models.prod.managedDatabase!.subnet} subnet`;
+    assert.ok(production.getByText(placement));
     ui.fireEvent.click(ui.screen.getByRole("button", { name: "Close environment details" }));
-    openSection("Connected workloads");
+    openSection("Access to this resource");
     assert.ok(document.querySelector("[data-slot=database-consumers]")?.textContent?.includes("Direct writer"));
-    assert.ok(document.querySelector("[data-slot=database-consumers]")?.textContent?.includes("task:db-migrate"));
+    assert.ok(document.querySelector("[data-slot=database-consumers]")?.textContent?.includes("db-migrate"));
     assert.equal(planCalls.length + applyCalls, 0);
     ui.cleanup();
   }
@@ -2040,12 +2068,9 @@ test("the combined PostgreSQL inspector shows the database declaration owner fro
       await mount(id, mode);
       const panel = ui.screen.getByRole("complementary", { name: "Inspector" });
       assert.equal(ui.within(panel.querySelector("header")!).queryAllByText("Framework managed").length, owner === "framework" ? 1 : 0);
-      if (owner === "framework") {
-        openSection("Database declaration ownership");
-        assert.equal(panel.querySelector("[data-slot=ownership-owner]")?.getAttribute("data-owner"), owner);
-      } else {
-        assert.equal(panel.querySelector("[data-slot=ownership]"), null);
-      }
+      // Ownership is a disclosure on every declaration inspector, the database included.
+      openSection("Ownership");
+      assert.equal(panel.querySelector("[data-slot=ownership-owner]")?.getAttribute("data-owner"), owner);
       ui.cleanup();
     }
   }
@@ -2057,18 +2082,18 @@ test("managed PostgreSQL policy stays editable in development and retains its co
   assert.ok(database, "the native RDS resource has a first-class declaration");
   await mount("resource:rds.database");
   assert.ok(ui.screen.getByRole("heading", { name: "Application database" }));
-  assert.ok(ui.screen.getByRole("heading", { name: "Production RDS" }));
+  assert.ok(openSection("Settings").querySelector("[data-slot=database-policy-summary]")?.textContent?.includes("production RDS"));
   assert.ok([...document.querySelectorAll("summary")].some(summary => summary.textContent === "Connection pool defaults"));
   assert.equal(ui.screen.queryByRole("combobox", { name: "Default service type" }), null, "database defaults need no service-type menu");
-  assert.ok(ui.screen.getByText(/Independent data in development and production/));
   openSection("Availability and backups");
   const standby = () => ui.screen.getByRole("switch", { name: "Multi-AZ standby" });
   const replicas = () => ui.screen.getByRole("spinbutton", { name: "Read replicas" }) as HTMLInputElement;
   const retention = () => ui.screen.getByRole("spinbutton", { name: "Backup retention (days)" }) as HTMLInputElement;
-  assert.equal(ui.screen.queryByRole("textbox", { name: "Replica instance class" }), null);
+  const replicaClass = () => ui.screen.getByRole("textbox", { name: "Replica instance class" }) as HTMLInputElement;
+  assert.equal(replicaClass().value, database.settings.readReplicaInstanceClass);
   ui.fireEvent.click(standby());
   ui.fireEvent.change(replicas(), { target: { value: "2" } });
-  assert.ok(ui.screen.getByRole("textbox", { name: "Replica instance class" }));
+  assert.equal(replicaClass().value, database.settings.readReplicaInstanceClass);
   assert.equal(standby().getAttribute("aria-checked"), "true");
   assert.equal(replicas().value, "2");
   assert.ok(ui.screen.getByText(/Multi-AZ upgrade staged/));
@@ -2372,10 +2397,10 @@ test("Environment keeps input mapping removal and undo separate from IAM permiss
   await mount(); openSection("Environment");
   const permissions = openSection("Permissions");
   assert.equal(ui.within(permissions).queryByText(name), null);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: `Remove ${name} mapping` }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: `Remove mapping for ${name}` }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: `Undo removal of ${name}` }));
   assert.equal(ui.screen.queryByLabelText("Pending inspector changes"), null);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: `Remove ${name} mapping` }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: `Remove mapping for ${name}` }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review Changes" })); await waitDialog("Review 1 change");
   assert.deepEqual(planCalls[0], [{ kind: "connection", target, connection: "resource", destination: input.id, variable: name, enabled: false }]);
   assert.equal(applyCalls, 0);
@@ -2389,8 +2414,8 @@ test("indexed literal userPool binding has one grouped removal for both identifi
   assert.equal(ui.screen.getAllByText("User-pool identifiers").length, 1);
   const identifiers = ui.screen.getByText("User-pool identifiers").closest("[data-slot=env-row]")!;
   assert.ok(ui.within(identifiers as HTMLElement).getByText("USER_POOL_ID")); assert.ok(ui.within(identifiers as HTMLElement).getByText("USER_POOL_CLIENT_ID"));
-  assert.equal(ui.screen.getAllByRole("button", { name: "Remove user-pool identifiers" }).length, 1);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Remove user-pool identifiers" }));
+  assert.equal(ui.screen.getAllByRole("button", { name: "Remove identifiers for the user pool" }).length, 1);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Remove identifiers for the user pool" }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review Changes" })); await waitDialog("Review 1 change");
   assert.deepEqual(planCalls[0], [{ kind: "connection", target: ref, connection: "userPool", enabled: false }]);
   assert.equal(applyCalls, 0);
@@ -2401,14 +2426,14 @@ test("userPool identifiers without direct literal ownership link to their declar
   const change = (mode: "dev" | "prod") => ({ ...baseline.models[mode], edges: baseline.models[mode].edges.map(edge => edge.from === ref && edge.bindingSetting?.field === "userPool" ? { ...edge, bindingSetting: undefined } : edge) });
   persisted = { ...baseline, models: { dev: change("dev"), prod: change("prod") } };
   await mount(ref); openSection("Environment");
-  assert.equal(ui.screen.queryByRole("button", { name: "Remove user-pool identifiers" }), null);
+  assert.equal(ui.screen.queryByRole("button", { name: "Remove identifiers for the user pool" }), null);
   const group = ui.screen.getByText("User-pool identifiers").closest("[data-slot=env-row]")!;
   assert.ok(ui.within(group as HTMLElement).getByRole("link", { name: "Open declaration" }));
   assert.equal(planCalls.length + applyCalls, 0);
 });
 
 test("every resource family uses one framed ownership status directly below its inspector title", async () => {
-  await mount("resource:rds");
+  await mount("framework-stack:DevLambdaReplayStack");
   const reference = document.querySelector("[data-slot=inspector-content] > header [data-resource-status=managed]")!;
   assert.ok(reference);
   const referenceClasses = reference.className;
@@ -2416,6 +2441,7 @@ test("every resource family uses one framed ownership status directly below its 
   for (const mode of ["dev", "prod"] as const) {
     const model = baseline.models[mode];
     const expected = frameworkManagedIds(model);
+    const database = managedDatabaseTopology(model);
     const scene = buildScene(model);
     const ids = new Set([...model.resources.map(item => item.id), ...model.targets.map(item => item.ref),
       ...model.routes.map(item => item.id), ...scene.nodes.map(item => item.id),
@@ -2425,9 +2451,9 @@ test("every resource family uses one framed ownership status directly below its 
       await mount(id, mode);
       const header = document.querySelector("[data-slot=inspector-content] > header")!;
       assert.ok(header, `${mode}: ${id} has an inspector header`);
-      const database = model.managedDatabase;
-      const databaseInspector = database && (database.resource === id || model.localServices?.some(service => service.id === id));
-      const represented = databaseInspector ? `database:${database.id}`
+      const databaseInspector = database && (database.declaration.resource === id || database.local?.id === id ||
+        database.collapseStack && database.stack?.id === id);
+      const represented = databaseInspector ? database.id
         : model.resources.find(resource => resource.id === id)?.deploymentFile ? CDK_ENVIRONMENT_ID : id;
       assert.equal(header.querySelectorAll("[data-resource-status=managed]").length, expected.has(represented) ? 1 : 0, `${mode}: ${id}`);
       if (expected.has(represented)) {
@@ -2480,11 +2506,12 @@ test("an identity header pairs its name with its identifier and lists its facts 
   ui.fireEvent.click(ui.within(header()).getByRole("button", { name: "langgraph" }));
   await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Current selection").textContent, "resource:langgraph"));
 
-  // A gateway has no identifier and an island no artwork; the name stands on its own in both.
+  // A gateway names its source without an identifier. An island has neither identifier nor artwork.
   await open("gateway:http");
   assert.equal(identity().querySelector("[data-slot=ref]"), null);
   assert.equal(identity().querySelectorAll("img[data-entity-icon]").length, 1);
-  assert.deepEqual(labels(), ["Defined in"]);
+  const authoredGateway = baseline.models.dev.gateways?.find(gateway => gateway.id === "gateway:http")?.origin;
+  assert.deepEqual(labels(), [authoredGateway ? "Declared in" : "Defined in"]);
   await open("island:lambda");
   assert.equal(identity().querySelector("img"), null);
   assert.equal(identity().querySelector("[data-slot=ref]"), null);

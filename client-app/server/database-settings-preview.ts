@@ -1,75 +1,61 @@
-import { createRequire } from "node:module";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import type * as DatabaseModule from "aws-studio/config/database";
-import { readCdkContext } from "aws-studio/deploy/node";
-import type { DatabaseSettingsProjection } from "../shared/managed-database";
+import { inspectDatabaseSettings, type FrameworkDatabase } from "aws-studio/config/database";
+import { readCdkContext, repositoryTargets } from "aws-studio/deploy/node";
+import type { DatabaseSettingsProjection, DatabaseSettingsTarget } from "../shared/managed-database";
 import type { ModeModel } from "../shared/model";
 import { deploymentInputPath, inputText } from "./deployment-inputs";
-import { projectExport, readProjectRelease } from "./project-release";
 
-export type DatabaseSettingsRequest = Pick<DatabaseModule.FrameworkDatabase, "settings" | "settingsInputs">;
+export type DatabaseSettingsRequest = Pick<FrameworkDatabase, "settings" | "settingsInputs">;
 export type PreviewDatabaseInputs = (text: string) => DatabaseSettingsProjection | undefined;
-type InspectSettings = typeof DatabaseModule.inspectDatabaseSettings;
-const installedResolvers = new Map<string, { version: string; inspect: InspectSettings }>();
 
-function installedResolver(root: string): InspectSettings | undefined {
-  const release = readProjectRelease(root);
-  if (!release) return undefined;
-  const previous = installedResolvers.get(root);
-  if (previous?.version === release.version) return previous.inspect;
-  // Studio can activate a reviewed pin at the same physical module paths.
-  // Retire only that project's config modules before loading the new resolver.
-  const projectRequire = createRequire(path.join(root, "package.json"));
-  const entry = projectExport(root, "config/database");
-  const configDirectory = path.dirname(entry);
-  for (const resolved of Object.keys(projectRequire.cache)) {
-    const relative = path.relative(configDirectory, resolved);
-    if (relative && relative !== ".." && !relative.startsWith(`..${path.sep}`)
-      && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "node_modules") {
-      delete projectRequire.cache[resolved];
-    }
-  }
-  const { inspectDatabaseSettings } = projectRequire(entry) as typeof DatabaseModule;
-  if (typeof inspectDatabaseSettings !== "function") return undefined;
-  installedResolvers.set(root, { version: release.version, inspect: inspectDatabaseSettings });
-  return inspectDatabaseSettings;
+export function databaseTargetInputs(root: string): readonly { name: string; inputFile?: string }[] {
+  try {
+    return repositoryTargets(root).filter(target => target.mode === "prod").map(target => {
+      const configured = target.inputs ?? deploymentInputPath("prod");
+      const inputFile = path.relative(root, path.resolve(root, configured)).replaceAll("\\", "/");
+      const withinProject = inputFile && inputFile !== ".." && !inputFile.startsWith("../")
+        && !path.isAbsolute(inputFile) && !path.isAbsolute(configured);
+      return { name: target.name, inputFile: withinProject ? inputFile : undefined };
+    });
+  } catch { return []; }
 }
 
-/** Keep authored inputs in the host and send only resolver provenance back to the evaluator. */
+/** Resolve serialized declaration data with the Studio installation, where private inputs stay. */
 export function databaseSettingsPreview(
   sourceRoot: string,
-  issuerRoot: string,
   request: DatabaseSettingsRequest,
   productionInputs?: string,
-): DatabaseSettingsProjection | undefined {
-  let inspect: InspectSettings | undefined;
-  try { inspect = installedResolver(issuerRoot); }
-  catch { return undefined; }
-  // Older admitted releases still expose their authored settings and mapping references.
-  if (!inspect) return undefined;
+): DatabaseSettingsProjection {
   const inputFile = deploymentInputPath("prod");
-  try {
-    const context = readCdkContext(sourceRoot);
-    const env = parseEnv(productionInputs ?? inputText(sourceRoot, inputFile) ?? "");
-    const result = inspect({
-      getContext: key => context[key],
-      env,
-      defaults: request.settings,
-      inputs: request.settingsInputs,
-    });
-    return {
-      settingSources: result.sources,
-      settingsPreview: { inputFile, ...(result.issue ? { issue: result.issue } : {}) },
-    };
-  } catch {
-    return {
-      settingsPreview: {
-        inputFile,
-        issue: { settings: [], message: `Could not read PostgreSQL settings from cdk-app/cdk.json and ${inputFile}.` },
-      },
-    };
-  }
+  const unavailable = (file: string, required: boolean, name?: string) => ({
+    inputFile: file,
+    issue: { settings: [] as const, message: required
+      ? `Could not read PostgreSQL settings for ${name}. Check the target’s repository input file and CDK context.`
+      : `Could not read PostgreSQL settings from cdk-app/cdk.json and ${file}.` },
+  });
+  let context: Record<string, unknown> | undefined;
+  try { context = readCdkContext(sourceRoot); } catch { /* Report a safe diagnostic per preview. */ }
+  const project = (file: string | undefined, required: boolean, name?: string): Omit<DatabaseSettingsTarget, "name"> => {
+    if (!file || !context) return unavailable(file ?? "Declared inputs", required, name);
+    try {
+      const text = file === inputFile && productionInputs !== undefined ? productionInputs : inputText(sourceRoot, file);
+      if (text === undefined && required) return unavailable(file, required, name);
+      const result = inspectDatabaseSettings({
+        getContext: key => context[key],
+        env: parseEnv(text ?? ""),
+        defaults: request.settings,
+        inputs: request.settingsInputs,
+      });
+      return { inputFile: file, sources: result.sources, values: result.values, issue: result.issue };
+    } catch { return unavailable(file, required, name); }
+  };
+  const conventional = project(inputFile, false);
+  const targets: DatabaseSettingsTarget[] = databaseTargetInputs(sourceRoot).map(({ name, inputFile: file }) => ({
+    name, ...project(file, file !== inputFile, name),
+  }));
+  const { sources, ...preview } = conventional;
+  return { settingSources: sources, settingsPreview: preview, ...(targets.length ? { settingsTargets: targets } : {}) };
 }
 
 export function databaseInputReviewIssue(preview: PreviewDatabaseInputs, before: string, after: string): string | undefined {
@@ -93,20 +79,26 @@ export function databaseInputReviewIssue(preview: PreviewDatabaseInputs, before:
 /** Existing preview errors leave unrelated source changes reviewable. */
 export function databaseSettingsReviewIssue(proposed: ModeModel, previous: ModeModel): string | undefined {
   const database = proposed.managedDatabase;
-  const preview = database?.settingsPreview;
-  if (!database || !preview?.issue) return undefined;
+  if (!database) return undefined;
   const before = previous.managedDatabase;
-  const unchanged = before?.id === database.id
-    && JSON.stringify([before.authored, before.settingsInputs, before.settingsPreview?.issue]) ===
-      JSON.stringify([database.authored, database.settingsInputs, preview.issue]);
-  if (unchanged && preview.issue.settings.every(field => {
-    const resource = database.settingSources?.[field]?.input;
-    if (!resource) return true;
-    const parameter = (model: ModeModel) => {
-      const input = model.resources.find(item => item.id === resource);
-      return input && [input.authoredValue, input.fromEnv, input.default, input.values, input.absent];
-    };
-    return JSON.stringify(parameter(proposed)) === JSON.stringify(parameter(previous));
-  })) return undefined;
-  return `${preview.issue.message} Conventional production preview uses ${preview.inputFile}.`;
+  const unchanged = before?.id === database.id && JSON.stringify([before.authored, before.settingsInputs]) ===
+    JSON.stringify([database.authored, database.settingsInputs]);
+  const previews = database.settingsTargets?.length ? database.settingsTargets
+    : database.settingsPreview ? [{ name: undefined, ...database.settingsPreview, sources: database.settingSources }] : [];
+  for (const preview of previews) {
+    if (!preview.issue) continue;
+    const previousIssue = preview.name ? before?.settingsTargets?.find(target => target.name === preview.name)?.issue : before?.settingsPreview?.issue;
+    const inputsUnchanged = preview.issue.settings.every(field => {
+      const resource = preview.sources?.[field]?.input;
+      if (!resource) return true;
+      const parameter = (model: ModeModel) => {
+        const input = model.resources.find(item => item.id === resource);
+        return input && [input.authoredValue, input.fromEnv, input.default, input.values, input.absent];
+      };
+      return JSON.stringify(parameter(proposed)) === JSON.stringify(parameter(previous));
+    });
+    if (unchanged && inputsUnchanged && JSON.stringify(preview.issue) === JSON.stringify(previousIssue)) continue;
+    return `${preview.issue.message} ${preview.name ? `Production target ${preview.name}` : "Conventional production preview"} uses ${preview.inputFile}.`;
+  }
+  return undefined;
 }
