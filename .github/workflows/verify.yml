@@ -188,14 +188,13 @@ jobs:
 
   verify:
     needs: candidate
-    name: ${{ matrix.phase }} / ${{ matrix.os }}
+    name: Native / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15-intel, macos-15, windows-latest]
-        phase: [installer, unit, edits]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.phase == 'installer' && 60 || matrix.os == 'ubuntu-latest' && 120 || 240 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 75 || 330 }}
     env:
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:
@@ -228,7 +227,7 @@ jobs:
           "TMP=$dir" >> $env:GITHUB_ENV
           "TMPDIR=$dir" >> $env:GITHUB_ENV
       - name: Initialize the macOS system Git used by bounded merge tests
-        if: runner.os == 'macOS' && matrix.phase == 'unit'
+        if: runner.os == 'macOS'
         run: /usr/bin/git --version
       - name: Read the pinned starter commit
         id: starter
@@ -244,7 +243,7 @@ jobs:
       - name: Prepare the generated peer from the recorded local starter
         run: node scripts/bootstrap-test-peer.mjs
       - name: Verify npm resolution preserves the lock
-        if: matrix.phase == 'unit'
+        if: runner.os == 'Linux'
         run: npm install --package-lock-only --ignore-scripts && git diff --exit-code
       - name: Clean dependency installation
         run: npm ci --no-audit --no-fund && git diff --exit-code
@@ -252,72 +251,24 @@ jobs:
         id: starter-cache
         run: node .github/scripts/release-smoke.mjs acquire
       - name: Test Windows startup permissions without changing the token
-        if: runner.os == 'Windows' && matrix.phase == 'unit'
+        if: runner.os == 'Windows'
         run: node --import tsx --test client-app/test/windows-security.test.ts
-      - name: Build and typecheck
-        if: matrix.phase == 'unit'
-        timeout-minutes: 20
-        run: npm run build && npm run typecheck
-      - name: Prepare one isolated starter for this job
-        if: matrix.phase != 'installer'
-        shell: pwsh
-        run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          $project = node scripts/prepare-test-project.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "AWS_STUDIO_TEST_PROJECT=$project" >> $env:GITHUB_ENV
-          "AWS_STUDIO_TEST_PLATFORM=$(node -p 'require("node:fs").realpathSync(process.cwd())')" >> $env:GITHUB_ENV
-      - name: Framework and local runtimes
-        if: matrix.phase == 'unit'
-        timeout-minutes: 60
-        shell: pwsh
-        run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          npm --workspace aws-studio test
-          exit $LASTEXITCODE
-      - name: Studio ${{ matrix.phase }} tests
-        if: matrix.phase != 'installer'
-        timeout-minutes: ${{ matrix.phase == 'edits' && 220 || 75 }}
-        shell: pwsh
-        run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          npm --workspace framework-studio run test:unit -- --studio-group=${{ matrix.phase }}
-          exit $LASTEXITCODE
-      - name: Independent contract propagation
-        if: matrix.phase == 'unit'
-        timeout-minutes: ${{ runner.os == 'Windows' && 155 || 65 }}
-        shell: pwsh
-        run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          npm --workspace framework-studio run test:contract-propagation
-          exit $LASTEXITCODE
-      - name: External application
-        if: matrix.phase == 'unit'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
-          npm --workspace framework-studio run test:external-project
-          exit $LASTEXITCODE
-      - name: Verify Prisma Access, GraphQL review and agent workflows in both themes
-        if: matrix.phase == 'unit' && matrix.os == 'macos-15'
-        timeout-minutes: 25
-        run: |
-          npm exec --offline -- playwright install chromium
-          npm --workspace framework-studio run test:browser -- access-directives.spec.ts graphql-chain.spec.ts agent-panel.spec.ts --project=chromium-light --project=chromium-dark
+      - name: Keep the acquired npm cache for every offline child
+        shell: bash
+        env:
+          CACHE: ${{ steps.starter-cache.outputs.npm_cache }}
+        run: printf 'npm_config_cache=%s\n' "$CACHE" >> "$GITHUB_ENV"
       - name: Set up the independent Studio host runtime
-        if: matrix.phase == 'installer'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.starter-cache.outputs.studio_node_version }}
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.phase == 'installer'
         with:
           name: studio-${{ github.sha }}
           path: ${{ runner.temp }}/candidate
       - name: Verify candidate and historical apps offline
-        if: matrix.phase == 'installer' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         env:
           AWS_STUDIO_CI_PROJECT_NODE: ${{ steps.starter-cache.outputs.project_node }}
           npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
@@ -325,7 +276,7 @@ jobs:
           AWS_STUDIO_CANDIDATE: ${{ runner.temp }}/candidate
         run: node .github/scripts/release-smoke.mjs verify
       - name: Verify candidate and historical apps offline on Windows
-        if: matrix.phase == 'installer' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         env:
           AWS_STUDIO_CI_PROJECT_NODE: ${{ steps.starter-cache.outputs.project_node }}
           npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
@@ -333,11 +284,67 @@ jobs:
           AWS_STUDIO_CANDIDATE: ${{ runner.temp }}/candidate
         shell: pwsh
         run: |
-          # This CI shell's owner adjustment is scoped to its descendants.
-          # Qualify ordinary unelevated NTFS installations separately.
-          & ./.github/scripts/windows-user-owner.ps1
-          node .github/scripts/release-smoke.mjs verify
+          & ./.github/scripts/windows-user-owner.ps1 -VerifyInstaller
+          exit $LASTEXITCODE
+      - name: Restore project Node for source checks
+        if: github.event_name != 'pull_request' || runner.os == 'Linux' || matrix.os == 'macos-15'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.2
+          package-manager-cache: false
+      - name: Build and typecheck
+        if: github.event_name != 'pull_request' || runner.os == 'Linux'
+        timeout-minutes: 20
+        run: npm run build && npm run typecheck
+      - name: Prepare one isolated starter for this job
+        if: github.event_name != 'pull_request' || runner.os == 'Linux' || matrix.os == 'macos-15'
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          $project = node scripts/prepare-test-project.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AWS_STUDIO_TEST_PROJECT=$project" >> $env:GITHUB_ENV
+          "AWS_STUDIO_TEST_PLATFORM=$(node -p 'require("node:fs").realpathSync(process.cwd())')" >> $env:GITHUB_ENV
+      - name: Verify Prisma Access, GraphQL review and agent workflows in both themes
+        if: matrix.os == 'macos-15'
+        timeout-minutes: 25
+        run: |
+          npm exec --offline -- playwright install chromium
+          npm --workspace framework-studio run test:browser -- access-directives.spec.ts graphql-chain.spec.ts agent-panel.spec.ts --project=chromium-light --project=chromium-dark
+      - name: Framework and local runtimes
+        if: github.event_name != 'pull_request' || runner.os == 'Linux'
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace aws-studio test
+          exit $LASTEXITCODE
+      - name: Studio unit tests
+        if: github.event_name != 'pull_request' || runner.os == 'Linux'
+        timeout-minutes: 75
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:unit -- --studio-group=unit
+          exit $LASTEXITCODE
+      - name: Workspace creation and edit lifecycle
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 220
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:unit -- --studio-group=edits
+          exit $LASTEXITCODE
+      - name: Contract propagation and independent application
+        if: github.event_name != 'pull_request'
+        timeout-minutes: ${{ runner.os == 'Windows' && 175 || 85 }}
+        shell: pwsh
+        run: |
+          if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
+          npm --workspace framework-studio run test:contract-propagation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --workspace framework-studio run test:external-project
+          exit $LASTEXITCODE
 
   qualification:
     name: Release qualification
@@ -350,7 +357,11 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e 'length == 5 and all(.[]; .result == "success")' <<< "$RESULTS"
-          echo "Qualified $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "PR checks passed for $GITHUB_SHA. Full release checks still required." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Qualified $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   publish:
     name: Publish only the qualified artifact

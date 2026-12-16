@@ -88,14 +88,13 @@ arbitrary source rewrite needs explicit qualification.
    and uncommitted work. Keep the current and historical starter checkouts
    available through `AWS_STUDIO_STARTERS` with full Git history.
 4. Require **Release qualification** for main. Source, catalog, PostgreSQL,
-   packaging and every native job must pass. Each host runs three parallel jobs.
-   The installer job tests the shared archive. The edits job runs creation and
-   editing lifecycle tests with physical dependency trees. The unit job runs
-   all remaining Studio tests, the framework, contract propagation and external
-   project checks. Both Studio groups partition the same files as local
-   `npm run verify`. A PR update runs the matrix once. A merge to main runs
-   it again on the actual release commit. The Apple Silicon unit job includes
-   Prisma Access, GraphQL and agent browser tests in both Chromium themes.
+   packaging and every native job must pass. Each host installs the
+   same archive against current and historical applications in one job.
+   PRs run shared build, framework and unit checks on Linux, startup permission
+   tests on Windows and Chromium checks in both themes on Apple Silicon.
+   Main and manual qualification also run build, framework, unit, physical
+   creation and editing, contract propagation and external project checks on
+   every host. Only a full manual run on main can publish its tested archive.
    Review installed UI, migration and infrastructure evidence appropriate
    to the change. A passing source
    build alone never qualifies an installer. A canceled or partial run must
