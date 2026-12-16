@@ -204,6 +204,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ inputs.scope == 'release' && 330 || 30 }}
     env:
+      STUDIO_RELEASE_CHECKS: ${{ inputs.scope == 'release' && '1' || '0' }}
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:
       run:
@@ -317,7 +318,8 @@ jobs:
           package-manager-cache: false
       - name: Test Windows startup permissions without changing the token
         if: runner.os == 'Windows'
-        run: node --import tsx --test --test-concurrency=1 client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
+        run: |
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./.github/scripts/required-tests.mjs --test-reporter-destination=stderr client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
       - name: Build and typecheck
         if: inputs.scope == 'release'
         timeout-minutes: 20
@@ -333,14 +335,19 @@ jobs:
       - name: Verify Prisma Access, GraphQL review and agent workflows in both themes
         if: matrix.os == 'macos-15' && inputs.scope == 'release'
         timeout-minutes: 25
+        shell: bash
         run: |
           npm exec --offline -- playwright install chromium
-          npm --workspace framework-studio run test:browser -- access-directives.spec.ts graphql-chain.spec.ts agent-panel.spec.ts --project=chromium-light --project=chromium-dark
+          npm --workspace framework-studio run test:browser -- access-directives.spec.ts graphql-chain.spec.ts agent-panel.spec.ts --project=chromium-light --project=chromium-dark --reporter=list | tee "$RUNNER_TEMP/browser.log"
+          grep -Eq '[1-9][0-9]* passed' "$RUNNER_TEMP/browser.log"
+          if grep -Eq '[1-9][0-9]* (skipped|flaky|did not run)' "$RUNNER_TEMP/browser.log"; then exit 1; fi
       - name: Reproduce just the drawer regressions
         if: inputs.scope == 'drawer'
+        shell: bash
         run: |
           npm exec --offline -- playwright install chromium
-          npm --workspace framework-studio run test:browser -- agent-panel.spec.ts --grep 'Empty Agent suggestions stay|A new chat in a short drawer|Scrolling the empty state' --project=chromium-dark --project=chromium-light --repeat-each=3 --reporter=list
+          npm --workspace framework-studio run test:browser -- agent-panel.spec.ts --grep 'Empty Agent suggestions stay|A new chat in a short drawer|Scrolling the empty state' --project=chromium-dark --project=chromium-light --repeat-each=3 --reporter=list | tee "$RUNNER_TEMP/browser.log"
+          grep -Eq '(^| )24 passed' "$RUNNER_TEMP/browser.log"
       - name: Framework and local runtimes
         if: inputs.scope == 'release'
         timeout-minutes: 60

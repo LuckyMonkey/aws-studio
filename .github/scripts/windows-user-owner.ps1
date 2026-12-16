@@ -20,6 +20,7 @@ public static class StudioCiTokenOwner
     private const uint TokenAdjustDefault = 0x0080;
     private const int TokenUser = 1;
     private const int TokenOwner = 4;
+    private const int TokenDefaultDacl = 6;
     private const int InsufficientBuffer = 122;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -48,7 +49,7 @@ public static class StudioCiTokenOwner
     // normal startup checks must succeed. Never retry with the original token.
     public static int VerifyInstaller(string node, string cwd, bool probe)
     {
-        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary, out var source))
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary | TokenAdjustDefault, out var source))
             throw new InvalidOperationException("OpenProcessToken failed.", new Win32Exception());
         using (source)
         using (var admin = new IdentityReferenceBuffer())
@@ -58,6 +59,23 @@ public static class StudioCiTokenOwner
                 throw new InvalidOperationException("CreateRestrictedToken failed.", new Win32Exception());
             using (limited)
             {
+                // A service runner can default new kernel objects to Administrators
+                // and SYSTEM. Descendants must still be able to initialize after
+                // the Administrators SID becomes deny-only. Change only this
+                // restricted token's default for newly created objects.
+                var user = WindowsIdentity.GetCurrent().User.Value;
+                var acl = new System.Security.AccessControl.RawSecurityDescriptor(
+                    "D:(A;;GA;;;SY)(A;;GA;;;" + user + ")").DiscretionaryAcl;
+                var bytes = new byte[acl.BinaryLength];
+                acl.GetBinaryForm(bytes, 0);
+                var buffer = Marshal.AllocHGlobal(IntPtr.Size + bytes.Length);
+                try {
+                    var data = IntPtr.Add(buffer, IntPtr.Size);
+                    Marshal.Copy(bytes, 0, data, bytes.Length);
+                    Marshal.WriteIntPtr(buffer, data);
+                    if (!SetTokenInformation(limited, TokenDefaultDacl, buffer, IntPtr.Size + bytes.Length))
+                        throw new Win32Exception();
+                } finally { Marshal.FreeHGlobal(buffer); }
                 var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs " + (probe ? "probe" : "verify"));
                 GetStartupInfo(admin.Startup);
                 if (!CreateProcessAsUser(limited, node, cmd, IntPtr.Zero, IntPtr.Zero, true,

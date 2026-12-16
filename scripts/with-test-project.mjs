@@ -27,6 +27,10 @@ if (command === "node" && group?.startsWith("--studio-group=")) {
 if (process.env.GITHUB_ACTIONS === "true" && command === "node" && args.includes("--test")
     && !args.some(arg => arg === "--test-reporter" || arg.startsWith("--test-reporter="))) {
   args.unshift("--test-reporter=tap");
+  if (process.env.STUDIO_RELEASE_CHECKS === "1") {
+    const reporter = new URL("../.github/scripts/required-tests.mjs", import.meta.url);
+    args.unshift("--test-reporter=" + reporter.href, "--test-reporter-destination=stderr", "--test-reporter-destination=stdout");
+  }
 }
 const inherited = process.env.AWS_STUDIO_TEST_PLATFORM === platformRoot
   ? preparedTestProject(process.env.AWS_STUDIO_TEST_PROJECT) : undefined;

@@ -110,6 +110,15 @@ arbitrary source rewrite needs explicit qualification.
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
 
+The [CI test reporter](../../../.github/scripts/required-tests.mjs) rejects
+pending tests, unexpected skips and empty suites. Review [named exclusions](../../../.github/scripts/reviewed-skips.json)
+when changing a conditional test. Windows and POSIX tests must execute on the
+applicable host. The Linux database job must execute every listed live
+database case. A case-sensitive volume may skip the case-alias scenario.
+Report separate opt-ins (native sandbox and preview, disposable SQL, DNS and
+logging fixtures) as unverified unless exercised in their supported environment.
+They do not count as passing coverage.
+
 ### Local rehearsal
 
 After bootstrap, clean installation, build and `npm run verify`, run

@@ -34,6 +34,7 @@ jobs:
       - name: Check platform lock and documentation
         run: |
           node scripts/check-lockfile-platforms.mjs
+          node --test .github/scripts/required-tests.test.mjs
           node docs/aws-studio-knowledge/check.mjs
           python3 docs/check-links.py
       - name: Read the pinned starter commit

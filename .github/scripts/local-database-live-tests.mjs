@@ -30,7 +30,10 @@ Object.assign(env, {
   STUDIO_DATABASE_LIVE: "job3-disposable", FRAMEWORK_DATABASE_PERSISTENCE: "job2-disposable",
   npm_config_offline: "true", AWS_EC2_METADATA_DISABLED: "true", CHECKPOINT_DISABLE: "1",
 });
-const run = spawnSync(runtime.node, ["--import", "tsx", "--test", ...tests], {
+const run = spawnSync(runtime.node, ["--import", "tsx", "--test",
+  "--test-reporter=tap", "--test-reporter-destination=stdout",
+  "--test-reporter=" + new URL("./required-tests.mjs", import.meta.url).href,
+  "--test-reporter-destination=stderr", ...tests], {
   cwd: platformRoot, env, stdio: "inherit", windowsHide: true,
 });
 if (run.error) throw run.error;
