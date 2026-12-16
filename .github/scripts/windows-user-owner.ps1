@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # CI only. The installer must also run without administrative membership.
-param([switch]$VerifyInstaller)
+param([switch]$VerifyInstaller, [switch]$ProbeRuntimes)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'The Windows CI token owner helper requires Windows.' }
 
@@ -46,7 +46,7 @@ public static class StudioCiTokenOwner
     // Only launch the fixed offline verifier, as the same user with the
     // Administrators SID disabled and maximum privileges removed. Studio's
     // normal startup checks must succeed. Never retry with the original token.
-    public static int VerifyInstaller(string node, string cwd)
+    public static int VerifyInstaller(string node, string cwd, bool probe)
     {
         if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary, out var source))
             throw new InvalidOperationException("OpenProcessToken failed.", new Win32Exception());
@@ -58,7 +58,7 @@ public static class StudioCiTokenOwner
                 throw new InvalidOperationException("CreateRestrictedToken failed.", new Win32Exception());
             using (limited)
             {
-                var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs verify");
+                var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs " + (probe ? "probe" : "verify"));
                 GetStartupInfo(admin.Startup);
                 if (!CreateProcessAsUser(limited, node, cmd, IntPtr.Zero, IntPtr.Zero, true,
                     0, IntPtr.Zero, cwd, admin.Startup, out var child)) throw new InvalidOperationException("CreateProcessAsUser failed.", new Win32Exception());
@@ -157,6 +157,6 @@ public static class StudioCiTokenOwner
 }
 
 [StudioCiTokenOwner]::UseCurrentUserOwner()
-if ($VerifyInstaller) {
-    exit [StudioCiTokenOwner]::VerifyInstaller((Get-Command node.exe).Source, $PWD.Path)
+if ($VerifyInstaller -or $ProbeRuntimes) {
+    exit [StudioCiTokenOwner]::VerifyInstaller((Get-Command node.exe).Source, $PWD.Path, $ProbeRuntimes.IsPresent)
 }

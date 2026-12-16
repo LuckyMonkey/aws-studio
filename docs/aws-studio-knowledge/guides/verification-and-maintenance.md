@@ -20,7 +20,10 @@ related:
 ---
 # Verification and knowledge maintenance
 
-Build Studio and run `npm run verify` from the platform checkout. The platform
+Reproduce a failure with the smallest relevant test before using CI.
+Use `npm run test:quick` for the picker, first install, project runtime, release
+and toolchain checks. The warm target is 30 seconds. A first run also prepares
+the test starter. Use `npm run verify` for the full local build and suites. The platform
 uses the starter commit in `scripts/starters.json`. Before a clean install,
 set `AWS_STUDIO_STARTERS` to the local starter Git repository and run
 `node scripts/bootstrap-test-peer.mjs` with the pinned Node and npm 11
@@ -87,22 +90,23 @@ arbitrary source rewrite needs explicit qualification.
    compares protected source and dependency bytes, including existing receipts
    and uncommitted work. Keep the current and historical starter checkouts
    available through `AWS_STUDIO_STARTERS` with full Git history.
-4. Require **Release qualification** for main. Source, catalog, PostgreSQL,
-   packaging and every native job must pass. Each host installs the
-   same archive against current and historical applications in one job.
-   PRs run shared build, framework and unit checks on Linux, startup permission
-   tests on Windows and Chromium checks in both themes on Apple Silicon.
-   Main and manual qualification also run build, framework, unit, physical
-   creation and editing, contract propagation and external project checks on
-   every host. Only a full manual run on main can publish its tested archive.
-   Review installed UI, migration and infrastructure evidence appropriate
-   to the change. A passing source
-   build alone never qualifies an installer. A canceled or partial run must
-   be repeated. Use a new version for any correction to a published artifact.
-5. Only with publication authority, dispatch the workflow on main with
-   `publish` enabled. It repeats qualification and checks the current main SHA,
-   unused version and checksum before creating the GitHub release. Ordinary
-   pushes, tags, pull requests and default dispatches never publish. Restrict
+4. Require [Studio smoke](../../../.github/workflows/quick.yml) on PRs to
+   main. One Linux job checks metadata, documentation, startup, build and
+   types. Target five minutes excluding queue time. Neither a merge nor
+   ordinary Studio use triggers a release run. For a native regression,
+   dispatch `verify.yml` on the branch with `publish=false` and
+   `scope=windows` for the restricted installer or `scope=drawer` for both
+   Chromium themes and viewport sizes. Neither scope can qualify a release.
+5. With publication authority, dispatch once on main with `scope=release`
+   and `publish=true`. **Release qualification** requires source, catalog,
+   PostgreSQL, packaging and all four native hosts. Each runs build, framework,
+   unit, physical creation and editing, contract propagation and independent
+   project tests. Windows checks startup permissions and Apple Silicon runs
+   the browser suite. Check expected platform and opt-in exclusions against
+   the native and dedicated results. A canceled or partial run cannot publish.
+   The publish job checks the current main commit, unused version and SHA-256
+   of the same archive. A release dispatch with `publish=false` is a dry run
+   and cannot be promoted later. Restrict
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
 

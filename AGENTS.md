@@ -99,8 +99,21 @@ Use the local starter commit recorded by `scripts/starters.json` and the
 before a clean `npm ci --offline`. Platform integration tests share the
 pinned starter fixture. Use a disposable isolated copy for tests that write app
 source, private state, dependency trees or generated files. Use the platform
-root for framework and Studio source paths. Build Studio, then run
-`npm run verify` and the applicable focused suites.
+root for framework and Studio source paths.
+
+Reproduce failures locally with the smallest relevant test first. Run
+`npm run test:quick` for startup and compatibility feedback. Measure warm
+runtime and cold setup separately before adding a required check. Target
+30 seconds locally and five minutes for the single Linux PR job. Keep
+costly integration checks off the edit and PR path. Use the focused Windows
+or drawer dispatch for native failures. Do not repeatedly dispatch full
+qualification to diagnose a single test. Studio startup must never depend
+on CI or test execution.
+
+Keep `npm run verify` as the comprehensive local check. Release candidates
+require all documented gates on the exact archive before publication.
+Investigate unexpected skips and failures without relaxing assertions,
+hiding failures with retries or treating a PR check as release evidence.
 
 Use the opened app for offline dev/prod synthesis, application-specific code
 generation and Contract Chain checks. Verify both bundled and unbundled identity

@@ -80,10 +80,9 @@ Local application compute uses Docker with Linux containers.
 | `scripts/` | Release packaging, test starter selection, dependency bootstrap and lockfile checks |
 | `docs/` | Product documentation, package guides and linked source evidence |
 
-```sh
-npm run build
-npm run verify
-```
+Run `npm run test:quick` for focused startup and compatibility checks after
+preparing the pinned starter and dependencies. Run `npm run verify` for the
+full local build and suites. Neither command is required to open Studio.
 
 Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
 
