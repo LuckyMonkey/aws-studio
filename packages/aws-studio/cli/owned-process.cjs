@@ -51,6 +51,9 @@ exports.spawnWindowsJob = function spawnWindowsJob(file, args, options = {}) {
   return spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", exports.WINDOWS_JOB], {
     ...options, shell: false, windowsHide: true, detached: false,
     env: { ...env, SystemRoot: systemRoot, WINDIR: declared("WINDIR") ?? systemRoot, LOCALAPPDATA: localAppData, USERPROFILE: process.env.USERPROFILE ?? declared("USERPROFILE"), TEMP: temporary, TMP: temporary, TMPDIR: temporary,
+      // Avoid machine-wide module discovery for an isolated supervisor.
+      // windows-job.ps1 restores the caller's declared value (or absence).
+      ...(declared("PSModulePath") == null ? { PSModulePath: path.join(path.dirname(powershell), "Modules") } : {}),
       FRAMEWORK_STUDIO_WINDOWS_JOB_COMMAND: JSON.stringify({ file, args, parentPid: process.pid,
         temporary: restored }) },
   });
