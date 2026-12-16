@@ -250,9 +250,6 @@ jobs:
       - name: Acquire locked dependencies for the pinned starter
         id: starter-cache
         run: node .github/scripts/release-smoke.mjs acquire
-      - name: Test Windows startup permissions without changing the token
-        if: runner.os == 'Windows'
-        run: node --import tsx --test client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
       - name: Keep the acquired npm cache for every offline child
         shell: bash
         env:
@@ -292,6 +289,9 @@ jobs:
         with:
           node-version: 24.22.2
           package-manager-cache: false
+      - name: Test Windows startup permissions without changing the token
+        if: runner.os == 'Windows'
+        run: node --import tsx --test --test-concurrency=1 client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
       - name: Build and typecheck
         if: github.event_name != 'pull_request' || runner.os == 'Linux'
         timeout-minutes: 20
