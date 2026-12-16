@@ -104,8 +104,9 @@ root for framework and Studio source paths.
 Reproduce failures locally with the smallest relevant test first. Run
 `npm run test:quick` for startup and compatibility feedback. Measure warm
 runtime and cold setup separately before adding a required check. Target
-30 seconds locally and five minutes for the single Linux PR job. Keep
-costly integration checks off the edit and PR path. Use the focused Windows
+30 seconds locally and one to two minutes for the single Linux PR job
+excluding queue time. Keep costly integration checks off the edit and PR
+path. Use the focused Windows
 or drawer dispatch for native failures. Do not repeatedly dispatch full
 qualification to diagnose a single test. Studio startup must never depend
 on CI or test execution.

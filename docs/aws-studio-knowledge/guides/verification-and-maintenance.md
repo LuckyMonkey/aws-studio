@@ -92,8 +92,10 @@ arbitrary source rewrite needs explicit qualification.
    available through `AWS_STUDIO_STARTERS` with full Git history.
 4. Require [Studio smoke](../../../.github/workflows/quick.yml) on PRs to
    main. One Linux job checks metadata, documentation, startup, build and
-   types. Target five minutes excluding queue time. Neither a merge nor
-   ordinary Studio use triggers a release run. For a native regression,
+   types. Target one to two minutes excluding queue time. Build and type
+   checks overlap startup tests. A warm npm cache avoids a second starter
+   install, while the tests still install the physical app offline. Commits,
+   pushes and merges never trigger release qualification. For a native regression,
    dispatch `verify.yml` on the branch with `publish=false` and
    `scope=windows` for the restricted installer,
    `scope=windows-runtime` for CLI supervision and log persistence under
