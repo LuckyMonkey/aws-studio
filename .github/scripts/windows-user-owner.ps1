@@ -14,6 +14,8 @@ using Microsoft.Win32.SafeHandles;
 
 public static class StudioCiTokenOwner
 {
+    private const uint TokenAssignPrimary = 0x0001;
+    private const uint TokenDuplicate = 0x0002;
     private const uint TokenQuery = 0x0008;
     private const uint TokenAdjustDefault = 0x0080;
     private const int TokenUser = 1;
@@ -46,20 +48,20 @@ public static class StudioCiTokenOwner
     // normal startup checks must succeed. Never retry with the original token.
     public static int VerifyInstaller(string node, string cwd)
     {
-        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | 0x0002, out var source))
-            throw new Win32Exception();
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary, out var source))
+            throw new InvalidOperationException("OpenProcessToken failed.", new Win32Exception());
         using (source)
         using (var admin = new IdentityReferenceBuffer())
         {
             var group = new Group { Sid = admin.Sid };
             if (!CreateRestrictedToken(source, 1, 1, ref group, 0, IntPtr.Zero, 0, IntPtr.Zero, out var limited))
-                throw new Win32Exception();
+                throw new InvalidOperationException("CreateRestrictedToken failed.", new Win32Exception());
             using (limited)
             {
                 var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs verify");
                 GetStartupInfo(admin.Startup);
                 if (!CreateProcessAsUser(limited, node, cmd, IntPtr.Zero, IntPtr.Zero, true,
-                    0, IntPtr.Zero, cwd, admin.Startup, out var child)) throw new Win32Exception();
+                    0, IntPtr.Zero, cwd, admin.Startup, out var child)) throw new InvalidOperationException("CreateProcessAsUser failed.", new Win32Exception());
                 try {
                     if (WaitForSingleObject(child.Process, uint.MaxValue) != 0 ||
                         !GetExitCodeProcess(child.Process, out var result)) throw new Win32Exception();

@@ -252,7 +252,7 @@ jobs:
         run: node .github/scripts/release-smoke.mjs acquire
       - name: Test Windows startup permissions without changing the token
         if: runner.os == 'Windows'
-        run: node --import tsx --test client-app/test/windows-security.test.ts
+        run: node --import tsx --test client-app/test/windows-security.test.ts client-app/test/ci-windows-token-owner.test.ts
       - name: Keep the acquired npm cache for every offline child
         shell: bash
         env:
@@ -287,7 +287,7 @@ jobs:
           & ./.github/scripts/windows-user-owner.ps1 -VerifyInstaller
           exit $LASTEXITCODE
       - name: Restore project Node for source checks
-        if: github.event_name != 'pull_request' || runner.os == 'Linux' || matrix.os == 'macos-15'
+        if: github.event_name != 'pull_request' || matrix.os != 'macos-15-intel'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.22.2
@@ -297,7 +297,7 @@ jobs:
         timeout-minutes: 20
         run: npm run build && npm run typecheck
       - name: Prepare one isolated starter for this job
-        if: github.event_name != 'pull_request' || runner.os == 'Linux' || matrix.os == 'macos-15'
+        if: github.event_name != 'pull_request' || matrix.os != 'macos-15-intel'
         shell: pwsh
         run: |
           if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 }
