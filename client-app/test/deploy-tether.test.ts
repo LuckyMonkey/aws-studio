@@ -1,5 +1,6 @@
 import assert from "./support/assert";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -22,21 +23,21 @@ function alive(pid: number): boolean {
 }
 
 for (const forwardInput of [false, true]) test(`a tethered program and what it started stop when Studio is killed outright (forward input: ${forwardInput})`, async () => {
-  mkdirSync(scratchRoot, { recursive: true });
-  const directory = mkdtempSync(path.join(scratchRoot, "studio-tether-"));
   const pids: number[] = [];
   let parent: ReturnType<typeof spawn> | undefined;
   try {
-    const marker = path.join(directory, "grandchild.pid");
-    // Vite: started by the program, writes nothing, never exits on its own.
-    const grandchild = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`;
-    // npm: starts Vite, then keeps writing to its output, which reaches Studio.
-    const program = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "ignore" }); setInterval(() => process.stdout.write("tick\\n"), 50);`;
-    // Studio: reads the tether's output through a pipe, as the job manager does.
-    const studio = `const child = require("node:child_process").spawn(process.execPath, [${JSON.stringify(TETHER)}, ...${JSON.stringify(forwardInput ? ["--forward-input"] : [])}, process.execPath, "-e", ${JSON.stringify(program)}], { stdio: ["pipe", "pipe", "pipe"] }); child.stdout.resume(); child.stderr.resume(); setInterval(() => {}, 1000);`;
-    parent = spawn(process.execPath, ["-e", studio], { stdio: "ignore" });
-    for (let attempt = 0; attempt < 100 && !existsSync(marker); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-    const pid = Number(readFileSync(marker, "utf8"));
+    // Report the actual descendant PID over the same output pipe as the ticks.
+    // A cold Windows supervisor can still be starting when a fixed poll expires.
+    const grandchild = `console.log("ready:" + process.pid); setInterval(() => {}, 1000);`;
+    const program = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: ["ignore", "inherit", "ignore"] }); setInterval(() => process.stdout.write("tick\\n"), 50);`;
+    const studio = `const child = require("node:child_process").spawn(process.execPath, [${JSON.stringify(TETHER)}, ...${JSON.stringify(forwardInput ? ["--forward-input"] : [])}, process.execPath, "-e", ${JSON.stringify(program)}], { stdio: ["pipe", "pipe", "pipe"] });
+      require("node:readline").createInterface({input:child.stdout}).on("line", line => {
+        if (line.startsWith("ready:")) process.send(Number(line.slice(6)));
+      });
+      child.stderr.resume(); child.once("exit", () => process.send(null)); setInterval(() => {}, 1000);`;
+    parent = spawn(process.execPath, ["-e", studio], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    const [pid] = await once(parent, "message", { signal: AbortSignal.timeout(15_000) });
+    assert.ok(Number.isSafeInteger(pid) && pid > 0, "the fixture must report its live descendant before shutdown");
     pids.push(pid);
     assert.ok(alive(pid), "the program's own child runs");
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -52,7 +53,6 @@ for (const forwardInput of [false, true]) test(`a tethered program and what it s
   } finally {
     if (parent?.pid && alive(parent.pid)) parent.kill("SIGKILL");
     for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 

@@ -53,11 +53,21 @@ test("Docker installation controls leave the Agent tabs readable and clickable a
   }
 });
 /** Steps the drawer with its separator; the height must be a 24px step from the current one. */
-async function resizeDrawer(page: Page, height: number) {
+async function resizeDrawer(page: Page, height: number, start = 340) {
   const separator = tray(page).getByRole("separator", { name: "Resize bottom panel" });
-  const steps = (height - Number(await separator.getAttribute("aria-valuenow"))) / 24;
-  for (let step = 0; step < Math.abs(steps); step++) await separator.press(steps > 0 ? "ArrowUp" : "ArrowDown");
-  await expect(separator).toHaveAttribute("aria-valuenow", String(height));
+  // Before the first ResizeObserver delivery, ARIA reports the 100px minimum
+  // while key presses already use the rendered 340px drawer.
+  const expectHeight = async (value: number) => {
+    await expect(separator).toHaveAttribute("aria-valuenow", String(value));
+    await expect(page.locator("#studio-activity-drawer")).toHaveJSProperty("offsetHeight", value);
+  };
+  await expectHeight(start);
+  const delta = height > start ? 24 : -24;
+  expect((height - start) % 24 === 0).toBeTruthy();
+  for (let current = start; current !== height; current += delta) {
+    await separator.press(delta > 0 ? "ArrowUp" : "ArrowDown");
+    await expectHeight(current + delta);
+  }
 }
 const emptyStateLayout = (page: Page) => page.evaluate(() => {
   const panel = document.querySelector('[data-ui="agent-panel"]')!;
@@ -464,7 +474,7 @@ for (const { width, short } of [{ width: 1440, short: 148 }, { width: 390, short
   await resizeDrawer(page, 556);
   expect(await emptyStateLayout(page)).toEqual({ gap: 8, suggestionsShown: true, titleShown: true });
   // Too short for the whole block: the heading gives way, not the suggestions.
-  await resizeDrawer(page, short);
+  await resizeDrawer(page, short, 556);
   expect(await emptyStateLayout(page)).toEqual({ gap: 8, suggestionsShown: true, titleShown: false });
 });
 

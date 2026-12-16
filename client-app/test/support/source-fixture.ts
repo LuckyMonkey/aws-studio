@@ -42,7 +42,8 @@ export function includeFixtureSource(source: string): boolean {
 export function copyStudioTestProject(prefix: string, options: StudioTestProjectOptions = {}): string {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), `studio-test-${prefix}`));
   try {
-    copyIsolatedProject(testProjectRoot, root, { physicalRelease: true });
+    // A physical installation replaces the entire link farm. Build only one.
+    copyIsolatedProject(testProjectRoot, root, options.physicalDependencies ? { sourceOnly: true } : { physicalRelease: true });
     if (options.physicalDependencies) restorePreparedDependencies(root);
     return root;
   } catch (error) {

@@ -20,7 +20,10 @@ related:
 ---
 # Verification and knowledge maintenance
 
-Build Studio and run `npm run verify` from the platform checkout. The platform
+Reproduce a failure with the smallest relevant test before using CI.
+Use `npm run test:quick` for the picker, first install, project runtime, release
+and toolchain checks. The warm target is 30 seconds. A first run also prepares
+the test starter. Use `npm run verify` for the full local build and suites. The platform
 uses the starter commit in `scripts/starters.json`. Before a clean install,
 set `AWS_STUDIO_STARTERS` to the local starter Git repository and run
 `node scripts/bootstrap-test-peer.mjs` with the pinned Node and npm 11
@@ -87,19 +90,54 @@ arbitrary source rewrite needs explicit qualification.
    compares protected source and dependency bytes, including existing receipts
    and uncommitted work. Keep the current and historical starter checkouts
    available through `AWS_STUDIO_STARTERS` with full Git history.
-4. Require **Release qualification** for main. Source, catalog, PostgreSQL,
-   packaging and every native job must pass. The Apple Silicon job includes
-   Prisma Access, GraphQL and agent browser tests in both Chromium themes.
-   Review installed UI, migration and infrastructure evidence appropriate
-   to the change. A passing source
-   build alone never qualifies an installer. A canceled or partial run must
-   be repeated. Use a new version for any correction to a published artifact.
-5. Only with publication authority, dispatch the workflow on main with
-   `publish` enabled. It repeats qualification and checks the current main SHA,
-   unused version and checksum before creating the GitHub release. Ordinary
-   pushes, tags, pull requests and default dispatches never publish. Restrict
+4. Require [Studio smoke](../../../.github/workflows/quick.yml) on PRs to
+   main. One Linux job checks metadata, documentation, startup, build and
+   types. Target five minutes excluding queue time. Neither a merge nor
+   ordinary Studio use triggers a release run. For a native regression,
+   dispatch `verify.yml` on the branch with `publish=false` and
+   `scope=windows` for the restricted installer,
+   `scope=windows-runtime` for CLI supervision and log persistence under
+   that same user, including child environment preservation, or `scope=drawer` for both Chromium themes and viewport
+   sizes. These focused scopes cannot qualify a release.
+5. With publication authority, dispatch once on main with `scope=release`
+   and `publish=true`. **Release qualification** requires source, catalog,
+   PostgreSQL, packaging and all four native hosts. Each runs build, framework,
+   unit, physical creation and editing, contract propagation and independent
+   project tests. Windows checks startup permissions and Apple Silicon runs
+   the browser suite. Check expected platform and opt-in exclusions against
+   the native and dedicated results. A canceled or partial run cannot publish.
+   The publish job checks the current main commit, unused version and SHA-256
+   of the same archive. A release dispatch with `publish=false` is a dry run
+   and cannot be promoted later. Restrict
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
+
+On macOS, the release job runs five memory-intensive or timing-sensitive
+Studio test files serially before the remaining unit files. Run
+`npm --workspace framework-studio run test:unit -- --studio-group=macos`
+to reproduce this step on a Mac. The unit group on other hosts includes
+these files. The ordinary local `test:unit` command still runs every file.
+The exporter fixture uses the CDK project configuration for source analysis
+and excludes unrelated ambient test types from its TypeScript program.
+
+The development framework sets `PSModulePath` inside the Windows PowerShell
+supervisor and file permission probes before loading cmdlets. These helpers
+use only built-in modules. The supervised app keeps its own environment.
+The Studio 1.0.1 installer still uses the original 1.0.0 framework archive.
+Its existing apps do not automatically receive this source fix. They can keep
+their pin and may still encounter slow shell startup on Windows hosts with
+large module catalogs. Qualify the fix with the next independent framework
+release before offering its reviewed pin update. No app edits or migrations
+are needed to keep using the existing release.
+
+The [CI test reporter](../../../.github/scripts/required-tests.mjs) rejects
+pending tests, unexpected skips and empty suites. Review [named exclusions](../../../.github/scripts/reviewed-skips.json)
+when changing a conditional test. Windows and POSIX tests must execute on the
+applicable host. The Linux database job must execute every listed live
+database case. A case-sensitive volume may skip the case-alias scenario.
+Report separate opt-ins (native sandbox and preview, disposable SQL, DNS and
+logging fixtures) as unverified unless exercised in their supported environment.
+They do not count as passing coverage.
 
 ### Local rehearsal
 

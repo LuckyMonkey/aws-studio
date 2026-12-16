@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDependencyCachePath, readSourceManifest } from "aws-studio/source/workspace";
 
 /** Execute repository-rooted commands against current public source, never the checkout's private state. */
-export function copyIsolatedProject(root: string, destination: string, options: { physicalRelease?: boolean } = {}): void {
+export function copyIsolatedProject(root: string, destination: string, options: { physicalRelease?: boolean; sourceOnly?: boolean } = {}): void {
   root = realpathSync(root);
   const source = readSourceManifest(root);
   mkdirSync(destination, { recursive: true });
@@ -17,6 +17,7 @@ export function copyIsolatedProject(root: string, destination: string, options: 
     writeFileSync(target, bytes, { flag: "wx", mode: entry.mode });
     for (let directory = path.dirname(file); directory.startsWith(`${root}${path.sep}`) && !parents.has(directory); directory = path.dirname(directory)) parents.add(directory);
   }
+  if (options.sourceOnly) return;
   // These commands reuse installed dependency code. Workspace
   // links must instead point into this copy, or __dirname would escape isolation.
   for (const directory of parents) {

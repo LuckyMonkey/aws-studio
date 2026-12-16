@@ -1,6 +1,9 @@
 # Native Windows process-tree ownership for trusted host commands. No command is interpreted
 # by PowerShell: the private environment value contains a file and argv as JSON.
 $ErrorActionPreference = 'Stop'
+# Set this after shell startup, before cmdlet discovery. The job restores
+# the declared child environment from the command specification below.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 try {
   $spec = $env:FRAMEWORK_STUDIO_WINDOWS_JOB_COMMAND | ConvertFrom-Json
   [Environment]::SetEnvironmentVariable('FRAMEWORK_STUDIO_WINDOWS_JOB_COMMAND', $null)

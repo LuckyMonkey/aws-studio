@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { historicalStarters } from "../../scripts/qualify-supported-starters.mjs
 import { readDistributionArchive } from "../../scripts/distribution-qualification.mjs";
 
 const [mode, ...extra] = process.argv.slice(2);
-assert.ok(["acquire", "pack", "verify"].includes(mode) && !extra.length, "Choose acquire, pack or verify.");
+assert.ok(["acquire", "acquire-current", "pack", "verify", "probe"].includes(mode) && !extra.length, "Choose acquire, acquire-current, pack, verify or probe.");
 const release = JSON.parse(readFileSync(path.join(platformRoot, "scripts/studio-release.json"), "utf8"));
 const { version: studioVersion } = JSON.parse(readFileSync(path.join(platformRoot, "package.json"), "utf8"));
 for (const version of [studioVersion, release.frameworkVersion, release.runtime.node, release.runtime.npm]) {
@@ -24,19 +25,43 @@ const npm = (toolchain, args, cwd = platformRoot, env = process.env, capture = f
   });
 const select = (root, node) => findProjectToolchain(root, { ...process.env, AWS_STUDIO_NODE: node });
 
-try {
-  if (mode === "acquire") {
+// Probe from the same restricted Windows process as the installer. The
+// ordinary resolver intentionally suppresses errors while searching PATH.
+function probeRuntime(executable, root) {
+  const node = realpathSync(executable);
+  const npmCli = realpathSync(path.join(path.dirname(node), "node_modules/npm/bin/npm-cli.js"));
+  const expected = readFileSync(path.join(root, ".nvmrc"), "utf8").trim();
+  const manager = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).packageManager;
+  for (const [args, version] of [[["--version"], "v" + expected], [[npmCli, "--version"], manager.slice(4)]]) {
+    console.log("Checking", node, ...args);
+    const actual = execFileSync(node, args, { encoding: "utf8", windowsHide: true, timeout: 10_000 }).trim();
+    assert.equal(actual, version);
+  }
+  const selected = select(root, node);
+  assert.equal(selected.node, node);
+  assert.equal(selected.npm, npmCli);
+}
+
+async function main() {
+  if (mode === "acquire" || mode === "acquire-current") {
     const project = select(platformRoot, process.execPath);
     // Acquire the exact app's locked registry content before the offline proof.
     // This step never executes lifecycle scripts from the starter or packages.
     const acquired = new Set();
-    for (const selection of [readStarterSelection(), ...historicalStarters()]) {
+    const selections = [readStarterSelection()];
+    if (mode === "acquire") selections.push(...historicalStarters());
+    for (const selection of selections) {
       const starter = path.join(scratch, selection.commit, selection.app);
-      if (acquired.has(starter)) continue;
+      if (existsSync(starter)) continue;
       writeStarterFiles(starter, readStarterFiles(selection));
       const appRuntime = select(starter, process.execPath);
+      // Only deduplicate the registry cache fill. Both offline installs and
+      // both historical/current provenance checks still run independently.
+      const key = [appRuntime.node, appRuntime.npm,
+        createHash("sha256").update(readFileSync(path.join(starter, "package-lock.json"))).digest("hex")].join("\n");
+      if (acquired.has(key)) continue;
       npm(appRuntime, ["ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund"], starter);
-      acquired.add(starter);
+      acquired.add(key);
       console.log(`Acquired ${selection.app} at ${selection.commit} on ${process.platform}/${process.arch}.`);
     }
     const cache = realpathSync(npm(project, ["config", "get", "cache"], platformRoot, process.env, true).trim());
@@ -48,12 +73,21 @@ try {
   } else {
     const projectNode = process.env.AWS_STUDIO_CI_PROJECT_NODE;
     const cache = process.env.npm_config_cache;
-    assert.ok(projectNode && path.isAbsolute(projectNode) && cache && path.isAbsolute(cache),
+    assert.ok(projectNode && path.isAbsolute(projectNode) && (mode === "probe" || cache && path.isAbsolute(cache)),
       "Use the project Node executable and cache from the acquire step.");
     const pins = path.join(scratch, "studio-runtime");
     mkdirSync(pins);
     writeFileSync(path.join(pins, ".nvmrc"), release.runtime.node + "\n");
     writeFileSync(path.join(pins, "package.json"), JSON.stringify({ packageManager: `npm@${release.runtime.npm}` }));
+    if (mode === "probe") {
+      assert.equal(process.platform, "win32");
+      probeRuntime(process.execPath, pins);
+      probeRuntime(projectNode, platformRoot);
+      const { assertWindowsUserContext } = await import("../../packages/aws-studio/cli/windows-security.ts");
+      assertWindowsUserContext();
+      console.log("Both pinned toolchains and the Windows startup context passed.");
+      return;
+    }
     const studio = select(pins, process.execPath);
     const project = select(platformRoot, projectNode);
     assert.equal(studio.version, release.runtime.node);
@@ -92,6 +126,10 @@ try {
       }
     }
   }
+}
+
+try {
+  await main();
 } finally {
   rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

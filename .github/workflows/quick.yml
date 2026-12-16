@@ -1,0 +1,67 @@
+name: Studio pull request
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Studio smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: |
+            source/package-lock.json
+            source/scripts/starters.json
+      - name: Check platform lock and documentation
+        run: |
+          node scripts/check-lockfile-platforms.mjs
+          node --test .github/scripts/required-tests.test.mjs
+          node docs/aws-studio-knowledge/check.mjs
+          python3 docs/check-links.py
+      - name: Read the pinned starter commit
+        id: starter
+        run: node .github/scripts/export-starter-pin.mjs
+      - name: Check out the public starter fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.starter.outputs.repository }}
+          ref: ${{ steps.starter.outputs.commit }}
+          path: aws-studio-starter-projects
+          persist-credentials: false
+      - name: Prepare the generated peer from the recorded local starter
+        run: node scripts/bootstrap-test-peer.mjs
+      - name: Install the platform dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Acquire locked starter dependencies
+        id: starter-cache
+        run: node .github/scripts/release-smoke.mjs acquire-current
+      - name: Check startup, installation and runtime contracts
+        env:
+          npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
+        run: |
+          set -eo pipefail
+          npm run test:quick | tee "$RUNNER_TEMP/quick.tap"
+          awk '/^# pass / { passed=$3 } END { exit (passed < 23) }' "$RUNNER_TEMP/quick.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/quick.tap"
+          grep -Fx '# todo 0' "$RUNNER_TEMP/quick.tap"
+      - name: Build and typecheck
+        run: npm run build && npm run typecheck && git diff --exit-code

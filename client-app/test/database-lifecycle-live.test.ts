@@ -1,7 +1,8 @@
 import assert from "./support/assert";
+import { testProjectRoot, testProjectScratch } from "../../scripts/test-project";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import pg from "pg";
@@ -19,9 +20,8 @@ test("disposable Compose: reviewed initialization/migration, SQL failures, retai
   for (const name of ["POSTGRES_HOST_PORT", "FRAMEWORK_STUDIO_STATE_DIRECTORY", "COMPOSE_FILE"]) {
     assert.equal(process.env[name], undefined, `Unset ${name} before this disposable live test; inherited overrides must not redirect its database, history, or Compose project.`);
   }
-  const repository = path.resolve(__dirname, "../..");
-  const directory = path.join(repository, ".cache/framework-studio"); mkdirSync(directory, { recursive: true });
-  const root = mkdtempSync(path.join(directory, "database-live-"));
+  const repository = testProjectRoot;
+  const root = testProjectScratch("database-live-");
   const project = `matts-job3-db-${randomUUID().slice(0, 8)}`, ownership = "com.matts-aws-framework.job3";
   const volume = `${project}_campaign_data`;
   const evidence: Record<string, unknown>[] = [];
@@ -33,6 +33,9 @@ test("disposable Compose: reviewed initialization/migration, SQL failures, retai
   function compose(...args: string[]) { return docker(["compose", "--project-name", project, ...args]).stdout.trim(); }
   const source = '// use prisma-8\nmodel DemoItem {\n  label String @id(map: "demo_items_pkey")\n  @@map("demo_items")\n}\n';
   mkdirSync(path.join(root, "packages/database/prisma"), { recursive: true });
+  for (const file of [".nvmrc", "package.json"]) {
+    writeFileSync(path.join(root, file), readFileSync(path.join(repository, file)));
+  }
   symlinkSync(path.join(repository, "node_modules"), path.join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
   writeFileSync(path.join(root, "packages/database/package.json"), '{"private":true}');
   writeFileSync(path.join(root, "packages/database/prisma.config.ts"), 'import {definePrismaConfig} from "@prisma/cli-engine";\nimport {defineConfig} from "@prisma/orm-postgres/config";\nexport default definePrismaConfig({orm:defineConfig({contract:"prisma/contract.prisma",output:"src/generated",migrations:{dir:"prisma/migrations"}})});\n');

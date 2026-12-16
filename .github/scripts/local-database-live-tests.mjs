@@ -7,6 +7,8 @@ import { platformRoot } from "../../scripts/test-project-source.mjs";
 // point scoped to the existing isolated Compose and PostgreSQL test files.
 const tests = [
   "packages/aws-studio/database/test/local-startup-live.test.ts",
+  "packages/aws-studio/test/cdk/database-local-persistence.test.ts",
+  "client-app/test/database-lifecycle-live.test.ts",
   "client-app/test/database-team-lifecycle-live.test.ts",
   "client-app/test/compose-project-ownership-live.test.ts",
 ];
@@ -25,9 +27,13 @@ for (const key of Object.keys(env)) {
 }
 Object.assign(env, {
   AWS_STUDIO_TEST_PROJECT: app, AWS_STUDIO_TEST_PLATFORM: platformRoot, FRAMEWORK_REPOSITORY_ROOT: app,
+  STUDIO_DATABASE_LIVE: "job3-disposable", FRAMEWORK_DATABASE_PERSISTENCE: "job2-disposable",
   npm_config_offline: "true", AWS_EC2_METADATA_DISABLED: "true", CHECKPOINT_DISABLE: "1",
 });
-const run = spawnSync(runtime.node, ["--import", "tsx", "--test", ...tests], {
+const run = spawnSync(runtime.node, ["--import", "tsx", "--test",
+  "--test-reporter=tap", "--test-reporter-destination=stdout",
+  "--test-reporter=" + new URL("./required-tests.mjs", import.meta.url).href,
+  "--test-reporter-destination=stderr", ...tests], {
   cwd: platformRoot, env, stdio: "inherit", windowsHide: true,
 });
 if (run.error) throw run.error;
