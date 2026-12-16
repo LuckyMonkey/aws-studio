@@ -1,16 +1,11 @@
 import assert from "./support/assert";
-import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import express from "express";
-import { defineFrameworkConfig, succeed, workflow } from "aws-studio/config";
-import { LocalWorkflowEngine } from "../../packages/aws-studio/local/invocation/src/workflows";
-import { registerWorkflowRun } from "../../packages/aws-studio/local/invocation/src/workflow-run";
+import { startWorkflowFixture } from "../../packages/aws-studio/test/support/workflow-fixture";
 import { runCommand } from "../server/deploy/process";
 import { runLocalWorkflow } from "../server/workflow-run";
 import type { Snapshot } from "../shared/model";
@@ -20,26 +15,8 @@ import { snapshot } from "./browser/support/scenarios";
 test("Studio invokes the owned local interpreter with JSON sent through stdin", async context => {
   const root = mkdtempSync(path.join(tmpdir(), "studio-workflow-run-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  const config = defineFrameworkConfig({
-    defaults: { lambda: { runtime: "nodejs24", packaging: "zip", architecture: "arm64", memorySize: 128, timeoutSeconds: 10, bundling: {} } },
-    http: [], webSocket: [], services: [], events: [],
-    workflows: [{ fixture: workflow(({ input }) => succeed(input), { deploy: "local-only", timeoutSeconds: 10 }) }],
-  });
-  const engine = new LocalWorkflowEngine({
-    config, repositoryRoot: root, runnerUrl: "http://127.0.0.1",
-    tasks: { submit: () => { throw new Error("No tasks are declared in this fixture."); }, wait: async runId => ({ runId }), stop: async runId => ({ runId }) },
-  });
-  const app = express();
-  app.use(express.json());
-  registerWorkflowRun(app, { start: (id, input) => engine.start(id, input), rejected: () => {} });
-  const runner = app.listen(0, "127.0.0.1");
-  await once(runner, "listening");
-  context.after(async () => {
-    runner.closeAllConnections();
-    await new Promise<void>(resolve => runner.close(() => resolve()));
-    await engine.shutdown();
-  });
-  const port = (runner.address() as AddressInfo).port;
+  const { engine, port, close } = await startWorkflowFixture(root);
+  context.after(close);
   const original = snapshot().snapshot;
   const development = original.models.dev;
   const target = { ...development.targets[0]!, ref: "workflow:fixture", kind: "workflow", role: "workflow" } as const;
