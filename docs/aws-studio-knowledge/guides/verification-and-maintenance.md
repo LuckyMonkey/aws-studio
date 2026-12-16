@@ -95,8 +95,10 @@ arbitrary source rewrite needs explicit qualification.
    types. Target five minutes excluding queue time. Neither a merge nor
    ordinary Studio use triggers a release run. For a native regression,
    dispatch `verify.yml` on the branch with `publish=false` and
-   `scope=windows` for the restricted installer or `scope=drawer` for both
-   Chromium themes and viewport sizes. Neither scope can qualify a release.
+   `scope=windows` for the restricted installer,
+   `scope=windows-runtime` for CLI supervision and log persistence under
+   that same user, or `scope=drawer` for both Chromium themes and viewport
+   sizes. These focused scopes cannot qualify a release.
 5. With publication authority, dispatch once on main with `scope=release`
    and `publish=true`. **Release qualification** requires source, catalog,
    PostgreSQL, packaging and all four native hosts. Each runs build, framework,
