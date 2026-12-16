@@ -193,9 +193,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15-intel, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The Windows contract test alone allows 150 minutes. Leave room for
-    # the source suites, cold installs and both packaged application checks.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 300 || 210 }}
+    # Both hosted Macs and Windows exhausted two hours during source tests,
+    # before the contract replay and installed distribution checks.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 210 || 330 }}
     env:
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:

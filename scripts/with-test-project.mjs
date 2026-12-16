@@ -8,6 +8,12 @@ const useFrameworkRoot = options[0] === "--framework-root";
 if (useFrameworkRoot) options.shift();
 const [command, ...args] = options;
 if (command !== "node" && command !== "npm") throw new Error("Choose node or npm, followed by command arguments.");
+// A canceled native job loses the default reporter's end-of-run failure
+// details. Emit each failing assertion with its test in Actions.
+if (process.env.GITHUB_ACTIONS === "true" && command === "node" && args.includes("--test")
+    && !args.some(arg => arg === "--test-reporter" || arg.startsWith("--test-reporter="))) {
+  args.unshift("--test-reporter=tap");
+}
 const inherited = process.env.AWS_STUDIO_TEST_PLATFORM === platformRoot
   ? preparedTestProject(process.env.AWS_STUDIO_TEST_PROJECT) : undefined;
 const app = inherited ?? await prepareTestProject();

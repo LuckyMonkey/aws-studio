@@ -11,9 +11,10 @@ import { spawnOwnedProcess } from "aws-studio/cli/owned-process.cjs";
 import type { RealContractPropagationEvidence } from "./support/real-contract-propagation";
 import { assertContractFixtureRuntime } from "./support/contract-fixture-runtime";
 
-// Windows captures complete dependency trees. The cutover replay took 117 minutes
-// while the complete Studio suite ran in parallel.
-const contractTimeout = process.platform === "win32" ? 150 * 60_000 : 1_800_000;
+// With concurrent installed-tree checks, macOS reached saved-source API proof
+// after 25 minutes and timed out at 30 before the final independent CLI pass.
+// Windows took 117 minutes. Keep the per-command and stage limits separate.
+const contractTimeout = (process.platform === "win32" ? 150 : 60) * 60_000;
 
 test("real offline Prisma-to-consumer propagation integrates one candidate and explicitly renews saved-source proof", { timeout: contractTimeout }, async t => {
   assertContractFixtureRuntime();
