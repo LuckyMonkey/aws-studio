@@ -162,7 +162,7 @@ if (cleanupOnly) {
     assert.equal(readiness(sourceProof), null);
     const fixtureContract = path.join(sourceProof, "packages/database/prisma/contract.prisma");
     writeFileSync(fixtureContract, `${readFileSync(fixtureContract, "utf8")}\n// Simulated pulled database source; the actual checkout stays unchanged.\n`);
-    assert.match(readiness(sourceProof), /source, migration history or dependencies changed/);
+    assert.match(readiness(sourceProof), /^packages\/database\/prisma\/contract\.prisma changed after local storage was verified\./);
     console.log(JSON.stringify({ composeDatabaseSmoke: { project, changedCheckoutInputs: "blocked" } }));
 
     // A restart invalidates an exited verifier even when the volume is retained.
