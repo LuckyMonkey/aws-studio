@@ -135,6 +135,11 @@ try {
   // resolve the actual install tree for the production-only manifest.
   const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
   for (const [entry, value] of Object.entries<{ link?: boolean }>(lock.packages)) {
+    // The packed framework replaces the workspace link. Keep its nested pins
+    // at their installed paths so offline npm never needs registry metadata.
+    if (!value.link && entry.startsWith("packages/aws-studio/node_modules/")) {
+      lock.packages[entry.replace(/^packages\//, "node_modules/")] = value;
+    }
     if (entry && (!entry.startsWith("node_modules/") || value.link)) delete lock.packages[entry];
   }
   delete lock.packages["node_modules/aws-studio"];

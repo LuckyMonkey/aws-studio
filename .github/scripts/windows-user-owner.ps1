@@ -1,6 +1,6 @@
 #Requires -Version 7.0
-# CI only: normalize this short-lived shell's default object owner. Descendant
-# verification processes retain the same user, groups and privileges.
+# CI only. The installer must also run without administrative membership.
+param([switch]$VerifyInstaller, [switch]$ProbeRuntimes)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'The Windows CI token owner helper requires Windows.' }
 
@@ -14,11 +14,94 @@ using Microsoft.Win32.SafeHandles;
 
 public static class StudioCiTokenOwner
 {
+    private const uint TokenAssignPrimary = 0x0001;
+    private const uint TokenDuplicate = 0x0002;
     private const uint TokenQuery = 0x0008;
     private const uint TokenAdjustDefault = 0x0080;
     private const int TokenUser = 1;
     private const int TokenOwner = 4;
+    private const int TokenDefaultDacl = 6;
     private const int InsufficientBuffer = 122;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Group { public IntPtr Sid; public uint Attributes; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Child { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CreateRestrictedToken(SafeAccessTokenHandle source, uint flags,
+        uint count, ref Group disabled, uint deleteCount, IntPtr deleted,
+        uint restrictCount, IntPtr restricted, out SafeAccessTokenHandle result);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string image,
+        System.Text.StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity,
+        bool inherit, uint flags, IntPtr environment, string cwd, IntPtr startup, out Child child);
+    [DllImport("kernel32.dll", EntryPoint = "GetStartupInfoW")]
+    private static extern void GetStartupInfo(IntPtr startup);
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint timeout);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    // Only launch the fixed offline verifier, as the same user with the
+    // Administrators SID disabled and maximum privileges removed. Studio's
+    // normal startup checks must succeed. Never retry with the original token.
+    public static int VerifyInstaller(string node, string cwd, bool probe)
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary | TokenAdjustDefault, out var source))
+            throw new InvalidOperationException("OpenProcessToken failed.", new Win32Exception());
+        using (source)
+        using (var admin = new IdentityReferenceBuffer())
+        {
+            var group = new Group { Sid = admin.Sid };
+            if (!CreateRestrictedToken(source, 1, 1, ref group, 0, IntPtr.Zero, 0, IntPtr.Zero, out var limited))
+                throw new InvalidOperationException("CreateRestrictedToken failed.", new Win32Exception());
+            using (limited)
+            {
+                // A service runner can default new kernel objects to Administrators
+                // and SYSTEM. Descendants must still be able to initialize after
+                // the Administrators SID becomes deny-only. Change only this
+                // restricted token's default for newly created objects.
+                var user = WindowsIdentity.GetCurrent().User.Value;
+                var acl = new System.Security.AccessControl.RawSecurityDescriptor(
+                    "D:(A;;GA;;;SY)(A;;GA;;;" + user + ")").DiscretionaryAcl;
+                var bytes = new byte[acl.BinaryLength];
+                acl.GetBinaryForm(bytes, 0);
+                var buffer = Marshal.AllocHGlobal(IntPtr.Size + bytes.Length);
+                try {
+                    var data = IntPtr.Add(buffer, IntPtr.Size);
+                    Marshal.Copy(bytes, 0, data, bytes.Length);
+                    Marshal.WriteIntPtr(buffer, data);
+                    if (!SetTokenInformation(limited, TokenDefaultDacl, buffer, IntPtr.Size + bytes.Length))
+                        throw new Win32Exception();
+                } finally { Marshal.FreeHGlobal(buffer); }
+                var cmd = new System.Text.StringBuilder("\"" + node + "\" .github/scripts/release-smoke.mjs " + (probe ? "probe" : "verify"));
+                GetStartupInfo(admin.Startup);
+                if (!CreateProcessAsUser(limited, node, cmd, IntPtr.Zero, IntPtr.Zero, true,
+                    0, IntPtr.Zero, cwd, admin.Startup, out var child)) throw new InvalidOperationException("CreateProcessAsUser failed.", new Win32Exception());
+                try {
+                    if (WaitForSingleObject(child.Process, uint.MaxValue) != 0 ||
+                        !GetExitCodeProcess(child.Process, out var result)) throw new Win32Exception();
+                    return (int)result;
+                } finally { CloseHandle(child.Thread); CloseHandle(child.Process); }
+            }
+        }
+    }
+
+    private sealed class IdentityReferenceBuffer : IDisposable
+    {
+        public readonly IntPtr Sid, Startup;
+        public IdentityReferenceBuffer() {
+            var admin = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var bytes = new byte[admin.BinaryLength];
+            admin.GetBinaryForm(bytes, 0);
+            Sid = Marshal.AllocHGlobal(bytes.Length);
+            Marshal.Copy(bytes, 0, Sid, bytes.Length);
+            Startup = Marshal.AllocHGlobal(IntPtr.Size == 8 ? 104 : 68);
+        }
+        public void Dispose() { Marshal.FreeHGlobal(Startup); Marshal.FreeHGlobal(Sid); }
+    }
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
@@ -92,3 +175,6 @@ public static class StudioCiTokenOwner
 }
 
 [StudioCiTokenOwner]::UseCurrentUserOwner()
+if ($VerifyInstaller -or $ProbeRuntimes) {
+    exit [StudioCiTokenOwner]::VerifyInstaller((Get-Command node.exe).Source, $PWD.Path, $ProbeRuntimes.IsPresent)
+}

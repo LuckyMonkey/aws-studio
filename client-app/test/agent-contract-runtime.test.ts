@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { portableProofPolicy, projectVerifierRoot } from "aws-studio/contract-chain/portable-identity";
@@ -40,7 +41,7 @@ test("Coding binds origin to the same source revision as an inspector running in
   const asset = { file, digest: createHash("sha256").update(bytes).digest("hex") };
   const local = createRequire(path.join(testProjectRoot, "package.json"));
   const inspector = local.resolve("aws-studio/contract-chain/inspector");
-  const observed = await promisify(execFile)(runtime.node, ["--import", local.resolve("tsx"), "-e", `
+  const observed = await promisify(execFile)(runtime.node, ["--import", pathToFileURL(local.resolve("tsx")).href, "-e", `
     const { chainInputIdentity } = require(${JSON.stringify(inspector)});
     chainInputIdentity(process.cwd(), Buffer.from(${JSON.stringify(bytes)})).then(value => console.log(value));
   `], { cwd: root, env: projectRuntimeEnvironment(runtime) });
