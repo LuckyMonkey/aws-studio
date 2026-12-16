@@ -112,6 +112,14 @@ arbitrary source rewrite needs explicit qualification.
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
 
+On macOS, the release job runs five memory-intensive or timing-sensitive
+Studio test files serially before the remaining unit files. Run
+`npm --workspace framework-studio run test:unit -- --studio-group=macos`
+to reproduce this step on a Mac. The unit group on other hosts includes
+these files. The ordinary local `test:unit` command still runs every file.
+The exporter fixture uses the CDK project configuration for source analysis
+and excludes unrelated ambient test types from its TypeScript program.
+
 The development framework sets `PSModulePath` inside the Windows PowerShell
 supervisor and file permission probes before loading cmdlets. These helpers
 use only built-in modules. The supervised app keeps its own environment.

@@ -80,9 +80,26 @@ Local application compute uses Docker with Linux containers.
 | `scripts/` | Release packaging, test starter selection, dependency bootstrap and lockfile checks |
 | `docs/` | Product documentation, package guides and linked source evidence |
 
-Run `npm run test:quick` for focused startup and compatibility checks after
-preparing the pinned starter and dependencies. Run `npm run verify` for the
-full local build and suites. Neither command is required to open Studio.
+For platform development, clone both repositories side by side with full
+history. From the parent folder, use Node 24.22.2 and npm 11.19.1.
+
+```sh
+git clone https://github.com/drmatt13/aws-studio.git
+git clone https://github.com/drmatt13/aws-studio-starter-projects.git
+cd aws-studio
+node scripts/bootstrap-test-peer.mjs
+npm ci
+npm run test:quick
+npm run build
+npm run typecheck
+```
+
+If you already cloned both repositories, start at `cd aws-studio`. Run the
+bootstrap even if you previously opened Studio. It prepares the generated
+types from the pinned starter that the framework needs for type checking.
+Run `npm run verify` for the full local suites. To open Task Board directly,
+run `npm run studio -- --project ../aws-studio-starter-projects/task-board`.
+Use the picker to create an independent app for your own changes.
 
 Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
 

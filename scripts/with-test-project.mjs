@@ -14,13 +14,26 @@ if (command !== "node" && command !== "npm") throw new Error("Choose node or npm
 const group = args.at(-1);
 if (command === "node" && group?.startsWith("--studio-group=")) {
   const integration = new Set(["test/creation.test.ts", "test/editing-lifecycle.test.ts"]);
+  // Run memory-intensive and deadline-sensitive fixtures alone on hosted Macs.
+  // Other hosts keep these files in the ordinary unit group.
+  const serial = new Set(process.platform === "darwin" ? [
+    "test/agent-contract-runtime.test.ts", "test/agent-provider.test.ts", "test/isometric-ui.test.ts",
+    "test/naming-source.test.ts", "test/server-lifecycle.test.ts",
+  ] : []);
   const first = args.findIndex(arg => arg.startsWith("test/") && arg.endsWith(".test.ts"));
-  if (first < 0 || !args.includes("--test") || !["--studio-group=unit", "--studio-group=edits"].includes(group))
-    throw new Error("Expected a Studio unit or edits test group.");
+  if (first < 0 || !args.includes("--test") || !["--studio-group=unit", "--studio-group=edits", "--studio-group=macos"].includes(group))
+    throw new Error("Unknown Studio test group.");
   const files = readdirSync("test").filter(name => name.endsWith(".test.ts")).map(name => "test/" + name).sort();
-  if (files.length <= integration.size || [...integration].some(file => !files.includes(file)))
+  const classify = file => integration.has(file) ? "--studio-group=edits" : serial.has(file) ? "--studio-group=macos" : "--studio-group=unit";
+  const selected = files.filter(file => classify(file) === group);
+  if (!selected.length || [...integration, ...serial].some(file => !files.includes(file)))
     throw new Error("Studio test partition is incomplete.");
-  args.splice(first, args.length - first, ...files.filter(file => integration.has(file) === (group === "--studio-group=edits")));
+  args.splice(first, args.length - first, ...selected);
+  if (group === "--studio-group=macos") {
+    const concurrency = args.findIndex(arg => arg.startsWith("--test-concurrency="));
+    if (concurrency < 0) throw new Error("Expected explicit test concurrency.");
+    args[concurrency] = "--test-concurrency=1";
+  }
 }
 // A canceled native job loses the default reporter's end-of-run failure
 // details. Emit each failing assertion with its test in Actions.

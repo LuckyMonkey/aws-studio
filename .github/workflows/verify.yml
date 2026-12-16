@@ -362,6 +362,12 @@ jobs:
           if ($IsWindows) { & ./.github/scripts/windows-user-owner.ps1 -Check framework }
           else { npm --workspace aws-studio test }
           exit $LASTEXITCODE
+      - name: Isolated Studio tests on macOS
+        if: runner.os == 'macOS' && inputs.scope == 'release'
+        timeout-minutes: 45
+        run: |
+          /usr/bin/otool -L "$(command -v node)" > /dev/null
+          npm --workspace framework-studio run test:unit -- --studio-group=macos
       - name: Studio unit tests
         if: inputs.scope == 'release'
         timeout-minutes: 75
