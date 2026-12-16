@@ -102,6 +102,11 @@ an available conversational CLI does not guarantee an available coding runtime.
 Read-only toolchain grants reject filesystem roots, host home directories and
 directories containing the host working directory. Narrow versioned installations
 and inspected package aliases remain available; cached discovery never caches permission approval.
+On x64 Linux with a merged `/usr`, the dynamic loader can cross from `/lib64`
+to the system multiarch directory. When Node reports that loader, Studio
+allows its exact alias and canonical file for reading. Other library aliases
+still require the inspected library to remain under the resolved directory.
+This host change requires no app update, configuration edit or new permission.
 The agent supplies its own investigation, edits and development commands. Studio owns
 workspace preparation, permission boundaries, supervision, validation evidence and
 source integration rather than implementing another model/tool loop.

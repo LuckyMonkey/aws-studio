@@ -57,6 +57,14 @@ test("execution policy grants only candidate/scratch writes with a unique profil
   assert.deepEqual(profile.network, { enabled: false });
   assert.equal(profile.filesystem[p.cwd], "write");
   if (process.platform === "darwin") assert.equal(profile.filesystem[realpathSync("/tmp")], "deny");
+  const loader = "/lib64/ld-linux-x86-64.so.2";
+  if (process.platform === "linux" && process.arch === "x64" && existsSync(loader)
+    && realpathSync("/lib64") === "/usr/lib64" && realpathSync(loader) === "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2") {
+    assert.equal(profile.filesystem[loader], "read");
+    assert.equal(profile.filesystem[realpathSync(loader)], "read");
+    assert.equal(profile.filesystem["/lib64"], undefined);
+    assert.equal(profile.filesystem["/usr/lib64"], undefined);
+  }
   assert.equal(profile.filesystem[path.join(p.cwd, ".codex")], "deny");
   assert.equal(p.config.approval_policy, "never");
   const args = codexArguments(p);
