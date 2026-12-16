@@ -354,7 +354,9 @@ test("file and directory symlink consumers block review before Apply", () => {
 test("the generic CDK exporter is a no-op adapter while direct resource access remains blocked", () => {
   const scripts = path.join(root, "scripts");
   mkdirSync(scripts, { recursive: true });
-  writeFileSync(path.join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true, skipLibCheck: true, noEmit: true }, include: ["framework-config/**/*.ts", "scripts/resource-export.ts"] }));
+  // Match the app's CDK project and avoid pulling unrelated ambient test types into the fixture.
+  mkdirSync(path.join(root, "cdk-app"), { recursive: true });
+  writeFileSync(path.join(root, "cdk-app/tsconfig.json"), JSON.stringify({ compilerOptions: { types: [], lib: ["ES2022"], target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true, skipLibCheck: true, noEmit: true }, include: ["../framework-config/**/*.ts", "../scripts/resource-export.ts"] }));
   writeFileSync(path.join(scripts, "resource-export.ts"), 'export { resources } from "../framework-config/inputs";\nexport function collectDevelopmentResources(listed: unknown[], name: string, framework: unknown) { return { listed, name, framework }; }\n');
   const exporter = `import { resolve } from "node:path";
 import { createRequire } from "node:module";

@@ -745,7 +745,7 @@ test("nested Back and Resources commit history only after the unsaved-edit guard
   }
   ui.fireEvent.click(inspector().getByRole("button", { name: "Back to langgraph" }));
   await ui.waitFor(() => assert.ok(document.querySelector("dialog[open]")));
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Discard and Continue" }));
+  await ui.act(async () => { ui.fireEvent.click(ui.screen.getByRole("button", { name: "Discard and Continue" })); });
   await selectionIs("resource:langgraph");
   assert.equal(document.querySelector("dialog[open]"), null);
   assert.equal(document.querySelector('[data-slot="draft-footer"]'), null);
