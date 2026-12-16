@@ -26,14 +26,12 @@ export function currentUserSid(): string {
 }
 
 function powershell(script: string): string {
-  const executable = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
-  // A log writer runs with a minimal environment. Its permission checks only
-  // need inbox modules and should not scan machine-wide module installations.
-  const env = process.env.PSModulePath ? process.env
-    : { ...process.env, PSModulePath: path.join(path.dirname(executable), "Modules") };
-  const result = spawnSync(executable, [
-    "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; ${script}`,
-  ], { env, encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 });
+  // Windows PowerShell may expand a system-only module path at startup.
+  // Limit discovery inside the helper before the first cmdlet is loaded.
+  const preamble = "$ErrorActionPreference = 'Stop'; $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules');";
+  const result = spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"), [
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `${preamble} ${script}`,
+  ], { encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 });
   if (result.error || result.status !== 0 || result.signal) throw new Error("Windows could not verify private Studio filesystem permissions. Use a local NTFS directory owned by this user and run Studio from an unelevated terminal.");
   return result.stdout.trim();
 }

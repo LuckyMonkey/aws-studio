@@ -112,9 +112,9 @@ arbitrary source rewrite needs explicit qualification.
    direct branch, tag and release writes with repository rules and permissions.
    Workflow checks alone cannot constrain administrators publishing by hand.
 
-The development framework supplies the Windows PowerShell system module
-directory to isolated process supervisors and file permission probes when
-the caller omits `PSModulePath`. The supervised app keeps its own environment.
+The development framework sets `PSModulePath` inside the Windows PowerShell
+supervisor and file permission probes before loading cmdlets. These helpers
+use only built-in modules. The supervised app keeps its own environment.
 The Studio 1.0.1 installer still uses the original 1.0.0 framework archive.
 Its existing apps do not automatically receive this source fix. They can keep
 their pin and may still encounter slow shell startup on Windows hosts with
