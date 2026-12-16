@@ -19,12 +19,19 @@ const sizes = {
 } as const;
 const variants = {
   primary:
-    "border-ink bg-ink text-sheet font-semibold not-disabled:hover:bg-[color-mix(in_srgb,var(--ink)_85%,var(--sheet))]",
+    "border-ink bg-ink text-sheet font-semibold theme-light:shadow-filled not-disabled:hover:bg-[color-mix(in_srgb,var(--ink)_85%,var(--sheet))]",
   neutral:
-    "border-rule-strong bg-sheet font-medium not-disabled:hover:bg-wash not-disabled:hover:border-graphite",
+    "border-rule-strong bg-sheet font-medium theme-light:shadow-control not-disabled:hover:bg-wash not-disabled:hover:border-graphite",
   quiet:
     "border-rule-strong bg-transparent font-medium not-disabled:hover:bg-wash not-disabled:hover:border-graphite",
 } as const;
+/**
+ * A filled action that is unavailable. Dark fades the fill; on paper a faded ink or refuse fill
+ * becomes a grey or pink slab, so light draws an empty wash instead. A busy action keeps its fill,
+ * and forced colors keep the fade: system colours replace the wash, so opacity is the only cue.
+ */
+export const filledDisabledClasses =
+  "theme-light:not-forced-colors:disabled:not-aria-busy:border-rule theme-light:not-forced-colors:disabled:not-aria-busy:bg-wash theme-light:not-forced-colors:disabled:not-aria-busy:text-faint theme-light:not-forced-colors:disabled:not-aria-busy:opacity-100 theme-light:disabled:not-aria-busy:shadow-none";
 
 /** Also used by native anchors and router links; className is for placement, not overrides. */
 export function buttonClasses({
@@ -44,8 +51,9 @@ export function buttonClasses({
     sizes[size],
     size === "dense" ? "gap-1" : "gap-2",
     tone === "danger" && variant === "primary"
-      ? "border-refuse bg-refuse text-paper font-semibold not-disabled:hover:bg-[color-mix(in_srgb,var(--refuse)_85%,var(--paper))]"
+      ? "border-refuse bg-refuse text-paper font-semibold theme-light:shadow-filled not-disabled:hover:bg-[color-mix(in_srgb,var(--refuse)_85%,var(--paper))]"
       : variants[variant],
+    variant === "primary" && filledDisabledClasses,
     tone === "danger" && variant !== "primary" && "text-refuse",
     className,
   );

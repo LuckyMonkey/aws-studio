@@ -24,6 +24,8 @@ interface StudioContextValue {
   readonly awsProfiles: ModeProfiles;
   readonly awsProfile: string | undefined;
   readonly setAwsProfile: (mode: Mode, profile: string | undefined) => void;
+  readonly databaseTarget: string | undefined;
+  readonly setDatabaseTarget: (target: string) => void;
   readonly awsProfileCacheError: boolean;
   readonly model: ModeModel;
   readonly index: ModelIndex;
@@ -65,6 +67,7 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
   const query = useQueryClient();
   const [created, setCreated] = useState<{ id: string; revision: string }>();
   const [mode, setMode] = useState<Mode>("dev");
+  const [databaseTarget, setDatabaseTarget] = useState<string>();
   const databaseAliases = useMemo(() => {
     const aliases = new Map<string, string>();
     const models = response.snapshot.models;
@@ -159,6 +162,7 @@ export function StudioProvider(props: { readonly response: SnapshotResponse; rea
   };
   return <StudioContext.Provider value={{ response, snapshot, mode: draftState.mode,
     awsProfiles: aws.profiles, awsProfile: aws.profiles[draftState.mode], setAwsProfile: aws.setProfile, awsProfileCacheError: aws.cacheError,
+    databaseTarget, setDatabaseTarget,
     setMode: (next, onAccepted) => {
       if (next !== draftState.mode) draft.requestNavigation(() => { setMode(next); onAccepted?.(); });
       else onAccepted?.();

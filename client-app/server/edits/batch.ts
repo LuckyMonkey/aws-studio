@@ -120,10 +120,15 @@ function withUpgradeReview(response: BatchPlanResponse, upgrade: ProjectUpgrade)
   const binary = archive.alreadyPresent ? [] : [
     { file: archive.file, operation: "create" as const, diff: diffOf(archive.file, "", `npm archive integrity ${archive.integrity}\n`) },
   ];
+  const infrastructure = upgrade.statefulInfrastructure.reason === "no-production-target"
+    ? "Production stateful infrastructure impact is unverified. Neither revision declares a production target."
+    : upgrade.statefulInfrastructure.reason === "target-configuration"
+    ? "Production stateful infrastructure impact is unverified. Review the target's CDK configuration, account and region before comparing assemblies."
+    : "Production stateful infrastructure impact is unverified. Capture the before and after assemblies for the same named target with infrastructure:identity and compare their stateful changes. Review any deployment change set separately.";
   return { ...response, activatesDependencies: true,
     summaries: [...response.summaries, `Upgrade framework ${upgrade.previous} → ${upgrade.version}.${upgrade.outcome === "pending" ? " Contract Chain checks passed and receipt approval remains pending." : " Contract Chain checks passed."}`],
     changes: [...response.changes.filter(change => !changes.some(item => item.file === change.file)), ...changes, ...binary],
-    impact: [...response.impact, `Use project Node ${upgrade.runtime.version} and npm ${upgrade.runtime.npmVersion} to install and verify the approved dependencies offline. Apply activates them with the source and framework archive.`],
+    impact: [...response.impact, `Use project Node ${upgrade.runtime.version} and npm ${upgrade.runtime.npmVersion} to install and verify the approved dependencies offline. Apply activates them with the source and framework archive.`, infrastructure],
   };
 }
 
@@ -603,8 +608,9 @@ export class BatchEditor {
       if (edit.kind !== "field") continue;
       const { intent } = edit;
       const field = fieldById(intent.field);
-      const fact = model.fields[intent.target]?.find((fact) => fact.field === intent.field);
-      const origin = model.defaults?.find((group) => group.ref === intent.target)?.origin ?? model.targets.find((target) => target.ref === intent.target)?.origins[0];
+      const fieldModel = field?.mode ? state.snapshot.models[field.mode] : model;
+      const fact = fieldModel.fields[intent.target]?.find((fact) => fact.field === intent.field);
+      const origin = fieldModel.defaults?.find((group) => group.ref === intent.target)?.origin ?? fieldModel.targets.find((target) => target.ref === intent.target)?.origins[0];
       if (!field || !fact || !origin) throw new EditError(404, `${intent.target} has no editable setting ${intent.field}.`);
       const result = planEdit({ repositoryRoot: this.root, origin, field, fact, intent, files: new SourceFiles(overrides) });
       if ("refused" in result) throw new EditError(422, result.refused);
@@ -913,6 +919,12 @@ export class BatchEditor {
             diagnostics.push({ severity: "error", stage: "validate", message: "The proposed HTTP route must register GET and HEAD on the same Lambda." });
           }
           if (creation.network && Object.entries(creation.network).some(([key, value]) => JSON.stringify(model.networks?.find(network => network.id === creation.network!.id)?.[key as keyof NonNullable<ModeModel["networks"]>[number]]) !== JSON.stringify(value))) diagnostics.push({ severity: "error", stage: "validate", message: "The proposed network declaration does not contain the expected VPC." });
+          if (creation.databaseInput) {
+            const { id, field, input } = creation.databaseInput;
+            if (model.managedDatabase?.id !== id || model.managedDatabase.settingsInputs?.[field] !== input) {
+              diagnostics.push({ severity: "error", stage: "validate", message: `Creation must map the new input to database settings.${field}.` });
+            }
+          }
           if (creation.database) {
             const database = model.managedDatabase;
             if (!database || database.provisioning !== "framework" || database.id !== creation.database.id

@@ -1,5 +1,33 @@
 import { test, expect } from "./support/test";
 
+for (const edited of [false, true]) test(`settings retry ${edited ? "keeps a manual URL" : "fills an untouched URL"}`, async ({ page, studio }) => {
+  const recovered = "ws://studio-fixture.invalid/recovered";
+  const manual = "ws://studio-fixture.invalid/manual";
+  let reads = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", "/api/websockets/defaults", async route => {
+    if (++reads === 1) return route.fulfill({ status: 500, json: { error: "Fixture settings unavailable." } });
+    await pending;
+    await route.fulfill({ json: { local: recovered, apiGateway: "" } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await studio.goto("/websockets");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Couldn’t read the WebSocket defaults. Fixture settings unavailable. Enter a URL to connect.");
+  await expect(alert).not.toContainText("..");
+  const url = page.getByRole("textbox", { name: "Local connection URL", exact: true });
+  if (edited) await url.fill(manual);
+  await alert.getByRole("button", { name: "Retry WebSocket settings" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Reading the WebSocket settings" })).toBeVisible();
+  await expect(url).toHaveValue(edited ? manual : "");
+  release();
+  await expect(url).toHaveValue(edited ? manual : recovered);
+  await expect(alert).toHaveCount(0);
+  expect(reads).toBe(2);
+});
+
 test("Source mode owns one socket panel and switching closes the previous connection", async ({ page, studio }) => {
   let localClosed = false;
   await page.routeWebSocket(/^ws:\/\/studio-fixture\.invalid\/local\?/, socket => {

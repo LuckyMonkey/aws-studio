@@ -84,6 +84,7 @@ function outputsOf(state, stack) {
     OutputKey: key, Description: output.Description,
     OutputValue: state.outputValues?.[key] ?? (key === "WebSocketAPIEndpoint"
       ? "wss://fake.execute-api.us-east-1.amazonaws.com/prod"
+      : output.Description?.startsWith("framework:stack-hook:v1:") ? `arn:aws:lambda:${stack.region}:${stack.account}:function:fake-${JSON.parse(output.Description.slice("framework:stack-hook:v1:".length)).id}`
       : typeof output.Value === "string" ? output.Value : `fake-${key}`),
     ...(output.Export?.Name ? { ExportName: output.Export.Name } : {}),
   }));
@@ -148,6 +149,7 @@ if (command === "deploy") {
       live(existing);
       console.log(`✅ ${stack.name}`);
     } else {
+      if (state.fakeCdk?.skipUnchanged && JSON.stringify(existing?.Template) === JSON.stringify(stack.template)) continue;
       if (!existing) { existing = { StackName: stack.name, StackId: `arn:aws:cloudformation:${stack.region}:${stack.account}:stack/${stack.name}/${Date.now()}` }; account.stacks.push(existing); }
       live(existing);
       console.log(`✅ ${stack.name}`);

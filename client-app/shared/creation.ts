@@ -1,6 +1,8 @@
 import { validateTags, type DeclarationTags } from "aws-studio/config/tags";
 import { defaultComputeDirectory, normalizeFrameworkDirectory } from "aws-studio/config";
+import { DATABASE_SETTING_INPUTS, type DatabaseSettings } from "aws-studio/config/database";
 import type { ModeModel } from "./model";
+import { STACK_HOOK_LABEL, STACK_HOOK_PHASES, type StackHookPhase } from "./stack-hooks";
 
 /**
  * Cognito's own provider and the framework's sign-in providers' names (see
@@ -28,7 +30,7 @@ interface Named { readonly id: string; readonly description: string; readonly ta
 interface Binding { readonly bindingResource: string; readonly bindingVariable: string }
 interface Lambda extends Named, Binding {
   readonly directory: string;
-  readonly category: "event" | "http" | "webSocket";
+  readonly category: "event" | "http" | "webSocket" | "customResource";
   readonly gateway?: string;
   readonly localReplay: boolean;
   readonly runtime: "nodejs24" | "nodejs22";
@@ -45,8 +47,8 @@ interface Lambda extends Named, Binding {
 }
 export type CreationRequest =
   | (Named & { readonly kind: "auth-provider"; readonly providerType: "oidc" | "saml"; readonly providerName: string; readonly scope: "both" | "dev" | "prod"; readonly issuer: string; readonly clientId: string; readonly secretEnvName: string; readonly scopes: readonly string[]; readonly metadataUrl: string; readonly emailAttribute: string; readonly givenNameAttribute: string; readonly familyNameAttribute: string; readonly emailVerifiedAttribute: string })
-  | (Lambda & { readonly kind: "function" })
-  | (Lambda & { readonly kind: "route"; readonly existingTarget: string })
+  | (Lambda & Partial<Record<StackHookPhase, boolean>> & { readonly kind: "function" })
+  | (Lambda & { readonly kind: "route"; readonly category: "http" | "webSocket"; readonly existingTarget: string })
   | (Named & { readonly kind: "stack"; readonly className: string; readonly template: "queue" | "bucket" | "identity-pool"; readonly scope: "both" | "dev" | "prod"; readonly readBucketArn?: string; readonly readPrefix?: string })
   | (Named & { readonly kind: "vpc"; readonly name: string; readonly cidr: string; readonly zones: 2 | 3; readonly nat: boolean; readonly ipv6: boolean; readonly s3: boolean; readonly dynamodb: boolean; readonly endpoints: readonly string[] })
   | (Named & { readonly kind: "database"; readonly vpc: string; readonly subnet: "private" | "isolated"; readonly databaseName: string })
@@ -56,7 +58,7 @@ export type CreationRequest =
   | (Named & Binding & { readonly kind: "agent"; readonly directory: string; readonly starter: "echo" | "model"; readonly deploy: CreationDeploy; readonly auth: boolean; readonly path: string; readonly gateways: readonly string[] })
   | (Named & { readonly kind: "gateway"; readonly protocol?: "http" | "websocket" | "agentcore"; readonly authorizerResource?: string; readonly tools: readonly string[]; readonly deploy: CreationDeploy })
   | (Named & Binding & { readonly kind: "tool"; readonly directory: string; readonly auth: boolean; readonly deploy: CreationDeploy | "inherit"; readonly gateway?: string })
-  | (Named & { readonly kind: "input"; readonly linkedToEnv?: boolean; readonly value?: string; readonly envName: string; readonly group: string; readonly required: boolean; readonly defaultValue: string; readonly choices: readonly string[]; readonly consumer: string; readonly consumerVariable: string })
+  | (Named & { readonly kind: "input"; readonly linkedToEnv?: boolean; readonly value?: string; readonly envName: string; readonly group: string; readonly required: boolean; readonly defaultValue: string; readonly choices: readonly string[]; readonly consumer: string; readonly consumerVariable: string; readonly databaseId?: string; readonly databaseField?: keyof DatabaseSettings })
   | (Named & { readonly kind: "secret"; readonly envName: string; readonly group: string; readonly required: boolean; readonly consumer: string; readonly consumerVariable: string });
 
 export interface CreationField {
@@ -112,7 +114,10 @@ const input: CreationField[] = [
 ];
 export const CREATORS: Record<CreationKind, { readonly label: string; readonly help: string; readonly fields: readonly CreationField[] }> = {
   "auth-provider": { label: "Authentication provider", help: "Add application-owned OIDC or SAML federation to the existing Cognito stack and app client. Review TypeScript, attribute mappings and environment scope. Secret values are authored only in CDK inputs and provisioned separately. Provider-side application configuration and real sign-in remain unverified.", fields: [id, description, tags, { key: "providerType", label: "Federation type", initial: "oidc", options: ["oidc", "saml"] }, { key: "providerName", label: "Cognito provider name", initial: "EnterpriseOIDC", help: "3–32 letters, digits, underscore or hyphen; begin with a letter. Stable once deployed." }, { key: "scope", label: "Deployment graphs", initial: "dev", options: ["both", "dev", "prod"] }, { key: "issuer", label: "OIDC issuer URL", initial: "https://idp.example.com", help: "HTTPS issuer with discovery support. Provider must support client_secret_post; verify discovery/JWKS endpoints and scopes separately." }, { key: "clientId", label: "OIDC client ID", initial: "replace-with-provider-client-id" }, { key: "secretEnvName", label: "Client secret environment variable", initial: "OIDC_CLIENT_SECRET", help: "The proposal declares input.secret with this name. Enter its value only in cdk-app/.env.<mode>; no secret value is accepted by this form." }, { key: "scopes", label: "OIDC scopes", initial: "openid,email,profile", type: "list" }, { key: "metadataUrl", label: "SAML metadata URL", initial: "https://idp.example.com/metadata", help: "HTTPS URL. Configure SP entity ID urn:amazon:cognito:sp:<pool-id> and ACS https://<cognito-domain>/saml2/idpresponse at your IdP." }, { key: "emailAttribute", label: "Provider email claim", initial: "email" }, { key: "givenNameAttribute", label: "Provider given-name claim", initial: "given_name" }, { key: "familyNameAttribute", label: "Provider family-name claim", initial: "family_name" }, { key: "emailVerifiedAttribute", label: "Provider verified-email claim", initial: "email_verified", help: "Map only an IdP claim that proves a verified address. Do not map an unverified address to true to bypass account-linking checks." }] },
-  function: { label: "Function", help: "Creates a TypeScript Lambda and its workload declaration. Event functions use local replay by default; add a compatible trigger in the Inspector.", fields: lambda },
+  function: { label: "Function", help: "Creates a TypeScript Lambda and its workload declaration. Event functions use local replay by default; add a compatible trigger in the Inspector.", fields: [
+    ...lambda.map(field => field.key === "category" ? { ...field, options: [...field.options!, "customResource"] } : field),
+    ...STACK_HOOK_PHASES.map(key => ({ key, label: STACK_HOOK_LABEL[key], initial: false, type: "boolean" as const })),
+  ] },
   database: {
     label: "RDS",
     help: "Configure the application's primary PostgreSQL database. Choose its production network here, then review production settings and retention in the inspector.",
@@ -160,7 +165,7 @@ export function creationDefaults(kind: CreationKind): Record<string, string | nu
   return { ...Object.fromEntries(CREATORS[kind].fields.map((field) => [field.key, field.initial])), tags: "{}" };
 }
 export function defaultImplementationDirectory(kind: CreationKind, id: string, category = "event"): string | undefined {
-  if (kind === "function" || kind === "route") return defaultComputeDirectory(category === "http" ? "http" : category === "webSocket" ? "webSocket" : "event", id);
+  if (kind === "function" || kind === "route") return defaultComputeDirectory(category === "http" || category === "webSocket" || category === "customResource" ? category : "event", id);
   if (kind === "tool" || kind === "agent" || kind === "service" || kind === "task") return defaultComputeDirectory(kind, id);
   return undefined;
 }
@@ -172,7 +177,8 @@ export function readCreationRequest(raw: unknown): CreationRequest {
   if (!CREATION_KINDS.includes(record.kind as CreationKind)) return fail("kind", "Choose a supported resource type.");
   const kind = record.kind as CreationKind;
   const fields = CREATORS[kind].fields;
-  if (Object.keys(record).some((key) => key !== "kind" && key !== "tags" && !fields.some((field) => field.key === key))) return fail("kind", "This resource request contains unsupported settings.");
+  const databaseBinding = (key: string) => kind === "input" && (key === "databaseId" || key === "databaseField");
+  if (Object.keys(record).some((key) => key !== "kind" && key !== "tags" && !databaseBinding(key) && !fields.some((field) => field.key === key))) return fail("kind", "This resource request contains unsupported settings.");
   let tags: DeclarationTags;
   try { tags = validateTags(typeof record.tags === "string" ? JSON.parse(record.tags) : record.tags ?? {}, "tags"); }
   catch (error) { return fail("tags", error instanceof SyntaxError ? "Tags must be a string key/value map." : error instanceof Error ? error.message : String(error)); }
@@ -211,6 +217,13 @@ export function readCreationRequest(raw: unknown): CreationRequest {
       const field = linked ? "defaultValue" : "value";
       if ((!linked || value) && !String(value).trim()) return fail(field, linked ? "Enter a non-blank default or leave it empty." : "Enter a non-blank standalone value.");
       if ((result.choices as string[]).length && value && !(result.choices as string[]).includes(String(value))) return fail(field, linked ? "Choose a default from the allowed values." : "Choose a value from the allowed values.");
+      if (record.databaseId !== undefined || record.databaseField !== undefined) {
+        if (typeof record.databaseId !== "string" || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(record.databaseId)
+          || typeof record.databaseField !== "string" || !Object.hasOwn(DATABASE_SETTING_INPUTS, record.databaseField)
+          || result.consumer || result.consumerVariable) return fail("kind", "Choose one managed database setting for this public input.");
+        result.databaseId = record.databaseId;
+        result.databaseField = record.databaseField;
+      }
     }
     if (!!result.consumer !== !!result.consumerVariable || (result.consumerVariable && !/^[A-Z][A-Z0-9_]*$/.test(String(result.consumerVariable)))) return fail("consumerVariable", "Choose a workload and an uppercase environment variable.");
   }
@@ -236,11 +249,13 @@ export function readCreationRequest(raw: unknown): CreationRequest {
     if (!Object.hasOwn(record, "gateway")) delete result.gateway;
     if (kind === "route" && result.gateway === "") return fail("gateway", "Select a gateway for this route.");
     if (result.gateway && result.category === "event") return fail("gateway", "Event functions use native triggers.");
+    if (result.category === "customResource" && (result.gateway || result.path)) return fail("gateway", "Custom Resource functions run on stack lifecycle events.");
+    if (result.category !== "customResource" && STACK_HOOK_PHASES.some(phase => result[phase] === true)) return fail("category", "Choose Custom Resource to configure production stack events.");
     if (result.gateway === "" && kind === "function") {
       if (result.path || result.head) return fail("gateway", "Select a gateway to register a route.");
     }
   }
-  if ((kind === "route" || kind === "function") && result.category !== "event" && (kind === "route" || result.gateway !== "")) {
+  if ((kind === "route" || kind === "function") && (result.category === "http" || result.category === "webSocket") && (kind === "route" || result.gateway !== "")) {
     if (result.category === "http" ? !/^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(String(result.path)) : !/^(?:\$(?:connect|disconnect|default)|[A-Za-z][A-Za-z0-9_-]*)$/.test(String(result.path))) return fail("path", "Enter a literal HTTP path or supported WebSocket route key.");
   }
   if (kind === "gateway" && result.protocol === "http" && !result.authorizerResource) return fail("authorizerResource", "Select the application's Cognito user pool.");

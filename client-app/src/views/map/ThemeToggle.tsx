@@ -3,13 +3,10 @@ import { toggleStudioTheme, useStudioTheme } from "../../theme";
 import { cx } from "../../ui/classes";
 import { mapFloatingButtonClasses } from "../map-styles";
 
-export function ThemeToggle({ motion }: { motion: boolean }) {
+export function ThemeToggle() {
   const dark = useStudioTheme() === "dark";
   const label = `Switch to ${dark ? "light" : "dark"} mode`;
-  const iconClasses = cx(
-    "absolute",
-    motion && "transition-[opacity,translate,rotate,scale] duration-500 ease-[cubic-bezier(.22,1,.36,1)] motion-reduce:transition-none",
-  );
+  const Icon = dark ? Moon : Sun;
   return (
     <button
       type="button"
@@ -18,17 +15,11 @@ export function ThemeToggle({ motion }: { motion: boolean }) {
       title={label}
       onClick={toggleStudioTheme}
     >
-      <Sun
+      <Icon
         size={20}
         strokeWidth={1.75}
         aria-hidden
-        className={cx(iconClasses, "text-local", dark ? "translate-y-3 rotate-90 scale-50 opacity-0" : "translate-y-0 rotate-0 scale-100 opacity-100")}
-      />
-      <Moon
-        size={20}
-        strokeWidth={1.75}
-        aria-hidden
-        className={cx(iconClasses, "text-sky-200", dark ? "translate-y-0 rotate-0 scale-100 opacity-100" : "-translate-y-3 -rotate-90 scale-50 opacity-0")}
+        className={dark ? "text-sky-200" : "text-local-signal"}
       />
     </button>
   );

@@ -1,4 +1,6 @@
 export const stableVersion = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/;
+export const releaseVersion = new RegExp(stableVersion.source.slice(0, -1) + String.raw`(?:-mvp\.(?:0|[1-9]\d{0,8}))?$`);
+export const frameworkArchivePath = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*aws-studio-(?<version>[\d.]+(?:-mvp\.\d+)?)\.tgz$/;
 export const projectProtocol = 1;
 
 export interface FrameworkCompatibility {
@@ -17,21 +19,30 @@ export interface StudioDistribution {
 export function studioDistribution(value: unknown): StudioDistribution {
   const data = value as Partial<StudioDistribution> | null;
   if (!data || !isVersion(data.version) || !isVersion(data.frameworkVersion) ||
-    !isVersion(data.runtime?.node) || !isVersion(data.runtime?.npm) ||
+    !isRuntimeVersion(data.runtime?.node) || !isRuntimeVersion(data.runtime?.npm) ||
     (data.frameworkIntegrity !== undefined && !/^sha512-[A-Za-z0-9+/]{86}==$/.test(data.frameworkIntegrity))) {
     throw new Error("Invalid AWS Studio distribution metadata.");
   }
   return data as StudioDistribution;
 }
 
-function isVersion(value: unknown): value is string {
+function isRuntimeVersion(value: unknown): value is string {
   return typeof value === "string" && stableVersion.test(value);
 }
 
+function isVersion(value: unknown): value is string {
+  return typeof value === "string" && releaseVersion.test(value);
+}
+
 export function releaseIsOlder(version: string, required: string): boolean {
-  const current = version.split(".").map(Number), minimum = required.split(".").map(Number);
+  const [core, build] = version.split("-mvp.");
+  const [minimumCore, minimumBuild] = required.split("-mvp.");
+  const minimum = minimumCore!.split(".").map(Number);
+  const current = core!.split(".").map(Number);
   const component = current.findIndex((value, index) => value !== minimum[index]);
-  return component >= 0 && current[component]! < minimum[component]!;
+  if (component >= 0) return current[component]! < minimum[component]!;
+  if (build === undefined) return false;
+  return minimumBuild === undefined || Number(build) < Number(minimumBuild);
 }
 
 // Retained historical fixtures can predate the static compatibility contract.

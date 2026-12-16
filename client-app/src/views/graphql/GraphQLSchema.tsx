@@ -24,7 +24,7 @@ export function GraphQLSchema({ schema }: { readonly schema: GraphQLSchemaInvent
       <section aria-label="GraphQL types" className={workbenchPanelClasses("grid content-start gap-2")}>
         <WorkbenchListHeading count={types.length}>Types</WorkbenchListHeading>
         <TextInput id="graphql-type-search" type="search" aria-label="Find a type or field" placeholder="Find a type or field" value={search} onChange={event => setSearch(event.target.value)} />
-        {types.length ? <div className={catalogListClasses}>{types.map(item => <button key={item.name} type="button" aria-label={`${item.name} ${item.kind}`} aria-pressed={type?.name === item.name} className={workbenchCompactChoiceClasses} onClick={() => setSelected(item.name)}>
+        {types.length ? <div className={catalogListClasses}>{types.map(item => <button key={item.name} type="button" aria-pressed={type?.name === item.name} className={workbenchCompactChoiceClasses} onClick={() => setSelected(item.name)}>
           <CatalogChoice name={item.name} kind={item.kind} />
         </button>)}</div> : <p className="m-0 px-3 text-caption text-graphite">No types match “{search}”.</p>}
       </section>

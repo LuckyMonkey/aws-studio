@@ -1,5 +1,5 @@
 {
   "repository": "https://github.com/drmatt13/aws-studio-starter-projects.git",
-  "commit": "47d90d7007e57638c7454ecc27e68170d533eebb",
-  "app": "reference-app"
+  "commit": "dac4776d63fb7d5498b3967d03f0cef0c934ee0e",
+  "app": "task-board"
 }

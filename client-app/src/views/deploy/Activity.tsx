@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import { cx } from "../../ui/classes";
 import { Button, buttonClasses } from "../../ui/Button";
 
@@ -49,11 +50,11 @@ function coveredByDockerStatus(job: JobView, jobs: readonly JobView[], docker: D
 
 /** The history row carries a running job's spinner; here the active step is a steady mark. */
 function StepIcon({ step, job }: { readonly step: JobStep; readonly job: JobView }) {
-  if (step.status === "done") return <Check size={13} aria-label="done" className="flex-none text-accept" />;
-  if (step.status === "running") return <CircleDot size={13} aria-label="running" className={cx("flex-none", toneClasses[statusTone(job)])} />;
-  if (step.status === "failed") return <X size={13} aria-label="failed" className="flex-none text-refuse" />;
-  if (step.status === "skipped") return <Minus size={13} aria-label="skipped" className="flex-none" />;
-  return <Circle size={13} aria-label="pending" className="flex-none" />;
+  if (step.status === "done") return <Check size={iconSize.caption} aria-label="done" className="flex-none text-accept" />;
+  if (step.status === "running") return <CircleDot size={iconSize.caption} aria-label="running" className={cx("flex-none", toneClasses[statusTone(job)])} />;
+  if (step.status === "failed") return <X size={iconSize.caption} aria-label="failed" className="flex-none text-refuse" />;
+  if (step.status === "skipped") return <Minus size={iconSize.caption} aria-label="skipped" className="flex-none" />;
+  return <Circle size={iconSize.caption} aria-label="pending" className="flex-none" />;
 }
 
 function StepTime({ step }: { readonly step: JobStep }) {
@@ -113,6 +114,7 @@ function JobSteps({ job }: { readonly job: JobView }) {
  * watch, the web client) are jobs too, until stopped.
  */
 export function Activity(props: {
+  readonly applicationName?: string;
   readonly jobs: readonly JobView[];
   readonly selected: string | undefined;
   readonly onSelect: (id: string | undefined) => void;
@@ -195,7 +197,7 @@ export function Activity(props: {
   const activeStep = headline?.steps?.find((step) => step.status === "running")?.label;
   const agentViews = mode === "agent" && props.open ? props.agentViews : undefined;
   const finished = useFinishedJob(props.jobs);
-  useTabStatus(props.jobs, finished);
+  useTabStatus(props.applicationName, props.jobs, finished);
 
   // Ctrl+` is the terminal toggle developers already know, and browsers leave it free.
   const opened = useRef(props.open);
@@ -268,13 +270,9 @@ export function Activity(props: {
             className={cx("inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border px-3 py-1 text-label font-medium transition-colors vp-480:px-2", mode === value ? "border-selected-rule bg-selected text-selected-ink" : "border-transparent bg-transparent text-graphite hover:bg-wash hover:text-ink")}>
             {/* The agent's state takes the icon's place and corner, so the views beside it never shift. */}
             {value === "activity" ? <span className="relative flex"><ListTodo size={14} aria-hidden /></span> : props.agentPending ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-label="Thinking" />
-              : <span className="relative flex"><Sparkles size={14} aria-hidden />{props.agentUnread ? <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accept" aria-label="New reply" /> : null}</span>}
+              : <span className="relative flex"><Sparkles size={14} aria-hidden />{props.agentUnread ? <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accept-signal" aria-label="New reply" /> : null}</span>}
             {value === "activity" ? "Activity" : "Agent"}
           </button>)}
-        </div> : null}
-        {agentViews ? <div className="relative z-1 col-start-2 row-start-1 flex items-center gap-3 justify-self-start vp-480:col-start-1 vp-480:row-start-2 vp-480:pb-1">
-          <span aria-hidden className="h-4 w-px bg-rule-strong vp-480:hidden" />
-          {agentViews}
         </div> : null}
         <button
           ref={toggle}
@@ -305,16 +303,21 @@ export function Activity(props: {
               <span className="text-graphite">Activity unavailable</span>
             ) : null}
           </span>
-          <ChevronUp size={15} className={cx("col-start-3 flex-none transition-transform duration-280 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none", props.open && "rotate-180", !props.agent && "vp-480:col-start-2")} aria-hidden />
+          <ChevronUp size={iconSize.control} className={cx("col-start-3 flex-none transition-transform duration-280 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none", props.open && "rotate-180", !props.agent && "vp-480:col-start-2")} aria-hidden />
         </button>
-        <DockerStatus
-          presence={props.docker}
-          onStart={props.onStartDocker}
-          onCheck={props.onCheckDocker}
-          className={cx("row-start-1 vp-480:row-start-2", !props.agent ? "col-start-2 vp-480:col-span-full vp-480:col-start-1 vp-480:px-2 vp-480:pb-2"
-            // One row height whether or not the views share it, so changing mode moves nothing.
-            : cx("col-start-3 vp-480:min-h-9 vp-480:pb-1", agentViews ? "vp-480:col-span-3 vp-480:col-start-2 vp-480:justify-end vp-480:pr-2" : "vp-480:col-span-full vp-480:col-start-1 vp-480:px-2"))}
-        />
+        <div className={cx("contents", !!props.agent && "vp-760:col-span-full vp-760:row-start-2 vp-760:flex vp-760:min-h-9 vp-760:flex-wrap vp-760:items-center vp-760:gap-x-3 vp-760:gap-y-1 vp-760:pr-2 vp-760:pb-1")}>
+          {agentViews ? <div className="relative z-1 col-start-2 row-start-1 flex items-center gap-3 justify-self-start">
+            <span aria-hidden className="h-4 w-px bg-rule-strong vp-760:hidden" />
+            {agentViews}
+          </div> : null}
+          <DockerStatus
+            presence={props.docker}
+            onStart={props.onStartDocker}
+            onCheck={props.onCheckDocker}
+            className={props.agent ? cx("col-start-3 row-start-1", !!agentViews && "vp-760:ml-auto")
+              : "col-start-2 row-start-1 vp-480:col-span-full vp-480:col-start-1 vp-480:row-start-2 vp-480:px-2 vp-480:pb-2"}
+          />
+        </div>
       </div>
       <div ref={drawer} id="studio-activity-drawer" data-ui={visible ? "activity-drawer" : undefined}
         aria-hidden={!props.open} inert={!props.open}

@@ -53,9 +53,9 @@ function render(element: ReturnType<typeof h>) {
   ui.render(h(query.QueryClientProvider, { client }, element));
 }
 
-test("a launch link's token leaves the address bar and fills the Source mode's one panel, with exported defaults where the link names none", async () => {
+test("an authenticated launch removes its token and uses only plain exported defaults", async () => {
   const api = await import("../src/api");
-  mock.method(api.api, "webSocketDefaults", async () => ({ local: "ws://localhost:8081?token=", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" }));
+  mock.method(api.api, "webSocketDefaults", async () => ({ local: "ws://localhost:8081", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" }));
   const page = await import("../src/views/websockets/WebSockets");
   launch = await import("../src/websockets/launch");
   assert.equal(window.location.hash, "", "the token is cleared as soon as the page loads");
@@ -64,22 +64,24 @@ test("a launch link's token leaves the address bar and fills the Source mode's o
 
   render(h(page.WebSocketsWorkspace, { mode: "dev" }));
   const local = await ui.screen.findByRole("textbox", { name: "Local connection URL" }) as HTMLInputElement;
-  assert.equal(local.value, "ws://localhost:9081/?token=header.payload.signature", "the link's local URL, with the token");
+  assert.equal(local.value, "ws://localhost:8081");
+  assert.match(ui.screen.getByRole("status").textContent!, /Not available in this baseline/);
   assert.ok(ui.screen.getByRole("region", { name: "Local" }).textContent!.includes("local-ws-dev-server under Compose"));
   assert.equal(ui.screen.queryByRole("textbox", { name: "AWS connection URL" }), null, "Development shows only the local panel");
-  assert.equal(ui.screen.queryByRole("heading", { level: 1 }), null, "the page has no title bar");
+  const heading = ui.screen.getByRole("heading", { name: "WebSockets", level: 1 });
+  assert.ok(heading.classList.contains("sr-only"), "the page heading stays available to screen readers");
   ui.cleanup();
 
   render(h(page.WebSocketsWorkspace, { mode: "prod" }));
   const aws = await ui.screen.findByRole("textbox", { name: "AWS connection URL" }) as HTMLInputElement;
-  assert.equal(aws.value, "wss://abc.execute-api.us-east-1.amazonaws.com/prod?token=header.payload.signature", "a non-WebSocket link value falls back to the exported default");
+  assert.equal(aws.value, "wss://abc.execute-api.us-east-1.amazonaws.com/prod");
   assert.ok(ui.screen.getByRole("region", { name: "AWS" }).textContent!.includes("The deployed API Gateway WebSocket stage"));
   assert.equal(ui.screen.queryByRole("textbox", { name: "Local connection URL" }), null, "Production shows only the AWS panel");
 });
 
 test("switching Source mode closes the open socket and shows the other mode's panel", async () => {
   const api = await import("../src/api");
-  mock.method(api.api, "webSocketDefaults", async () => ({ local: "ws://localhost:8081?token=", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" }));
+  mock.method(api.api, "webSocketDefaults", async () => ({ local: "ws://localhost:8081", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" }));
   const page = await import("../src/views/websockets/WebSockets");
   const client = new query.QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }); clients.push(client);
   const workspace = (mode: "dev" | "prod") => h(query.QueryClientProvider, { client }, h(page.WebSocketsWorkspace, { mode }));
@@ -100,7 +102,7 @@ test("switching Source mode closes the open socket and shows the other mode's pa
 
 test("a socket still opening closes immediately when the panel leaves and ignores a late open", async () => {
   const { WebSocketTester } = await import("../src/views/websockets/WebSocketTester");
-  render(h(WebSocketTester, { title: "Local", description: "local-ws-dev-server", initialConnectionURL: "ws://localhost:8081/?token=abc" }));
+  render(h(WebSocketTester, { title: "Local", description: "local-ws-dev-server", initialConnectionURL: "ws://localhost:8081/" }));
   const connect = ui.screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
   await ui.waitFor(() => assert.equal(connect.disabled, false));
   ui.fireEvent.click(connect);
@@ -113,7 +115,7 @@ test("a socket still opening closes immediately when the panel leaves and ignore
 
 test("a rejected WebSocket constructor records failure and permits another connection", async () => {
   const { WebSocketTester } = await import("../src/views/websockets/WebSocketTester");
-  render(h(WebSocketTester, { title: "Local", description: "Fixture", initialConnectionURL: "ftp://fixture.invalid" }));
+  render(h(WebSocketTester, { title: "Local", description: "Fixture", initialConnectionURL: "ws://fixture.invalid" }));
   const original = globalThis.WebSocket;
   Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: class { constructor() { throw new DOMException("Unsupported protocol", "SyntaxError"); } } });
   try {
@@ -185,21 +187,51 @@ test("prefills each panel from its launch parameter, keeping them after the toke
   });
   window.history.replaceState(null, "", `/?${search}#token=header.payload.signature`);
   launch.consumeLaunchToken();
-  assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, "ws://localhost:8081?token="), "ws://localhost:9081");
+  assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, "ws://localhost:8081"), "ws://localhost:9081");
   assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.apiGateway, ""), "wss://abc.execute-api.us-east-1.amazonaws.com/prod");
 });
 
 test("falls back to the exported setting when the launch link names no usable URL", () => {
   window.history.replaceState(null, "", `/?${launch.LAUNCH_URL_PARAMS.apiGateway}=https%3A%2F%2Fexample.com`);
-  assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, "ws://localhost:8081?token="), "ws://localhost:8081?token=");
+  assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, "ws://localhost:8081"), "ws://localhost:8081");
   assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.apiGateway, "wss://fallback.example/prod"), "wss://fallback.example/prod");
   assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.apiGateway, undefined), "");
   window.history.replaceState(null, "", `/?${launch.LAUNCH_URL_PARAMS.local}=not%20a%20url`);
   assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, ""), "");
 });
 
-test("fills the WebSocket token query without discarding other parameters", () => {
-  assert.equal(launch.connectionUrlWithToken("ws://localhost:8081/?mode=local&token=", "header.payload.signature"), "ws://localhost:8081/?mode=local&token=header.payload.signature");
+test("the launch URL drops a credential-bearing socket before it reaches the panel", () => {
+  const search = new URLSearchParams({ [launch.LAUNCH_URL_PARAMS.local]: "ws://localhost:8081/?token=fixture", kept: "true" });
+  window.history.replaceState(null, "", `/?${search}`);
+  assert.equal(launch.launchConnectionUrl(launch.LAUNCH_URL_PARAMS.local, "ws://localhost:8091"), "ws://localhost:8091");
+  assert.equal(window.location.search, "?kept=true");
+});
+
+test("private baseline refuses credential-bearing sockets and preserves plain URLs", () => {
+  assert.equal(launch.isUnauthenticatedSocketUrl("ws://localhost:8081/?mode=local"), true);
+  assert.equal(launch.isUnauthenticatedSocketUrl("wss://socket.example/stage"), true);
+  for (const address of [
+    "ws://localhost:8081/?mode=local&token=fixture",
+    "wss://socket.example/?access_token=fixture",
+    "wss://socket.example/?unrecognized=fixture",
+    "wss://socket.example/?X-Amz-Signature=fixture",
+    "ws://user:fixture@localhost:8081",
+    "ws://localhost:8081/#token=fixture",
+  ]) assert.equal(launch.isUnauthenticatedSocketUrl(address), false);
+});
+
+test("click and keyboard refuse a typed authenticated URL before creating a socket", async () => {
+  const { WebSocketTester } = await import("../src/views/websockets/WebSocketTester");
+  render(h(WebSocketTester, { title: "Local", description: "Fixture", initialConnectionURL: "ws://localhost:8081/?token=fixture" }));
+  const button = ui.screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+  const input = ui.screen.getByRole("textbox", { name: "Local connection URL" });
+  assert.equal(button.disabled, true);
+  ui.fireEvent.click(button);
+  ui.fireEvent.keyDown(input, { key: "Enter" });
+  assert.equal(FakeSocket.instances.length, 0);
+  ui.fireEvent.change(input, { target: { value: "ws://localhost:8081" } });
+  ui.fireEvent.keyDown(input, { key: "Enter" });
+  assert.equal(FakeSocket.instances.length, 1);
 });
 
 test("the defaults expose only the local port from root .env and the stage from the production export", () => {
@@ -208,13 +240,13 @@ test("the defaults expose only the local port from root .env and the stage from 
     assert.deepEqual(webSocketDefaults(root), { local: "", apiGateway: "" }, "no export yet: both modes start empty");
     // A development export's stage URL is not a production stage: only a prod deployment builds one.
     writeFileSync(path.join(root, ".env"), ["LOCAL_WS_DEV_SERVER_HOST_PORT=9081", "VITE_API_GATEWAY_WS_URL=wss://dev.execute-api.us-east-1.amazonaws.com/prod", "POSTGRES_PASSWORD=never-returned", ""].join("\n"));
-    assert.deepEqual(webSocketDefaults(root), { local: "ws://localhost:9081?token=", apiGateway: "" });
+    assert.deepEqual(webSocketDefaults(root), { local: "ws://localhost:9081", apiGateway: "" });
 
     mkdirSync(path.join(root, ".framework", "prod"), { recursive: true });
     const outputs = path.join(root, ".framework", "prod", "outputs.json");
     writeFileSync(outputs, JSON.stringify({ deployment: "example-prod", mode: "prod", outputs: { WEBSOCKET_API_URL: "wss://abc.execute-api.us-east-1.amazonaws.com/prod", USER_POOL_ID: "never-returned" } }));
     const defaults = webSocketDefaults(root);
-    assert.deepEqual(defaults, { local: "ws://localhost:9081?token=", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" });
+    assert.deepEqual(defaults, { local: "ws://localhost:9081", apiGateway: "wss://abc.execute-api.us-east-1.amazonaws.com/prod" });
     assert.doesNotMatch(JSON.stringify(defaults), /never-returned/);
 
     writeFileSync(path.join(root, ".env"), "LOCAL_WS_DEV_SERVER_HOST_PORT=not-a-port\n");
@@ -227,7 +259,7 @@ test("the defaults expose only the local port from root .env and the stage from 
 
 test("a panel connects, prefills the example payload, sends it, logs replies and records how the connection ended", async () => {
   const { WebSocketTester } = await import("../src/views/websockets/WebSocketTester");
-  render(h(WebSocketTester, { title: "Local", description: "local-ws-dev-server", initialConnectionURL: "ws://localhost:8081/?token=abc" }));
+  render(h(WebSocketTester, { title: "Local", description: "local-ws-dev-server", initialConnectionURL: "ws://localhost:8081/" }));
   const connect = ui.screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
   await ui.waitFor(() => assert.equal(connect.disabled, false));
   const payload = ui.screen.getByRole("textbox", { name: "Send payload" }) as HTMLTextAreaElement;
@@ -237,7 +269,7 @@ test("a panel connects, prefills the example payload, sends it, logs replies and
   ui.fireEvent.click(connect);
   assert.equal(FakeSocket.instances.length, 1);
   const socket = FakeSocket.instances[0]!;
-  assert.equal(socket.url, "ws://localhost:8081/?token=abc");
+  assert.equal(socket.url, "ws://localhost:8081/");
   assert.equal(connect.disabled, true, "one attempt at a time");
   await ui.act(async () => socket.onopen!());
   assert.ok(ui.screen.getByText("Connected to WebSocket"));

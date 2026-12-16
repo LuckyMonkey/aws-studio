@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { GRAPH_ACTIONS } from "aws-studio/database/access-graph";
 import { normalizedRule } from "aws-studio/database/access-syntax";
@@ -7,17 +7,20 @@ import {
   type RowRule, type SourceDirective,
 } from "aws-studio/database/client-access";
 import { fieldReaderCondition } from "../../shared/database-workbench";
+import { dialogTitleClasses } from "../inspector-ui";
 import { Button, buttonClasses } from "../ui/Button";
 import { Select } from "../ui/FormControls";
 import { IconButton } from "../ui/IconButton";
-import { AccessRuleForm } from "./AccessRuleForm";
+import { AccessRuleForm, type AccessRuleUndo } from "./AccessRuleForm";
 import { AccessCode } from "./AccessCode";
 import { InspectorDisclosure } from "./InspectorUI";
 import { accessDirectiveLine } from "./access-authoring";
 import { RolePermissionMatrix } from "./RolePermissionMatrix";
-import { fieldAccessSummary, grantSummary } from "./access-inspector-summary";
+import type { RoleMatrixSource } from "./access-matrix-changes";
+import { describeAuthoredRule, fieldAccessSummary, grantSummary } from "./access-inspector-summary";
 import { personas, sampleReadAccess, sampleReadFields, type ScenarioState } from "./access-lens";
 import type { ScopeKind } from "./prisma-access-language";
+import type { DeclaredSchema } from "../../shared/database";
 
 type ParsedAccess = ReturnType<typeof readClientAccess>;
 export type AccessSelection = { readonly kind: "model" | "enum"; readonly name: string; readonly line: number; readonly member?: string };
@@ -35,7 +38,11 @@ export interface PrismaAccessInspectorProps {
   };
   readonly policyModuleHref?: string;
   readonly modules?: AccessModules;
-  readonly onApplySource?: (next: string) => void;
+  /** The saved contract, read once per revision: the role matrix marks cells that differ from it. */
+  readonly savedAccess?: RoleMatrixSource;
+  readonly draftVersion?: number;
+  readonly validatedSchema?: DeclaredSchema;
+  readonly onApplySource?: (next: string) => AccessRuleUndo | void;
   readonly onNavigate: (line: number) => void;
   /** Puts the cursor in the source at the authored rule. */
   readonly onEditSource?: (line: number, offset?: number) => void;
@@ -43,6 +50,7 @@ export interface PrismaAccessInspectorProps {
 }
 
 const code = "font-mono wrap-anywhere";
+const sourceLinkTarget = "min-h-6 min-w-6";
 const quiet = "text-caption text-graphite";
 const section = "border-b border-rule px-4 py-3";
 const actions = { read: "Read", create: "Create", update: "Update", delete: "Delete" } as const;
@@ -68,7 +76,7 @@ export function accessSelectionAt(lines: readonly string[], { index }: ParsedAcc
 function SourceLink({ line, onNavigate, children, identifier }: {
   line: number; onNavigate: PrismaAccessInspectorProps["onNavigate"]; children: ReactNode; identifier?: boolean;
 }) {
-  return <Button type="button" variant="link" className={identifier ? code : undefined} title={`Go to line ${line} in source`} onClick={() => onNavigate(line)}>{children}</Button>;
+  return <Button type="button" variant="link" className={identifier ? `${sourceLinkTarget} ${code}` : sourceLinkTarget} title={`Go to line ${line} in source`} onClick={() => onNavigate(line)}>{children}</Button>;
 }
 
 function PolicyModuleLink({ href }: { href?: string }) {
@@ -152,7 +160,7 @@ function Preview({ parsed, selection }: { parsed: ParsedAccess; selection: Acces
 }
 
 function Commands({ commands, href, onNavigate }: { commands: readonly { name: string; who: string; write: CommandWrite; line?: number }[]; href?: string; onNavigate: (line: number) => void }) {
-  return <InspectorDisclosure title="Commands" count={commands.length}>
+  return <InspectorDisclosure title="Commands" count={commands.length} data-slot="access-detail-disclosure">
     <ul className="grid gap-3">
       {commands.map(({ name, who, write, line }, index) => <li key={`${name}:${index}`}>
         <p className={code}>{line ? <SourceLink identifier line={line} onNavigate={onNavigate}>{name}</SourceLink> : name}</p>
@@ -188,7 +196,7 @@ function FieldProtections({ parsed, model, onNavigate }: { parsed: ParsedAccess;
     return detail ? [{ name, line, detail }] : [];
   });
   if (!fields.length) return null;
-  return <InspectorDisclosure title="Field protections" count={fields.length}>
+  return <InspectorDisclosure title="Field protections" count={fields.length} data-slot="access-detail-disclosure">
     <ul className="grid gap-1 text-caption">{fields.map(({ name, line, detail }) => <li key={name} className="flex flex-wrap items-baseline justify-between gap-x-2">
       <SourceLink identifier line={line} onNavigate={onNavigate}>{name}</SourceLink>
       <span className="text-graphite">{detail}</span>
@@ -201,7 +209,7 @@ function Directives({ directives, onEditSource }: { directives: readonly SourceD
   return <ul className="m-0 grid list-none gap-1.5 p-0">
     {directives.map((directive) => <li key={directive.line} className="flex items-baseline justify-between gap-2">
       <AccessCode text={directive.problem ? directive.args : normalizedRule(directive.args)} placement={directive.target.kind === "value" ? "value" : directive.target.kind} />
-      <Button type="button" variant="link" className="shrink-0 text-caption" aria-label={`Show line ${directive.line} in source`} onClick={() => onEditSource(directive.line)}>{directive.line}</Button>
+      <Button type="button" variant="link" className={`${sourceLinkTarget} shrink-0 text-caption`} aria-label={`Show line ${directive.line} in source`} onClick={() => onEditSource(directive.line)}>{directive.line}</Button>
     </li>)}
   </ul>;
 }
@@ -260,45 +268,65 @@ function EffectiveModel({ source, parsed, directives, selection, graph, exposure
   const proof = (name: string) => parsed.graph.provenance.models[name]?.line ?? parsed.index.models[name]!.line;
   const granted = GRAPH_ACTIONS.filter((action) => graph.actions[action].length > 0);
   const caps = graph.path.flatMap((name) => parsed.graph.models[name]?.only ? [[name, parsed.graph.models[name]!.only!] as const] : []);
-  const denies = graph.guards.flatMap(({ model: origin }) => directives.filter(({ target, rule }) => target.kind === "model" && target.model === origin && rule?.kind === "deny"));
+  const denies = graph.guards.flatMap(({ model: origin }) => directives.flatMap(({ target, rule, line }) =>
+    target.kind === "model" && target.model === origin && rule?.kind === "deny"
+      ? [{ origin, line, outcome: describeAuthoredRule(rule) }] : []));
+  const modelDirectives = directivesOf(directives, model).filter(({ line }) => !denies.some((deny) => deny.line === line));
+  const inheritance = graph.from && modelDirectives.find(({ rule }) => rule?.kind === "scope" && !rule.only && rule.from?.relation.text === graph.from);
+  const otherDirectives = inheritance ? modelDirectives.filter(({ line }) => line !== inheritance.line) : modelDirectives;
   const commands = commandsFor(parsed, model, field);
   const fieldProtection = field ? protection(parsed, model, field) : undefined;
+  const fieldRules = field ? directivesOf(directives, model, field) : [];
+  const fieldHasPolicy = !!fieldProtection || !!fieldDeclaration?.readIdentity || fieldRules.length > 0;
   const memberships = root?.roles;
+  const membershipFilter = Object.entries(memberships?.filter ?? {}).map(([name, value]) => describeCondition(name, value)).join(" and ");
+  const fieldDetails = field && <section className={section}>
+    <p className="text-label font-medium">{fieldProtection ?? (fieldDeclaration?.relation ? "Relation" : "Role actions apply")}</p>
+    {fieldDeclaration?.readIdentity && <p className={quiet}>Readers must see the row and match <code>{fieldReaderCondition(model, fieldDeclaration.readIdentity)}</code>.</p>}
+    {fieldProtection === "Access link" && <p className={quiet}>This field sets the row’s access path and stays fixed after creation.</p>}
+    <div className="mt-1"><Directives directives={fieldRules} onEditSource={onEditSource} /></div>
+    <p className="mt-1 text-caption"><SourceLink onNavigate={onNavigate} line={accessDirectiveLine(lines, selection.line) ?? selection.line}>Show field declaration</SourceLink></p>
+  </section>;
   return <>
+    {fieldHasPolicy && fieldDetails}
     <section className={section}>
-      <ol aria-label="Access path" className="m-0 mb-2 flex list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0 text-caption">
-        {graph.path.map((name, index) => <li className="inline-flex items-center gap-1.5" key={name}>
-          {index > 0 && <ArrowRight size={12} className="shrink-0 text-access-path" aria-hidden />}
-          {index === 0 && !field ? <span className={code}>{name}</span> : <SourceLink identifier line={proof(name)} onNavigate={onNavigate}>{name}</SourceLink>}
-        </li>)}
-      </ol>
+      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+        <ol aria-label="Access path" className="m-0 flex list-none flex-wrap items-center gap-x-1.5 gap-y-1 p-0">
+          {graph.path.map((name, index) => <li className="inline-flex items-center gap-1.5" key={name}>
+            {index > 0 && <ArrowRight size={12} className="shrink-0 text-access-path" aria-hidden />}
+            {index === 0 && (!field || inheritance) ? <span className={code}>{name}</span> : <SourceLink identifier line={proof(name)} onNavigate={onNavigate}>{name}</SourceLink>}
+          </li>)}
+        </ol>
+        {inheritance && <p className="m-0 flex min-w-0 items-center gap-1.5 text-graphite">
+          <span>via <span className={code}>{graph.from}</span></span>
+          <Button type="button" variant="link" className={`${sourceLinkTarget} shrink-0`} aria-label={`Show line ${inheritance.line} in source`} onClick={() => onEditSource(inheritance.line)}>Line {inheritance.line}</Button>
+        </p>}
+      </div>
       {memberships ? <p className="flex items-start gap-2 text-label"><ScopeDot kind="role" /><span>
-        {Object.values(memberships.filter ?? {}).includes("ACTIVE") ? "Your ACTIVE membership’s role" : "Your membership’s role"}
-        {" · "}<SourceLink identifier line={parsed.index.enums[memberships.enumeration]!.line} onNavigate={onNavigate}>{memberships.enumeration}</SourceLink>
+        Your <SourceLink identifier line={parsed.index.enums[memberships.enumeration]!.line} onNavigate={onNavigate}>{memberships.enumeration}</SourceLink>
+        {" comes from "}<SourceLink identifier line={parsed.index.models[memberships.membership]!.line} onNavigate={onNavigate}>{memberships.membership}</SourceLink>
+        {membershipFilter && ` when ${membershipFilter}`}.
       </span></p> : root?.identity && <p className="flex items-start gap-2 text-label"><ScopeDot kind="identity" /><span className={code}>{root.identity.map(field => `isMe(${field})`).join(" || ")}</span></p>}
-      {memberships && <p className={`${quiet} mt-1`}>
-        <SourceLink identifier line={parsed.index.models[memberships.membership]!.line} onNavigate={onNavigate}>{memberships.membership}</SourceLink>
-        {Object.entries(memberships.filter ?? {}).map(([name, value]) => <span className={code} key={name}> · {name} = {value}</span>)}
-      </p>}
       <p className="mt-3 text-label font-medium">Role actions here · {granted.length === 1 && granted[0] === "read" ? "Read only" : granted.length ? granted.map((action) => actions[action]).join(", ") : "None"}</p>
-      {!field && <ModelExposure model={model} exposure={exposure} />}
       {denies.length > 0 && <div className="mt-2 grid gap-1 border-l-2 border-access-limit/50 pl-2">
-        <p className="text-caption font-medium">Deny always wins</p>
-        <Directives directives={denies} onEditSource={onEditSource} />
-        {denies.some(({ target }) => target.kind === "model" && target.model !== model) && <p className={quiet}>Inherited through from:.</p>}
+        <p className="m-0 text-caption font-medium">Deny always wins</p>
+        <ul className="m-0 grid list-none gap-1.5 p-0 text-caption">
+          {denies.map(({ origin, line, outcome }) => <li key={line} className="flex items-start justify-between gap-2">
+            <div className="min-w-0 wrap-anywhere">
+              <p className="m-0">{outcome}</p>
+              {origin !== model && <span className="text-graphite">Inherited from <span className={code}>{origin}</span></span>}
+            </div>
+            <Button type="button" variant="link" className={`${sourceLinkTarget} shrink-0`} aria-label={`Show line ${line} in source`} onClick={() => onEditSource(line)}>Line {line}</Button>
+          </li>)}
+        </ul>
       </div>}
-      <div className="mt-3"><Directives directives={directivesOf(directives, model)} onEditSource={onEditSource} /></div>
+      {!field && <div className="mt-1"><ModelExposure model={model} exposure={exposure} /></div>}
+      {otherDirectives.length > 0 && <div className="mt-3"><Directives directives={otherDirectives} onEditSource={onEditSource} /></div>}
     </section>
-    {field && <section className={section}>
-      <p className="text-label font-medium">{fieldProtection ?? (fieldDeclaration?.relation ? "Relation" : "Role actions apply")}</p>
-      {fieldDeclaration?.readIdentity && <p className={quiet}>Readers must see the row and match <code>{fieldReaderCondition(model, fieldDeclaration.readIdentity)}</code>.</p>}
-      {fieldProtection === "Access link" && <p className={quiet}>This field sets the row’s access path and stays fixed after creation.</p>}
-      <div className="mt-1"><Directives directives={directivesOf(directives, model, field)} onEditSource={onEditSource} /></div>
-      <p className="mt-1 text-caption"><SourceLink onNavigate={onNavigate} line={accessDirectiveLine(lines, selection.line) ?? selection.line}>Show field declaration</SourceLink></p>
-    </section>}
+    {!fieldHasPolicy && fieldDetails}
     {!field && <GroupedFields directives={directives} model={model} onEditSource={onEditSource} />}
     {!!commands.length && <Commands commands={commands} href={policyModuleHref} onNavigate={onEditSource} />}
-    {!!caps.length && <InspectorDisclosure title="Action caps">
+    {!!caps.length && <InspectorDisclosure title="Action caps" data-slot="access-detail-disclosure">
       <ul className="grid gap-1 text-caption">{caps.map(([name, only]) => <li key={name}>
         <SourceLink identifier line={proof(name)} onNavigate={onNavigate}>{name}</SourceLink> caps role actions at {only.map((action) => actions[action]).join(", ").toLowerCase()}.
       </li>)}</ul>
@@ -319,22 +347,24 @@ function RuleModel({ source, parsed, directives, selection, exposure, onNavigate
   const own = field ? directivesOf(directives, model, field) : [];
   const commands = commandsFor(parsed, model, field);
   const writes = (["create", "update", "delete"] as const).flatMap((verb) => declaration?.[verb] ? [[verb, declaration[verb]!] as const] : []);
+  const fieldDetails = summary && <section className={section}>
+    <p className="text-label font-medium">{summary.headline}</p>
+    {own.length > 0 && <div className="mt-2"><Directives directives={own} onEditSource={onEditSource} /></div>}
+    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
+      <dt className="font-medium">Read</dt><dd className="text-graphite">{summary.read}</dd>
+      <dt className="font-medium">Create</dt><dd className="text-graphite">{summary.create}</dd>
+      <dt className="font-medium">Update</dt><dd className="text-graphite">{summary.update}</dd>
+    </dl>
+  </section>;
   return <>
+    {own.length > 0 && fieldDetails}
     <section className={section}>
       <p className="mb-1.5 text-label font-medium">Who sees rows</p>
       <Readers parsed={parsed} model={model} />
       {!field && <div className="mt-2"><ModelExposure model={model} exposure={exposure} /></div>}
       <div className="mt-3"><Directives directives={directivesOf(directives, model)} onEditSource={onEditSource} /></div>
     </section>
-    {summary && <section className={section}>
-      <p className="text-label font-medium">{summary.headline}</p>
-      {own.length > 0 && <div className="mt-2"><Directives directives={own} onEditSource={onEditSource} /></div>}
-      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
-        <dt className="font-medium">Read</dt><dd className="text-graphite">{summary.read}</dd>
-        <dt className="font-medium">Create</dt><dd className="text-graphite">{summary.create}</dd>
-        <dt className="font-medium">Update</dt><dd className="text-graphite">{summary.update}</dd>
-      </dl>
-    </section>}
+    {own.length === 0 && fieldDetails}
     {!field && <GroupedFields directives={directives} model={model} onEditSource={onEditSource} />}
     {!field && <section className={section}>
       <p className="mb-1 text-label font-medium">Writes</p>
@@ -352,8 +382,8 @@ function Write({ verb, grants }: { verb: "create" | "update" | "delete"; grants:
   return <><dt className="font-medium">{actions[verb]}</dt><dd className="text-graphite">{grantSummary(grants, "No one")}</dd></>;
 }
 
-function EnumAccess({ parsed, directives, selection, source, modules, onApplySource, onNavigate, onEditSource, form }: Pick<PrismaAccessInspectorProps,
-  "parsed" | "source" | "modules" | "onApplySource" | "onNavigate"> & { directives: readonly SourceDirective[]; selection: AccessSelection; onEditSource: (line: number) => void; form: ReactNode }) {
+function EnumAccess({ parsed, directives, selection, source, modules, savedAccess, onApplySource, onNavigate, onEditSource, form }: Pick<PrismaAccessInspectorProps,
+  "parsed" | "source" | "modules" | "savedAccess" | "onApplySource" | "onNavigate"> & { directives: readonly SourceDirective[]; selection: AccessSelection; onEditSource: (line: number) => void; form: ReactNode }) {
   const graph = parsed.graph.enums[selection.name];
   const index = parsed.index.enums[selection.name]!;
   const roleEnum = !!graph && (Object.keys(graph.masks).length > 0 || Object.keys(graph.permissions).length > 0);
@@ -365,7 +395,7 @@ function EnumAccess({ parsed, directives, selection, source, modules, onApplySou
     {selection.member && form}
     <section className={section}>
       {roleEnum ? <RolePermissionMatrix source={source} parsed={parsed} directives={directives}
-        enumeration={selection.name} selected={selection.member} modules={modules} onApplySource={onApplySource} onNavigate={onNavigate} />
+        enumeration={selection.name} selected={selection.member} modules={modules} saved={savedAccess} onApplySource={onApplySource} onNavigate={onNavigate} />
         : <p className="text-label font-medium">{graph?.unassignable.length ? "Protected values only" : "No roles declared"}</p>}
     </section>
     {!selection.member && form}
@@ -397,15 +427,37 @@ function EnumAccess({ parsed, directives, selection, source, modules, onApplySou
 
 export function PrismaAccessInspector(props: PrismaAccessInspectorProps) {
   const { source, parsed, line, onNavigate, onEditSource, onClose } = props;
+  const scrollBody = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const body = scrollBody.current!;
+    function revealDetails(event: Event) {
+      const details = event.target;
+      if (!(details instanceof Element) || !details.matches('[data-slot="access-detail-disclosure"] > details[open]')) return;
+      const summary = details.querySelector(":scope > summary");
+      const first = details.querySelector(':scope > [data-slot="section-content"] > ul > li');
+      if (!summary || !first || body.clientHeight === 0) return;
+      const bounds = body.getBoundingClientRect();
+      const top = bounds.top + body.clientTop;
+      const bottom = Math.min(bounds.bottom, top + body.clientHeight);
+      const clearance = 4;
+      const remaining = Math.floor(summary.getBoundingClientRect().top - top - clearance);
+      const clipped = Math.ceil(first.getBoundingClientRect().bottom + clearance - bottom);
+      // Keep the disclosure and its focus outline visible while revealing the first detail.
+      if (remaining > 0 && clipped > 0) body.scrollTop += Math.min(remaining, clipped);
+    }
+    body.addEventListener("toggle", revealDetails, true);
+    return () => body.removeEventListener("toggle", revealDetails, true);
+  }, []);
   const directives = useMemo(() => props.directives ?? accessDirectives(source), [props.directives, source]);
   const selection = accessSelectionAt(source.split("\n"), parsed, line);
   const graph = selection?.kind === "model" ? parsed.graph.models[selection.name] : undefined;
   const ruled = selection?.kind === "model" && !graph && !!parsed.rows.models[selection.name];
   const invalid = parsed.problems[0];
   const governed = directives.length > 0 || props.modules !== undefined;
+  const registeredTypes = props.exposure?.status === "available" ? props.exposure.typesByModel : undefined;
   const title = selection ? [selection.name, selection.member].filter(Boolean).join(".") : "Access";
   const editSource = (target: number) => (onEditSource ?? onNavigate)(target);
-  const kind = selection?.kind === "enum" ? "Roles" : graph ? graph.base === "roles" ? "Role scope" : graph.base === "from" ? "In a role scope" : "Owner’s rows" : ruled ? "Rules" : governed ? "Not in the API" : "No policy declared";
+  const kind = selection?.kind === "enum" ? "Roles" : graph ? graph.base === "roles" ? "Role scope" : graph.base === "from" ? "In a role scope" : "Owner’s rows" : ruled ? "Rules" : governed ? undefined : "No policy declared";
 
   const target: SourceDirective["target"] | undefined = selection?.kind === "model"
     ? selection.member ? { kind: "field", model: selection.name, field: selection.member } : { kind: "model", model: selection.name }
@@ -413,19 +465,22 @@ export function PrismaAccessInspector(props: PrismaAccessInspectorProps) {
       ? selection.member ? { kind: "value", enumeration: selection.name, value: selection.member } : { kind: "enum", enumeration: selection.name }
       : undefined;
   const form = target && props.onApplySource && <AccessRuleForm source={source} parsed={parsed} modules={props.modules}
-    target={target} activeLine={props.activeLine} onApplySource={props.onApplySource} />;
+    target={target} activeLine={props.activeLine} draftVersion={props.draftVersion} validatedSchema={props.validatedSchema}
+    onApplySource={props.onApplySource} />;
 
   return <section aria-label="Prisma access inspector" data-ui="prisma-access-inspector" className="flex min-h-0 min-w-0 flex-col bg-sheet">
     <header className="flex shrink-0 items-start justify-between gap-2 border-b border-rule px-4 py-3">
       <div className="min-w-0">
-        {selection && <p className={`m-0 ${quiet}`}>Access · {kind}</p>}
-        <h2 className={`m-0 mt-0.5 wrap-anywhere text-[1rem] font-semibold ${selection ? code : ""}`}>{title}</h2>
+        {selection && <p className={`m-0 ${quiet}`}>Access{kind && ` · ${kind}`}</p>}
+        <h2 className={`${dialogTitleClasses} mt-0.5 wrap-anywhere`}>
+          {selection ? <span className={code}>{title}</span> : title}
+        </h2>
       </div>
       <IconButton type="button" variant="quiet" aria-label="Close access inspector" data-ui="prisma-access-inspector-close" onClick={onClose}>
         <X size={16} aria-hidden />
       </IconButton>
     </header>
-    <div className="min-h-0 overflow-y-auto overscroll-contain">
+    <div ref={scrollBody} className="min-h-0 overflow-y-auto overscroll-contain">
       {!invalid && selection?.kind === "model" && form}
       {invalid ? <div className={section}>
         <p className="text-label font-medium">Fix the access rules to inspect the policy.</p>
@@ -437,8 +492,11 @@ export function PrismaAccessInspector(props: PrismaAccessInspectorProps) {
             : ruled ? <RuleModel {...props} key={title} directives={directives} selection={selection} onEditSource={editSource} />
               : <>
                 <section className={section}>
-                  <p className="text-label font-medium">{governed ? `${selection.name} is not in the client API.` : "No Access Graph policy declared."}</p>
-                  <p className={`${quiet} mt-1`}>{governed ? "Client exposure requires a row read rule or a scope above the model." : "API exposure and authorization remain defined by the application's resolvers and repositories."}</p>
+                  <p className="text-label font-medium">{governed ? "This model has no Prisma AG row policy." : "No Access Graph policy declared."}</p>
+                  {!governed && <p className={`${quiet} mt-1`}>API exposure and authorization remain defined by the application's resolvers and repositories.</p>}
+                  {!selection.member && (governed || !!registeredTypes?.[selection.name]?.length) && <div className="mt-2">
+                    <ModelExposure model={selection.name} exposure={props.exposure} />
+                  </div>}
                   {selection.member && <Directives directives={directivesOf(directives, selection.name, selection.member)} onEditSource={editSource} />}
                 </section>
                 {!selection.member && <GroupedFields directives={directives} model={selection.name} onEditSource={editSource} />}

@@ -1,7 +1,7 @@
 # Development
 
 This guide gets a checkout running and explains the everyday edit/reload loop.
-Commands run from the repository root. Replace placeholders before running commands.
+Run app commands from the independent application root. Studio source bootstrap runs from the platform checkout. Replace placeholders before running commands.
 For a shorter first pass, use [Quick Start](../QUICKSTART.md). The
 [operational lifecycle](aws-studio-knowledge/deployment/lifecycle.md) explains which
 steps save files, inspect state or need separate deployment/database approval.
@@ -15,7 +15,7 @@ declarations and the exact `route` for agents. The Vite proxy preserves those pa
 For the source workspace, install the official Node 24.22.2+ distribution (24.x)
 with its bundled npm 11.19.1+ (11.x), then follow the
 [source bootstrap](../README.md#run-studio-from-source). The standalone Studio
-1.0.0 distribution uses Node 26.13.0 with npm 11.20.0. Maps, inspection and
+host descriptor records Node 26.13.0 with npm 11.20.0. Verify the installation checksum and the project lockfile integrity. On a compatible installation, maps, inspection and
 ordinary source review and apply work without AWS credentials, Docker or a
 coding agent. [Standalone installation](../README.md#install-and-open-studio)
 AWS CLI v2 credentials are needed for AWS operations. Local application compute needs
@@ -26,7 +26,7 @@ provides the CDK CLI; use `npm --workspace cdk-app exec -- cdk ...`.
 ### Supported development hosts
 
 The source workspace and operations runner target native Windows, macOS and
-Linux. See the [distribution qualification matrix](aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
+Linux. For private onboarding, use the host/CPU pairs tested on the two physical team machines. See the [distribution qualification matrix](aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
 for its host and project runtime pairings.
 On Windows, use a local NTFS checkout owned by your Windows account, the installed
 Windows PowerShell/.NET components and CIM process inspection. Run Studio from an
@@ -117,10 +117,7 @@ Run `npm ci` and `npm install` with the supported Node 24 and npm 11 already act
 selects the project runtime. `npm run verify` checks native lockfile bindings, and Studio
 requires npm 11.19.1+ within npm 11 before generating a workspace lockfile.
 
-```powershell
-npm ci
-npm run studio
-```
+Run `npm ci` in the independent app. From the approved Studio installation, run `npm run studio -- --project "<absolute-app-path>"` to open that checkout.
 
 Check AWS identity separately when preparing an authorized operation:
 
@@ -256,7 +253,7 @@ the deployment's WebSocketApiStack endpoint, which only a production deployment 
 so a development export leaves it empty. The home page's tester link passes both in its
 query; Studio's WebSockets page shows one panel for its Source mode, connecting to the
 local server in Development and to the API Gateway stage in Production.
-Application requests continue to use the same-origin `/api` prefix.
+Private MVP qualification keeps authenticated tester launch unavailable until destination binding and redaction are proven. Use normal application sign-in to verify access. Application requests continue to use the same-origin `/api` prefix.
 
 Studio starts Vite without inherited overrides for the generated client fields, so
 redeploying a development stack uses the newly exported Cognito and endpoint settings.
@@ -590,8 +587,13 @@ The React client runs separately. Studio checks container health and the client'
 response before reporting readiness; a process launch alone is not application success.
 Use the configured LOCAL_DEV_URL and host ports rather than assuming defaults.
 
-The image owns Linux dependencies and generated database artifacts. Only postgres_data
-is a persistent data volume. Do not mount host node_modules or the whole checkout over
+The development Dockerfile pins its Node base and Docker CLI/buildx sources by
+multi-platform manifest digest. Review both architectures and rebuild before
+updating these references.
+
+The image owns Linux dependencies and generated database artifacts. It stages the app’s
+tracked framework projections before Prisma generation, then generates framework projections
+from the complete source. Only postgres_data is a persistent data volume. Do not mount host node_modules or the whole checkout over
 image-owned dependencies. Only the invocation runner gets the Docker socket.
 
 ### Parallel checkouts
@@ -614,7 +616,7 @@ For a second checkout, choose its unique app name in Studio or `cdk-app/cdk.json
 Studio reads that name even before the first export. Use a separate Studio port:
 
 ```powershell
-npm run studio -- --port 4591
+npm run studio -- --project "<absolute-second-app-path>" --port 4591
 ```
 
 Foreign container provenance remains blocked; an explicit project name does not move or
@@ -744,6 +746,7 @@ when changing tasks or workflows.
 | Missing table/column | Check the selected database and reviewed migrations; generation alone changes no tables |
 | "A user already exists ... with a different Cognito identity" | The local row may predate the dev pool. Inspect users and their owned data before separately authorizing orphan cleanup; restarting compute never deletes them. See Database's cleanup consequences |
 | Google redirect fails on a LAN HTTP origin | Hosted UI needs HTTPS except loopback; use localhost or configured HTTPS |
+| Debian package signature failure during **Prepare local database** | Check Docker Desktop disk usage with `docker system df`. If storage is low, free unused build cache with `docker builder prune` and retry. If Docker has free space, check its VM clock. |
 | Prisma config missing during image installation | Use the current node_modules/aws-studio/dev/Dockerfile, which defers root generation until its inputs exist |
 
 `docker compose watch --no-up` attaches Watch to an already current stack. A running

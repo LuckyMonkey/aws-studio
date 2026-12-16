@@ -1,4 +1,4 @@
-import type { FocusEventHandler, KeyboardEventHandler, PointerEventHandler } from "react";
+import { useMemo, useState, type FocusEventHandler, type KeyboardEventHandler, type PointerEventHandler } from "react";
 import { missingConnectionInput } from "../../connections";
 import { presentConnection } from "../../connection-presentation";
 import { endpointLabel, type ModelIndex } from "../../lookup";
@@ -29,13 +29,24 @@ export function MapEntityNavigator({
   onBlurCapture,
   onKeyDown,
 }: MapEntityNavigatorProps) {
+  const [lastFocus, setLastFocus] = useState<{ id: string; selection: string | undefined; mode: Scene["mode"] }>();
+  const ids = useMemo(() => [scene.edges, scene.islands, scene.props, scene.nodes]
+    .flatMap(items => items.map(({ id }) => id)), [scene]);
+  const current = lastFocus?.mode === scene.mode && lastFocus.selection === selected ? lastFocus.id : undefined;
+  const entry = [current, selected].find(id => id !== undefined && ids.includes(id)) ?? ids[0];
+  const tabIndex = (id: string) => id === entry ? 0 : -1;
+
   return (
     <ul
       data-ui="landscape-entity-list"
       className="-m-px h-px w-px overflow-hidden border-0 p-0 whitespace-nowrap [clip:rect(0,0,0,0)] absolute list-none focus-within:bottom-16 activity-open:focus-within:top-16 activity-open:focus-within:bottom-auto focus-within:left-4 focus-within:z-6 focus-within:m-0 focus-within:h-auto focus-within:max-h-[min(420px,55%)] focus-within:w-[min(360px,calc(100%-32px))] focus-within:overflow-auto focus-within:overscroll-contain focus-within:rounded-lg focus-within:border focus-within:border-map-rule focus-within:bg-map-panel focus-within:p-3 focus-within:whitespace-normal focus-within:text-map-ink focus-within:shadow-popover focus-within:[clip:auto]"
       aria-label="Entities in the landscape"
       onPointerDownCapture={onPointerDownCapture}
-      onFocusCapture={onFocusCapture}
+      onFocusCapture={event => {
+        const id = event.target.closest<HTMLButtonElement>("button[data-hover-id]")?.dataset.hoverId;
+        if (id) setLastFocus({ id, selection: selected, mode: scene.mode });
+        onFocusCapture(event);
+      }}
       onBlurCapture={onBlurCapture}
       onKeyDown={onKeyDown}
     >
@@ -44,7 +55,7 @@ export function MapEntityNavigator({
         className="m-0 grid gap-1 p-2 text-caption text-map-muted"
       >
         <strong className="text-map-ink">Map resources and connections</strong>
-        <span>Use arrow keys or Tab to browse, Enter to inspect, Escape to return to the map.</span>
+        <span>Use arrow keys to browse, Enter to inspect, and Escape to dismiss previews or return to the map.</span>
       </li>
       {scene.edges.map((connection) => (
         <li key={connection.id} className="m-0">
@@ -52,6 +63,7 @@ export function MapEntityNavigator({
             className={navigatorButtonClasses}
             data-hover-kind="edge"
             data-hover-id={connection.id}
+            tabIndex={tabIndex(connection.id)}
             onClick={() => onInspect(connection.id)}
             aria-current={selected === connection.id}
           >
@@ -67,6 +79,7 @@ export function MapEntityNavigator({
             className={navigatorButtonClasses}
             data-hover-kind="island"
             data-hover-id={island.id}
+            tabIndex={tabIndex(island.id)}
             onClick={() => onInspect(island.id)}
             aria-current={selected === island.id}
           >
@@ -80,6 +93,7 @@ export function MapEntityNavigator({
             className={navigatorButtonClasses}
             data-hover-kind="prop"
             data-hover-id={prop.id}
+            tabIndex={tabIndex(prop.id)}
             data-entity-id={prop.id}
             aria-description={prop.id}
             onClick={() => onInspect(prop.id)}
@@ -95,6 +109,7 @@ export function MapEntityNavigator({
             className={navigatorButtonClasses}
             data-hover-kind="node"
             data-hover-id={node.id}
+            tabIndex={tabIndex(node.id)}
             onClick={() => onInspect(node.id)}
             aria-current={selected === node.id}
           >

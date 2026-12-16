@@ -57,9 +57,9 @@ export function AgentGatewayBindings({ target }: { readonly target: ModelTarget 
               icon={<EntityIcon size={26} icon="gateway" />}
               title={<button className={buttonClasses({ variant: "link" })} data-slot="agent-gateway-binding-name" onClick={() => select(`gateway:agentcore:${key}`)}>{name}</button>}
               trailing={<>
-                <button className={iconButtonClasses()} disabled={disabled || index === 0} aria-label={`Move ${name} up`} title="Move up" onClick={() => move(index, -1)}><ArrowUp size={14} aria-hidden /></button>
-                <button className={iconButtonClasses()} disabled={disabled || index === selected.length - 1} aria-label={`Move ${name} down`} title="Move down" onClick={() => move(index, 1)}><ArrowDown size={14} aria-hidden /></button>
-                <button className={iconButtonClasses()} disabled={disabled} aria-label={`Remove gateway ${name}`} title="Remove" onClick={() => { update(selected.filter(item => item !== key)); picker.current?.focus(); }}><Trash2 size={14} aria-hidden /></button>
+                <button className={iconButtonClasses({ variant: "quiet" })} disabled={disabled || index === 0} aria-label={`Move ${name} up`} title="Move up" onClick={() => move(index, -1)}><ArrowUp size={14} aria-hidden /></button>
+                <button className={iconButtonClasses({ variant: "quiet" })} disabled={disabled || index === selected.length - 1} aria-label={`Move ${name} down`} title="Move down" onClick={() => move(index, 1)}><ArrowDown size={14} aria-hidden /></button>
+                <button className={iconButtonClasses({ variant: "quiet", tone: "danger" })} disabled={disabled} aria-label={`Remove gateway ${name}`} title="Remove" onClick={() => { update(selected.filter(item => item !== key)); picker.current?.focus(); }}><Trash2 size={14} aria-hidden /></button>
               </>}
             >
               {gateway ? <span>{gateway.tools.length} {gateway.tools.length === 1 ? "tool" : "tools"}</span> : null}

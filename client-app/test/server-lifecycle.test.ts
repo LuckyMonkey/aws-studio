@@ -93,7 +93,7 @@ async function studioSession(running: ReturnType<typeof start>, port: number) {
   }
   const base = `http://127.0.0.1:${port}`, page = await (await fetch(base)).text();
   const headers = { "x-studio-token": page.match(/name="studio-token" content="([^"]+)"/)![1]!, "x-studio-protocol": page.match(/name="studio-protocol" content="([^"]+)"/)![1]!, origin: base, "content-type": "application/json" };
-  return { base, headers };
+  return { base, headers, page };
 }
 
 async function listen(server: Server, port = 0): Promise<number> {
@@ -265,7 +265,12 @@ test("a failed first snapshot reports a terminal error instead of claiming evalu
   const reservation = createServer(), port = await listen(reservation); await stop(reservation);
   const running = start(directory, port);
   try {
-    const { base, headers } = await studioSession(running, port);
+    const { base, headers, page } = await studioSession(running, port);
+    assert.ok(page.includes("/@vite/client"), "a source checkout serves Vite even with a pinned framework digest");
+    const frontend = await fetch(`${base}/src/main.tsx`);
+    assert.equal(frontend.status, 200);
+    assert.match(frontend.headers.get("content-type") ?? "", /(?:text|application)\/javascript/i);
+    await frontend.text();
     const response = await fetch(`${base}/api/snapshot`, { headers });
     assert.equal(response.status, 500);
     const body = await response.json() as { error: string };
@@ -371,7 +376,8 @@ test("a failed warm refresh invalidates clients, reports an explicit error and p
     assert.equal(failed.status, 500, "a prior successful graph cannot hide evaluation failure");
     const body = await failed.json() as { error: string };
     assert.match(body.error, /Configuration evaluation failed.*Studio terminal.*restart npm run studio/s);
-    assert.doesNotMatch(body.error, /PRIVATE_RECOVERY_SENTINEL|older source coordination|still running/);
+    assert.match(body.error, /older source coordination record needs inspection/i);
+    assert.doesNotMatch(body.error, /PRIVATE_RECOVERY_SENTINEL|still running/);
     assert.equal(readFileSync(marker, "utf8"), "PRIVATE_RECOVERY_SENTINEL");
     rmSync(marker);
     assert.equal((await fetch(`${base}/api/snapshot/refresh`, { method: "POST", headers, body: "{}" })).status, 200);

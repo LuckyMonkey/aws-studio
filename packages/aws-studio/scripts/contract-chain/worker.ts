@@ -12,6 +12,7 @@ import { combineVerification, skippedVerification, unavailableVerification, VERI
 
 import { documentProjectionOptions, inspectAuthoredDocumentSyntax, readAuthoredDocumentSources, type DocumentPluckOptions } from "./authored-documents";
 import { fixedCodegen } from "./codegen-config";
+import { accessGraphBindingDiagnostics } from "./access-graph-binding";
 
 export interface ChainEvaluation {
   verification: ChainVerification;
@@ -52,6 +53,15 @@ export async function inspectGraphQLChain(root: string): Promise<ChainEvaluation
     if (!schema || !graphql.isSchema(schema)) throw new Error("The fixed schema entry did not export a GraphQL schema.");
     graphql.assertValidSchema(schema);
     result.sdl = graphql.printSchema(graphql.lexicographicSortSchema(schema));
+    const contractFile = path.join(root, "packages/database/prisma/contract.prisma");
+    let contractSource: string | undefined;
+    try { contractSource = readFileSync(contractFile, "utf8"); }
+    catch (error) {
+      // Schema-only inspection can run without database inputs. The separate
+      // database phase still requires its contract before API proof can pass.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (contractSource !== undefined) result.schemaDiagnostics.push(...accessGraphBindingDiagnostics(contractSource, schema));
   } catch (error) { result.schemaDiagnostics.push(diagnostic("SCHEMA_EVALUATION", error, schemaFile)); }
   try {
     result.generatedSdl = graphql.printSchema(graphql.lexicographicSortSchema(graphql.buildSchema(readFileSync(path.join(root, "client-app/src/api/generated/schema.graphql"), "utf8"))));
@@ -160,7 +170,8 @@ async function independentVerification(root: string, scratch: string): Promise<C
   const api = (async () => {
     if (database.evidence.status !== "passed") return skippedVerification(database.evidence, "Current emitted database artifacts are required before repository and API validation can establish proof.");
     const behavior = await phase("api"), types = await phase("api-types");
-    return combineVerification([behavior.evidence, types.evidence]);
+    const bindings = value.schemaDiagnostics.filter(({ code }) => code === "ACCESS_GRAPH_BINDING_REQUIRED");
+    return combineVerification([behavior.evidence, types.evidence, bindings.length ? { status: "failed", diagnostics: bindings } : { status: "passed" }]);
   })();
   const client = await phase("client"), consumers = await phase("consumers");
   const integration = integrationPrerequisite(value) ?? (await phase("integration")).evidence;

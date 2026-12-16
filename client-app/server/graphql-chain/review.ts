@@ -145,9 +145,11 @@ export class GraphQLChainReviews {
   constructor(private readonly service: GraphQLChainService) {}
   /** Re-attest existing intent without starting Coding or changing authored source. */
   async renew(request: unknown): Promise<ContractRenewalResult> {
-    const input = object(request, ["expectedRevision", "stage", "run"]);
+    const scoped = !!request && typeof request === "object" && Object.hasOwn(request, "onlySelectedStage");
+    const input = object(request, scoped ? ["expectedRevision", "stage", "run", "onlySelectedStage"] : ["expectedRevision", "stage", "run"]);
     if (typeof input.expectedRevision !== "string" || !hash.test(input.expectedRevision) || !contractStages.includes(input.stage as ContractStage) || input.run !== "stage" && input.run !== "sequential") throw new EditError(400, "Choose a contract stage and its current saved-source revision.");
     const { stage, run, expectedRevision } = input as unknown as ContractRenewalRequest;
+    if (scoped && (input.onlySelectedStage !== true || run !== "stage")) throw new EditError(400, "Select one stage for an individual approval.");
     const observation = await this.service.observeForRenewal(expectedRevision);
     const { chain, record } = observation;
     if (chain.revision !== expectedRevision) throw new EditError(409, "Saved source changed before the contract check. Try the stage again.");
@@ -177,6 +179,7 @@ export class GraphQLChainReviews {
         || predecessor?.fingerprint.status !== "available" || output?.fingerprint.status !== "available"
         || output.reviewedAgainst !== predecessor.fingerprint.value || output.recordedOutput !== output.fingerprint.value) break;
       stages.push(next);
+      if (input.onlySelectedStage) break;
     }
     if (!stages.length || run === "sequential" && stages.length !== contractStages.length - from) return remediation;
     const plan = await this.reviewStages(expectedRevision, stages, decisions, observation);

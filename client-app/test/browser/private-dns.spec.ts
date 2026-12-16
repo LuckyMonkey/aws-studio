@@ -22,7 +22,9 @@ for (const width of [1440, 390]) test(`VPC to Domains private zone creation revi
     await route.fulfill({ json: { planId: "private-zone-plan", ok: true, summaries: ["Create private hosted zone internal"], changes: [{ file: "framework-config/private-dns/internal.ts", operation: "create", diff: { unified: "+definePrivateHostedZone", lines: [{ kind: "add", text: "export const internalPrivateZone = definePrivateHostedZone({...});" }] } }], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, impact: ["Source-only. Local private DNS remains unsupported."] } });
   });
   await studio.goto("/?select=island%3Avpc%3Aapplication");
-  await page.getByRole("complementary", { name: "Inspector" }).getByRole("link", { name: "Create private hosted zone", exact: true }).click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.locator("summary").filter({ hasText: "Private hosted zones" }).click();
+  await inspector.getByRole("link", { name: "Create private hosted zone", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Private zone DNS name", exact: true })).toBeFocused();
   await page.getByRole("textbox", { name: "Private zone DNS name", exact: true }).fill("internal.parity.test");
   await expect(page.getByRole("checkbox", { name: "Associate private zone with VPC application", exact: true })).toBeChecked();
@@ -52,6 +54,7 @@ test("associate an existing private zone through a VPC inspector without grantin
   topology(studio, [zone]);
   await studio.goto("/?select=island%3Avpc%3Asecondary");
   const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.locator("summary").filter({ hasText: "Private hosted zones" }).click();
   await inspector.getByRole("combobox", { name: "Existing private zone", exact: true }).selectOption("internal");
   await inspector.getByRole("button", { name: "Associate private zone", exact: true }).click();
   await expect(inspector.getByText("Private DNS changes are pending source review.")).toBeVisible();
@@ -100,10 +103,29 @@ test("private-zone empty, invalid and authorizer-protected states remain explici
   for (const model of Object.values(studio.response.snapshot.models)) Object.assign(model.privateDnsEndpoints![0]!, { gatewayAuth: true });
   await studio.goto("/domains");
   await expect(page.getByText("No private hosted zones declared.")).toBeVisible();
+  const scroller = page.locator('[data-slot="document-draft-scroll"]');
+  await expect(scroller).toHaveCSS("scroll-padding-bottom", "0px");
   await page.getByRole("button", { name: "Create private hosted zone", exact: true }).click();
-  await page.getByRole("textbox", { name: "Private zone DNS name", exact: true }).fill("https://invalid.test");
-  await expect(page.getByRole("button", { name: "Review Changes", exact: true })).toBeDisabled();
-  await page.getByRole("textbox", { name: "Private zone DNS name", exact: true }).fill("internal.parity.test");
+  const name = page.getByRole("textbox", { name: "Private zone DNS name", exact: true });
+  const nameError = page.getByRole("alert").filter({ hasText: "Use a DNS name such as" });
+  const footer = scroller.locator('[data-slot="draft-footer"]');
+  const review = footer.getByRole("button", { name: "Review Changes", exact: true });
+  await expect(name).toHaveAccessibleDescription("Use a DNS name such as internal.example.test.");
+  await expect(nameError).toHaveCount(0);
+  const footerHeight = await footer.evaluate(element => element.getBoundingClientRect().height);
+  await expect.poll(() => scroller.evaluate(element => parseFloat(getComputedStyle(element).scrollPaddingBottom)))
+    .toBeCloseTo(footerHeight, 2);
+  await name.fill("https://invalid.test");
+  await expect(nameError).toHaveCount(0);
+  // Keep focus on the field so the mocked Review attempt exercises validation without blur.
+  await review.dispatchEvent("click");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toHaveAccessibleDescription(/without a URL, port, wildcard or path/);
+  await expect(nameError).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await name.fill("internal.parity.test");
+  await expect(nameError).toHaveCount(0);
   await page.getByRole("button", { name: "Add alias record", exact: true }).click();
   await page.getByRole("textbox", { name: "Record 1 name", exact: true }).fill("api");
   await expect(page.getByRole("checkbox", { name: "Record 1 allow lambda:fixture-0", exact: true })).toBeDisabled();
@@ -111,5 +133,8 @@ test("private-zone empty, invalid and authorizer-protected states remain explici
   await page.getByRole("button", { name: "Remove record 1", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add alias record", exact: true })).toBeFocused();
   await assertAccessible(page);
+  await footer.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(footer).toHaveCount(0);
+  await expect(scroller).toHaveCSS("scroll-padding-bottom", "0px");
   expect(studio.requests.filter(request => request.method !== "GET")).toEqual([]);
 });

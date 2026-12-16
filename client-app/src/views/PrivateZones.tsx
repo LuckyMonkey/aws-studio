@@ -1,8 +1,9 @@
 import { Link, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { PrivateDnsRecord, TargetReference } from "aws-studio/config";
-import { privateRecordName } from "aws-studio/config/private-dns";
+import { privateDnsName, privateRecordName } from "aws-studio/config/private-dns";
 import { privateZoneSettings, type PrivateZoneSettings } from "../../shared/private-dns";
+import type { DraftEntry } from "../draft-entries";
 import { useStudio } from "../studio";
 import { sourceEditBlocked } from "../editing-state";
 import { buttonClasses } from "../ui/Button";
@@ -45,9 +46,19 @@ export function VpcPrivateZones({ networkId }: { readonly networkId: string }) {
   </InspectorDisclosure>;
 }
 
+export function privateZoneNameError(entry: DraftEntry | undefined): string | undefined {
+  if (entry?.kind !== "privateZone" || entry.edit.operation === "remove" || !entry.error) return;
+  // Record validation can report the same DNS syntax error, so check the zone name itself.
+  try {
+    privateDnsName(entry.edit.settings.name);
+  } catch (error) {
+    if (error instanceof Error && error.message === entry.error) return entry.error;
+  }
+}
+
 /** Form values live in InspectorDraft, with normal review, navigation protection,
  * conflict recovery and apply. No browser-local DNS registry is maintained. */
-export function PrivateZonesWorkspace() {
+export function PrivateZonesWorkspace({ nameValidationRef }: { readonly nameValidationRef: Ref<() => void> }) {
   const studio = useStudio();
   const { model, snapshot, draft, draftState, live } = studio;
   const search = useSearch({ strict: false }) as { readonly zone?: string; readonly vpc?: string; readonly newZone?: boolean };
@@ -57,6 +68,8 @@ export function PrivateZonesWorkspace() {
   const [selectedId, setSelectedId] = useState(search.zone ?? "");
   const [creating, setCreating] = useState(false);
   const [newId, setNewId] = useState("internal");
+  const [nameTouched, setNameTouched] = useState(false);
+  const nameDescription = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const addRecord = useRef<HTMLButtonElement>(null);
   const recordInputs = useRef(new Map<string, HTMLInputElement>());
@@ -66,7 +79,10 @@ export function PrivateZonesWorkspace() {
   const saved = zones.find(zone => zone.id === id);
   const pending = draft.privateZone(id);
   const settings = pending && pending.operation !== "remove" ? pending.settings : saved ? privateZoneSettings(saved) : undefined;
-  const error = draftState.entries.find(entry => entry.kind === "privateZone" && entry.edit.id === id)?.error;
+  const entry = draftState.entries.find(entry => entry.kind === "privateZone" && entry.edit.id === id);
+  const nameError = privateZoneNameError(entry);
+  const showNameError = nameTouched && !!nameError;
+  const error = nameError ? undefined : entry?.error;
   const set = (next: PrivateZoneSettings) => draft.setPrivateZone({ kind: "privateZone", operation: creating ? "create" : "update", id, settings: next });
   const create = () => {
     if (disabled || draft.dirty || !networks.length) return;
@@ -86,6 +102,11 @@ export function PrivateZonesWorkspace() {
     else if (search.newZone && networks.length) create();
   }, [search.zone, search.vpc, search.newZone, networks.length]);
   useEffect(() => { if (creating) nameInput.current?.focus(); }, [creating]);
+  useEffect(() => { setNameTouched(false); }, [creating, selectedId, draft.resetVersion]);
+  useImperativeHandle(nameValidationRef, () => () => {
+    setNameTouched(true);
+    nameInput.current?.focus();
+  }, []);
   useEffect(() => {
     if (!focusRecord.current) return;
     (recordInputs.current.get(focusRecord.current) ?? addRecord.current)?.focus();
@@ -122,7 +143,25 @@ export function PrivateZonesWorkspace() {
           }} />
         </label>
         <label className={documentLabelClasses}>DNS name
-          <TextInput ref={nameInput} aria-label="Private zone DNS name" autoComplete="off" spellCheck={false} placeholder="internal.example.test" value={settings.name} onChange={event => set({ ...settings, name: event.target.value })} />
+          <TextInput
+            ref={nameInput}
+            aria-label="Private zone DNS name"
+            aria-describedby={nameDescription}
+            aria-invalid={showNameError || undefined}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="internal.example.test"
+            value={settings.name}
+            onBlur={() => setNameTouched(true)}
+            onChange={event => set({ ...settings, name: event.target.value })}
+          />
+          <span
+            id={nameDescription}
+            className={showNameError ? "text-caption text-refuse" : documentSupportClasses}
+            role={showNameError ? "alert" : undefined}
+          >
+            {showNameError ? nameError : "Use a DNS name such as internal.example.test."}
+          </span>
         </label>
       </div>
       <p className={documentSupportClasses}>A valid unregistered DNS name is allowed. Zone identity and deployed construct identity remain stable when the DNS name changes.</p>

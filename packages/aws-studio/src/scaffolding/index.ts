@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { customResourceStarter } from "./custom-resource";
 
 export const SCAFFOLD_TEMPLATES = {
   "lambda/event": { kind: "lambda", localReplay: true },
@@ -10,6 +11,7 @@ export const SCAFFOLD_TEMPLATES = {
   "lambda/http-authenticated": { kind: "lambda", localReplay: false },
   "lambda/websocket": { kind: "lambda", localReplay: false },
   "lambda/python": { kind: "lambda", localReplay: false },
+  "lambda/custom-resource": { kind: "lambda", localReplay: false },
   "container-service": { kind: "service", localReplay: false },
   "container-task": { kind: "task", localReplay: false },
   "container-service/legacy-javascript": { kind: "service", localReplay: false },
@@ -45,7 +47,7 @@ const workspaceReleaseManifest = "packages/aws-studio/package.json";
 const releaseLock = "package-lock.json";
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const sorted = (inputs: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-const fingerprint = (inputs: Readonly<Record<string, string>>) => hash(JSON.stringify(sorted(inputs)));
+const fingerprint = (inputs: Readonly<Record<string, string>>, bundled = false) => hash(JSON.stringify(sorted(bundled ? { ...inputs, "$starter": "framework" } : inputs)));
 
 /** Every component is checked, including dangling links and the template root. */
 function sourcePath(root: string, relative: string): string {
@@ -69,8 +71,18 @@ function read(root: string, relative: string, inputs: Record<string, string>): s
 function load(root: string, id: ScaffoldTemplateId) {
   if (!Object.hasOwn(SCAFFOLD_TEMPLATES, id)) throw new ScaffoldError("Choose a supported implementation template.");
   const base = `${folder}/${id}`, inputs: Record<string, string> = {};
-  const manifest = JSON.parse(read(root, `${base}/template.json`, inputs)) as Record<string, unknown>;
   const expected = SCAFFOLD_TEMPLATES[id];
+  // Framework upgrades can add a category to an existing app's starter registry.
+  // An app-owned directory, including an incomplete one, always uses normal validation.
+  if (id === "lambda/custom-resource") {
+    try { sourcePath(root, base); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      inputs[`${base}/files/index.ts.template`] = hash(customResourceStarter);
+      return { files: new Map([["index.ts", customResourceStarter]]), inputs, expected, bundled: true };
+    }
+  }
+  const manifest = JSON.parse(read(root, `${base}/template.json`, inputs)) as Record<string, unknown>;
   if (!manifest || Array.isArray(manifest) || Object.keys(manifest).some(key => !["schemaVersion", "id", "kind", "localReplay"].includes(key)) || manifest.schemaVersion !== 1 || manifest.id !== id || manifest.kind !== expected.kind || manifest.localReplay !== expected.localReplay) throw new ScaffoldError(`Invalid ${base}/template.json. Keep schemaVersion 1, its template identity, kind and localReplay requirement.`);
   const files = new Map<string, string>();
   let total = 0;
@@ -96,7 +108,7 @@ function load(root: string, id: ScaffoldTemplateId) {
   const typedContainer = (expected.kind === "service" || expected.kind === "task") && !id.includes("legacy-javascript");
   const required = [entry, ...(["service", "task", "agent"].includes(expected.kind) && id !== "container-task/legacy-javascript" ? ["package.json"] : []), ...(["service", "task"].includes(expected.kind) ? ["Dockerfile"] : []), ...(["agent", "tool"].includes(expected.kind) ? ["contract.ts"] : []), ...(expected.kind === "agent" || typedContainer ? ["tsconfig.json"] : []), ...(typedContainer ? ["scripts/build.mjs"] : [])];
   if (required.some(name => !files.has(name))) throw new ScaffoldError(`${base} is missing required starter files: ${required.filter(name => !files.has(name)).join(", ")}.`);
-  return { files, inputs, expected };
+  return { files, inputs, expected, bundled: false };
 }
 type DependencySection = "dependencies" | "devDependencies";
 type DependencyRanges = Partial<Record<DependencySection, Readonly<Record<string, unknown>>>>;
@@ -126,7 +138,7 @@ export function renderScaffold(root: string, id: ScaffoldTemplateId, parameters:
     if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(parameters.id) || !/^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/.test(parameters.directory) || !/^[A-Za-z_$][\w$]*$/.test(parameters.handler ?? "lambdaHandler")) throw new ScaffoldError("Starter identity, directory or handler is invalid.");
     const port = parameters.port ?? 5000;
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new ScaffoldError("Starter port must be from 1 to 65535.");
-    const { files, inputs, expected } = load(root, id);
+    const { files, inputs, expected, bundled } = load(root, id);
     const values: Record<string, string> = { id: parameters.id, directory: parameters.directory, handler: parameters.handler ?? "lambdaHandler", port: String(port), healthCheckPath: JSON.stringify(parameters.healthCheckPath ?? "/health") };
     const versions = versionSources(root);
     const manifests = new Map<string, DependencyManifest>();
@@ -150,7 +162,7 @@ export function renderScaffold(root: string, id: ScaffoldTemplateId, parameters:
       if (name.endsWith(".json")) JSON.parse(content);
       rendered.set(name, content);
     }
-    return { files: rendered, requirements: { localReplay: expected.localReplay }, snapshot: { id, fingerprint: fingerprint(inputs), inputs: sorted(inputs) } };
+    return { files: rendered, requirements: { localReplay: expected.localReplay }, snapshot: { id, fingerprint: fingerprint(inputs, bundled), inputs: sorted(inputs) } };
   } catch (error) {
     if (error instanceof ScaffoldError) throw error;
     // Filesystem and JSON errors contain template paths, never private inputs.
@@ -161,13 +173,13 @@ export function renderScaffold(root: string, id: ScaffoldTemplateId, parameters:
 /** Includes the file inventory: adding a file expires a review, just like editing one. */
 export function assertScaffoldUnchanged(root: string, snapshot: ScaffoldSnapshot): void {
   try {
-    const { inputs } = load(root, snapshot.id);
+    const { inputs, bundled } = load(root, snapshot.id);
     const versions = versionSources(root);
     for (const file of Object.keys(snapshot.inputs)) if (!file.startsWith(`${folder}/${snapshot.id}/`)) {
       if (!Object.values(versions).some(source => source.file === file)) throw new ScaffoldError("Invalid template dependency input.");
       read(root, file, inputs);
     }
-    if (fingerprint(inputs) === snapshot.fingerprint) return;
+    if (fingerprint(inputs, bundled) === snapshot.fingerprint) return;
   } catch { /* Missing, renamed, linked or invalid inputs also expire review. */ }
   throw new ScaffoldError(`Template ${snapshot.id} changed after review. Review the latest starter files before applying.`);
 }

@@ -53,6 +53,7 @@ export const ROLE_LABEL: Readonly<Record<TargetRole, string>> = {
   webSocket: "WebSocket Lambda",
   webSocketAuthorizer: "WebSocket authorizer",
   event: "Event Lambda",
+  customResource: "Custom Resource",
   tool: "Agent tool",
   agent: "AgentCore agent",
   service: "Container service",

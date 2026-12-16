@@ -7,6 +7,8 @@ import {
   inspectorLabelClasses,
   inspectorControlClasses,
   inspectorNoteClasses,
+  inspectorRowActionsClasses,
+  inspectorActionLinkClasses,
 } from "../inspector-ui";
 import { useId } from "react";
 import { databaseConsumers } from "../../shared/managed-database";
@@ -103,10 +105,10 @@ export function DatabasePlacement() {
           </div>
         </div>
       </fieldset>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className={cx(inspectorRowActionsClasses, "mt-1")}>
         <button
           type="button"
-          className={buttonClasses({ variant: "link", size: "compact" })}
+          className={inspectorActionLinkClasses}
           onClick={() => select(`island:vpc:${current.vpc}`)}
           data-slot="database-home"
         >
@@ -114,7 +116,7 @@ export function DatabasePlacement() {
         </button>
         <button
           type="button"
-          className={buttonClasses({ variant: "link", size: "compact" })}
+          className={inspectorActionLinkClasses}
           disabled={disabled}
           onClick={() => draft.requestNavigation(() => draft.beginCreation("vpc"))}
         >

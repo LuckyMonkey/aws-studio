@@ -11,6 +11,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -299,9 +300,12 @@ export default definePrismaConfig({ orm: defineConfig({ contract: "contract.pris
     });
     for (const name of ["builder.ts", "errors.ts"])
       cpSync(join(root, schemaPath, name), join(f.directory, schemaPath, name));
-    cpSync(
-      join(root, schemaPath, "../graphql-context.ts"),
+    const context = readFileSync(join(root, schemaPath, "../graphql-context.ts"), "utf8");
+    // This fixture opts the newly scaffolded repository into the client
+    // context when the starter explicitly limits the repositories it exposes.
+    writeFileSync(
       join(f.directory, schemaPath, "../graphql-context.ts"),
+      context.replace("database: ClientDatabase;", 'database: ClientDatabase & Pick<Database, "notes">;'),
     );
     // Whatever the context imports from lib/ comes with it.
     cpSync(
@@ -309,6 +313,11 @@ export default definePrismaConfig({ orm: defineConfig({ contract: "contract.pris
       join(f.directory, schemaPath, "../lib"),
       { recursive: true },
     );
+    // The builder loads @repo/database at runtime. Resolve it to this
+    // fixture's repositories and generated policy, not the starter's.
+    const fixtureScope = join(f.directory, "node_modules/@repo");
+    mkdirSync(fixtureScope, { recursive: true });
+    symlinkSync(database, join(fixtureScope, "database"), process.platform === "win32" ? "junction" : "dir");
     const imported = await import(
       pathToFileURL(join(f.directory, schemaPath, "index.ts")).href
     );

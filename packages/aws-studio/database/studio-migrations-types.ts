@@ -1,5 +1,12 @@
 /** Transport-only declarations: safe to import from the Studio browser. */
-export interface DatabaseCloudIdentity { deployment: string; account: string; region: string; taskDefinitionArn: string }
+export interface DatabaseCloudWriter { resourceId: string; host: string; port: number; databaseName: string }
+export interface DatabaseCloudIdentity {
+  deployment: string;
+  account: string;
+  region: string;
+  taskDefinitionArn: string;
+  writer?: DatabaseCloudWriter;
+}
 export interface DatabaseCloudRequest { version: 1; requestId: string; mode: "review" | "apply"; identity: DatabaseCloudIdentity; inputsDigest: string; expectedDigest?: string }
 export interface DatabaseCloudReview {
   kind?: "migrate" | "initialize";

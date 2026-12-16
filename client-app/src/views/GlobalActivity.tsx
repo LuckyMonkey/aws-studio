@@ -22,7 +22,7 @@ const selectJobs = (overview: { jobs: readonly JobView[] }) => orderJobs(overvie
 const DRAFT_LIMIT = 4000;
 
 /** Route-independent state and subscriptions; navigation does not render this tray. */
-export const GlobalActivity = memo(function GlobalActivity() {
+export const GlobalActivity = memo(function GlobalActivity({ applicationName }: { readonly applicationName?: string }) {
   const queryClient = useQueryClient();
   const docker = useDockerStatus();
   const { start, starting } = useDockerStart();
@@ -75,24 +75,23 @@ export const GlobalActivity = memo(function GlobalActivity() {
   useEffect(() => {
     let focusFrame: number | undefined;
     const currentRepository = () => queryClient.getQueryData<{ snapshot?: { repositoryRoot?: string } }>(snapshotQueryKey)?.snapshot?.repositoryRoot;
-    const revealCoding = () => {
-      revealAgent("coding");
-      // The originating modal closes first so focus can move into the revealed tray.
-      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
-      focusFrame = requestAnimationFrame(() => document.getElementById("agent-coding-tab")?.focus());
-    };
     const reveal = (event: Event) => {
       const detail = (event as CustomEvent<CodingTaskNavigation>).detail;
       if (!detail?.repository || detail.repository !== currentRepository() || !detail.task?.id) return;
       queryClient.setQueryData<{ tasks: readonly CodingTask[] }>(["coding-tasks", detail.repository], current => ({ tasks: [detail.task, ...(current?.tasks ?? []).filter(task => task.id !== detail.task.id)] }));
       setRevealedCoding({ repository: detail.repository, id: detail.task.id });
-      revealCoding();
+      revealAgent("coding");
+      // Opening an existing task returns keyboard focus from its originating modal.
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      focusFrame = requestAnimationFrame(() => document.getElementById("agent-coding-tab")?.focus());
     };
     const prepare = (event: Event) => {
       const detail = (event as CustomEvent<CodingTaskPreparation>).detail;
       if (!detail?.request?.id || detail.repository !== currentRepository()) return;
       setPreparedCoding(detail);
-      revealCoding();
+      // The Coding panel owns focus for a prepared composer or draft conflict.
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      revealAgent("coding");
     };
     window.addEventListener(OPEN_CODING_TASK_EVENT, reveal);
     window.addEventListener(PREPARE_CODING_TASK_EVENT, prepare);
@@ -154,6 +153,7 @@ export const GlobalActivity = memo(function GlobalActivity() {
     : chat.unread ? chat.problem ? "Response needs attention" : "Reply ready" : "Conversation";
 
   return <Activity
+    applicationName={applicationName}
     jobs={overview.data ?? NO_JOBS}
     docker={dockerPresence({ status: docker.status, problem: docker.error, starting })}
     onStartDocker={startDocker}

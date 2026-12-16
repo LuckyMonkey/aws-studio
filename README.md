@@ -5,7 +5,7 @@ on AWS. The `aws-studio` release contains the framework, CDK constructs, local r
 servers and command-line tools. Applications declare the resources and workloads that
 Studio shows and that the framework runs.
 
-The starter repository includes a reference app with its own source and lockfile. An app installs its declared `aws-studio` release from the vendored archive.
+The starter repository includes [Task Board](https://github.com/drmatt13/aws-studio-starter-projects/tree/main/task-board) with its own source and lockfile. An app installs its declared `aws-studio` release from the vendored archive.
 Studio opens a single selected app and uses its physical release to evaluate declarations.
 The platform checkout contains Studio and the release source.
 
@@ -15,53 +15,46 @@ The platform checkout contains Studio and the release source.
 
 ## Install and open Studio
 
-Install Node.js with npm and extract the Studio distribution anywhere you like.
-From the extracted `aws-studio` directory, open a project with its dependencies
-already installed:
+Download the [latest published Studio release](https://github.com/drmatt13/aws-studio/releases/latest), verify the SHA-256 checksum and extract the distribution. Open a terminal in the extracted `aws-studio` directory. You need Git, Node.js and npm to get started.
 
 ```sh
+npm run studio
+```
+
+Choose a starter by number, name your app and choose an existing parent directory outside Studio. Confirm the destination. Studio installs dependencies, initializes a separate Git repository and prints a local URL. Open that URL in your browser. If port 4590 is busy, Studio automatically selects a free port. Use `--port` to require a specific port.
+
+The picker reads the [starter catalog](https://github.com/drmatt13/aws-studio-starter-projects) on each launch. It uses the same commit to read the list and create your app. The distribution includes Task Board for offline creation. A first run usually needs internet access for the pinned Node/npm pairs and packages.
+
+To open a trusted project directly, use either form.
+
+```sh
+npm run studio -- --project "../projects/my-app"
 npm run studio "../projects/my-app"
 ```
 
-The path can be absolute or relative to where you ran the command. Quote paths
-with spaces. On npm 11, `npm run studio --project "../projects/my-app"` also works
-and may print npm’s unknown-option warning. To pass additional Studio options,
-use the npm separator, for example `npm run studio -- --project "../projects/my-app" --print`.
-
-Studio installs its locked dependencies on the first launch. It locates the
-Studio and project toolchains independently and downloads a missing supported
-Node/npm pair into a user cache. The first launch may need internet access.
-Interactive launch creates missing `cdk-app/.env.dev` and `cdk-app/.env.prod`
-from their matching project templates and preserves existing files. Use the
-loopback URL printed by Studio. To update, extract the next distribution
-in its own directory and launch it against the same project. Keep the previous
-installation for reopening projects in its compatibility window.
+Explicitly opening a clean checkout installs its locked dependencies and executes npm lifecycle scripts, including database client generation. Review unfamiliar projects before opening them. An existing installation is preserved. For incomplete installations, check the project and run `npm ci` yourself. Relative paths start where you ran the command. Interactive launch creates missing CDK environment files from the app templates and preserves existing ones.
 
 ### Create an independent project
 
-From the installed Studio directory, supply a new project directory whose
-parent already exists. Studio copies the bundled starter, installs its locked
-dependencies and initializes its Git repository.
+For automation, use the pinned default starter with a new or empty project directory whose parent exists.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
 ```
 
-Create private deployment inputs from **CDK environment files** when a target
-needs them. Review dependency and source changes together when adopting a feature
-that requires a framework upgrade.
+Use `--name` to specify a different package and deployment name. Use `--print` with a project path for a JSON snapshot. Without an interactive terminal, supply a project or creation path.
 
 ## Run Studio from source
 
-From the source checkout, run the same command against an existing project:
+Clone the source and run the same launcher. The interactive picker works without a separate starter checkout.
 
 ```sh
-npm run studio "../projects/my-app"
+git clone https://github.com/drmatt13/aws-studio.git
+cd aws-studio
+npm run studio
 ```
 
-Studio prepares the checkout’s locked host dependencies on first launch.
-On Windows, use an unelevated terminal and local NTFS checkouts. Source review
-and architecture inspection work without AWS credentials or Docker.
+Studio prepares its own locked host dependencies and locates or downloads supported Node and npm versions independently for Studio and the app. On Windows, use an unelevated terminal and local NTFS checkouts. Source review and architecture inspection work without AWS credentials or Docker.
 
 [Quick Start](QUICKSTART.md) · [Supported development hosts](docs/DEV-DEPLOYMENT.md#supported-development-hosts)
 
@@ -90,24 +83,11 @@ Local application compute uses Docker with Linux containers.
 ```sh
 npm run build
 npm run verify
-npm run pack
 ```
 
-To build both distributables for Studio 1.0.0, use the source Node/npm pair to
-pack the framework and the Studio host pair to pack the installation. Use a new
-output directory for each build.
+Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
 
-```sh
-SOURCE_NODE_BIN=/path/to/node-v24.22.2/bin
-STUDIO_NODE_BIN=/path/to/node-v26.13.0/bin
-RELEASE_OUT="$(mktemp -d)"
-PATH="$SOURCE_NODE_BIN:$PATH" "$SOURCE_NODE_BIN/npm" run pack -- "$RELEASE_OUT"
-PATH="$STUDIO_NODE_BIN:$PATH" "$STUDIO_NODE_BIN/npm" run pack:studio -- \
-  "$RELEASE_OUT" "$RELEASE_OUT/aws-studio-1.0.0.tgz"
-```
-
-The Studio distribution records the version and digest of its bundled framework
-and CLI. [Release qualification](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
+Use `npm run pack` for a new framework build. For a host-only update, pass the original vendored archive to `npm run pack:studio -- <destination> <archive>`. Only the [release qualification workflow](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases) promotes a tested candidate.
 
 Platform integration tests prepare the recorded starter with a physical development
 release and use an isolated copy when a test changes app source or state. Run app

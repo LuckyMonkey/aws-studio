@@ -19,6 +19,13 @@ one field deliberately overrides that resource only. Other stateful application
 resources keep their existing shared-input behavior. Source changes take effect
 after a separately reviewed deployment updates the relevant stack policies.
 
+`prod.database.deletionProtection` is an optional source policy for the managed
+writer. It can be true with either retention choice. Omission follows the existing
+retention default. A final-snapshot teardown verifies protection is disabled on
+the live writer before deleting stacks. Use a deployed source review to change
+protection, or choose **Keep database** to retain the protected writer. Studio
+preserves the literal when reviewing changes to neighboring lifecycle settings.
+
 Studio exposes this file in Database → Data retention, Cognito → User Pools →
 Retention and retained pool reuse, and Deploy → Stateful retention and retained-resource
 references. The source review shows the TypeScript diff. Save writes source only,
@@ -66,6 +73,11 @@ For the primary PostgreSQL writer it also captures the immutable RDS resource ID
 and available app/stage identity. Apply recomputes that evidence before writing
 the ledger or starting deletion. Snapshot policy records the final-snapshot
 pathway separately from the retained live-writer pathway.
+Keep the retained evidence accessible to the authorized recovery team. The original
+generated bootstrap secret is resolved from this evidence when RDS has no managed
+secret ARN. Snapshot and point-in-time restores create a new writer and require a
+separate destination review, connection change and data verification before traffic
+or migration. Measure recovery time and recovered data against the target's policy.
 Partial commands can leave real cloud effects; inspect before retrying. Rollback
 cannot reconstruct deleted stateful records.
 

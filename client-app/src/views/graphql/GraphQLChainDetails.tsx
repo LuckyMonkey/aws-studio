@@ -76,7 +76,7 @@ function acknowledgeLabel(scope: ReviewScope): string {
 /** Placeholders the server serves before a live check: they say a check has not run, not that evidence is missing. */
 const awaitingCheckCodes = new Set(["INSPECTION_STALE", "INSPECTION_CHECKING"]);
 
-export function GraphQLChainDetails({ link, standing, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, regenerating = false, actionDisabled = false }: {
+export function GraphQLChainDetails({ link, standing, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, codegenLabel, regenerating = false, actionDisabled = false }: {
   readonly link: ChainLink;
   /** The gate's standing for this link. The card shows the same answer as the rail. */
   readonly standing?: ChainStatus;
@@ -89,6 +89,7 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
   readonly pending?: "idle" | "checking" | "reviewing" | "recording";
   readonly onDraft?: (stage: ContractStage) => void;
   readonly onRegenerate?: () => void;
+  readonly codegenLabel?: string;
   readonly regenerating?: boolean;
   readonly actionDisabled?: boolean;
 }) {
@@ -112,12 +113,12 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
   const stage = contractStageForLink(link.id);
   const proofStages: readonly ProofStage[] = link.id === "prisma-pothos" ? ["database", "api"] : link.id === "pothos-generated" ? ["codegen"] : ["client"];
   return <DocumentCard aria-labelledby="graphql-chain-detail-heading">
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 max-[361px]:flex-col max-[361px]:items-start">
       <h3 id="graphql-chain-detail-heading" className={documentCardTitleClasses}>{heading}</h3>
       <ChainStatusLabel status={status} className="text-caption font-medium" />
     </div>
     {link.id === "pothos-generated"
-      ? onRegenerate ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{regenerating ? "Regenerating GraphQL…" : "Regenerate GraphQL"}</Button></div> : null
+      ? onRegenerate ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{codegenLabel ?? "Regenerate GraphQL"}</Button></div> : null
       : onDraft ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
     {diagnostics.length ? <Notice tone={link.confidence.status === "failed" ? "error" : "neutral"}><Diagnostics diagnostics={diagnostics} /></Notice> : null}
     <h4 className={documentSubheadingClasses}>Local evidence</h4>

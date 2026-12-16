@@ -2,7 +2,6 @@ import { AgentGatewayBindings } from "../AgentGatewayBindings";
 import {
   inspectorHeaderClasses,
   inspectorNoteClasses,
-  inspectorSectionClasses,
 } from "../../inspector-ui";
 
 import type { ReactNode } from "react";
@@ -29,7 +28,7 @@ import { EntityName } from "../EntityName";
 import { BooleanField, FieldRow } from "../FieldRow";
 import { HttpRoutes } from "../HttpRoutes";
 import { IssueNotice } from "../IssueNotice";
-import { DottedName, FormGroup, InspectorDisclosure, InspectorKind } from "../InspectorUI";
+import { DottedName, FormGroup, InspectorDisclosure, InspectorFact, InspectorFacts, InspectorKind, InspectorSection } from "../InspectorUI";
 import { LambdaGatewayBindings } from "../LambdaGatewayBindings";
 import { PlacementControl, placementEditable } from "../NetworkControls";
 import { RouteStatus } from "../RouteStatus";
@@ -76,19 +75,19 @@ function PlacementNotes({
       </p>
       <p className={inspectorNoteClasses}>
         {out.length > 0
-          ? `${out.join(" and ")} leave this subnet.`
+          ? `Outbound ${out.join(" and ")} traffic leaves this subnet.`
           : "Nothing leaves this subnet except through the network's endpoints."}
-        {placement.dualStack ? " It calls AWS's dual-stack endpoints." : ""}
+        {placement.dualStack ? " The workload calls AWS dual-stack endpoints." : ""}
       </p>
     </>
   );
 }
 
-function ProductionPlacement({ target, embedded = false }: { readonly target: ModelTarget; readonly embedded?: boolean }) {
+function ProductionPlacement({ target, embedded = false, className }: { readonly target: ModelTarget; readonly embedded?: boolean; readonly className?: string }) {
   const { draft } = useStudio();
   const compute = target.compute;
   return (
-    <InspectorDisclosure title="Production placement" embedded={embedded} status={draft.placement(target.ref) ? "modified" : undefined}>
+    <InspectorDisclosure title="Production placement" embedded={embedded} className={className} status={draft.placement(target.ref) ? "modified" : undefined}>
       {placementEditable(target) ? (
         <PlacementControl
           target={target}
@@ -233,6 +232,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
     "lambda.bundling.sourceMap",
   ]);
   const settingOrder = ["lambda.memorySize", "lambda.timeoutSeconds", "lambda.logRetentionDays", "lambda.reservedConcurrentExecutions", "lambda.provisionedConcurrentExecutions"];
+  const productionHooks = facts.filter(fact => fact.field.startsWith("productionHooks."));
   const settings = facts
     .filter(
       (fact) =>
@@ -240,6 +240,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
         !fact.field.endsWith("subnet") &&
         fact.field !== "deploy" &&
         fact.field !== "http.auth" &&
+        !fact.field.startsWith("productionHooks.") &&
         fact.field !== "events.localReplay",
     )
     .sort(
@@ -294,6 +295,16 @@ export function TargetView(props: { readonly target: ModelTarget }) {
           : undefined}
       >
         <TargetDeploymentControls target={target} />
+        {productionHooks.length ? (
+          <FormGroup title="Production stack hooks">
+            <div className="min-w-0">
+              {productionHooks.map(fact => (
+                <FieldRow key={fact.field} target={target} fact={fact} editability={editability[fact.field]} />
+              ))}
+              {!target.lanes.prod ? <p className={inspectorNoteClasses}>Hooks are inactive while this function is disabled for production.</p> : null}
+            </div>
+          </FormGroup>
+        ) : null}
         {target.kind === "agent" ? <FormGroup title="AgentCore gateways"><AgentGatewayBindings target={target} /></FormGroup> : null}
         {target.kind === "lambda" ? <LambdaGatewayBindings target={target} /> : null}
         {hasHttpSettings ? (
@@ -323,36 +334,29 @@ export function TargetView(props: { readonly target: ModelTarget }) {
             <div className="min-w-0"><LocalReplayControl target={target} /></div>
           </FormGroup>
         ) : null}
-        <div className="mt-4 border-t border-rule first:mt-0 first:border-t-0">
-          {compute.kind === "lambda" ? (
+        {compute.kind === "lambda" ? (
             <InspectorDisclosure
               title="Build and runtime"
               embedded
+              className={advancedGroupClasses}
               status={buildChanges.length ? buildChanges.some((entry) => entry.error) ? "invalid" : "modified" : undefined}
             >
-              <dl
-                className="mt-0 mb-4 grid grid-cols-[var(--field-label-width)_minmax(0,1fr)] gap-x-3 gap-y-2 text-caption inspector-420:grid-cols-1 inspector-420:gap-y-0"
-                data-slot="lambda-build"
-              >
-                <dt className="text-graphite">Implementation</dt>
-                <dd className={buildValueClasses}>
+              {/* Read-only build facts share the header's label column, then the editable fields. */}
+              <InspectorFacts className="mb-3" data-slot="lambda-build">
+                <InspectorFact label="Implementation">
                   {compute.implementation === "container"
                     ? "Container image"
                     : compute.implementation === "python"
                       ? "Python"
                       : "TypeScript"}
-                </dd>
-                <dt className="text-graphite">Handler</dt>
-                <dd className={buildValueClasses}>
+                </InspectorFact>
+                <InspectorFact label="Handler">
                   <code>{compute.packaging === "container" ? "Dockerfile CMD" : compute.handler}</code>
-                </dd>
+                </InspectorFact>
                 {compute.packaging === "container" ? (
-                  <>
-                    <dt className="text-graphite">Runtime</dt>
-                    <dd className={buildValueClasses}>Defined by the Dockerfile</dd>
-                  </>
+                  <InspectorFact label="Runtime">Defined by the Dockerfile</InspectorFact>
                 ) : null}
-              </dl>
+              </InspectorFacts>
               {facts
                 .filter((fact) => buildFields.has(fact.field) && !fact.field.endsWith("subnet"))
                 .map((fact) => (
@@ -365,8 +369,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
                 ))}
             </InspectorDisclosure>
           ) : null}
-          <ProductionPlacement target={target} embedded />
-        </div>
+        <ProductionPlacement target={target} embedded className={advancedGroupClasses} />
       </InspectorDisclosure>
       {target.role === "event" ? <Triggers key={`triggers:${target.ref}`} target={target} /> : null}
       {workflow ? <Steps workflow={workflow} /> : null}
@@ -435,7 +438,7 @@ function EnvironmentBindingAction({
           className={cx(buttonClasses({ variant: "link" }), "text-caption")}
           disabled={disabled}
           onClick={() => draft.stageOperation(remove)}
-          aria-label={grouped ? "Remove user-pool identifiers" : `Remove ${name} mapping`}
+          aria-label={grouped ? "Remove identifiers for the user pool" : `Remove mapping for ${name}`}
         >
           Remove{grouped ? " identifiers" : " mapping"}
         </button>
@@ -474,9 +477,11 @@ function TargetEnvironment({ target }: { readonly target: ModelTarget }) {
       title="Configuration and inputs"
       count={environment.length + secrets.length + requirementsOnly.length}
       status={changes.length ? changes.some(entry => entry.error) ? "invalid" : "modified" : undefined}
+      contentClassName="grid min-w-0 gap-3"
     >
       <WorkloadConfigurationAccess target={target} />
-      <div className="text-caption grid grid-cols-[minmax(0,1fr)] gap-0" data-slot="env">
+      {/* An empty list takes no space, so the access block above it ends the disclosure. */}
+      <div className="text-caption grid grid-cols-[minmax(0,1fr)] gap-0 empty:hidden" data-slot="env">
         {pool.length ? (
           <div className={envRowClasses} data-slot="env-row">
             <strong className="font-medium">User-pool identifiers</strong>
@@ -554,8 +559,13 @@ function TargetEnvironment({ target }: { readonly target: ModelTarget }) {
   );
 }
 
-/** Stacked in a narrow panel, each value stays with its label and pairs separate by 8 px. */
-const buildValueClasses = "m-0 wrap-anywhere inspector-420:mb-2 inspector-420:last:mb-0";
+/**
+ * Settings' advanced groups are rows of one ruled list that closes the disclosure: 16 px and a rule
+ * after the settings above, a rule between the groups, and no rule when a group opens Settings.
+ * As direct children, the last group ends Settings with the disclosure rhythm (8 px closed).
+ */
+const advancedGroupClasses =
+  "mt-4 border-t border-rule first:mt-0 first:border-t-0 [[data-inspector-disclosure]+&]:mt-0";
 
 const envRowClasses =
   "grid min-w-0 justify-items-start gap-1 border-b border-rule py-2.5 first:pt-0 last:border-b-0 last:pb-0";
@@ -625,38 +635,42 @@ export function RouteView(props: { readonly route: ModelRoute }) {
       <Description entity={route.id} />
       <Tags entity={target?.ref ?? route.id} route />
       <Ownership entity={route.id} />
-      <section className={inspectorSectionClasses}>
-        <p className="mt-0 mb-2 text-caption text-graphite">
-          Served by{" "}
-          <button
-            className={buttonClasses({ variant: "link" })}
-            onClick={() => select(drawnAs(model)[route.id])}
-          >
-            {route.kind === "agent"
-              ? (index.targets.get(route.target)?.id ?? route.target)
-              : route.kind === "webSocket"
-                ? "WebSocket API"
-                : "HTTP API"}
-          </button>
-          .
-        </p>
-        {route.methods ? (
-          <p className="mt-0 mb-2">
-            Answers {route.methods === "*" ? "every method" : route.methods.join(", ")}.
+      {/* What serves the route and which requests it answers read as facts on the header's
+          label column; access and path guidance follow as supporting notes. */}
+      <InspectorSection title="Routing" data-slot="route-routing" contentClassName="grid min-w-0 gap-3">
+        <InspectorFacts>
+          <InspectorFact label="Served by">
+            <button
+              className={buttonClasses({ variant: "link" })}
+              onClick={() => select(drawnAs(model)[route.id])}
+            >
+              {route.kind === "agent"
+                ? (index.targets.get(route.target)?.id ?? route.target)
+                : route.kind === "webSocket"
+                  ? "WebSocket API"
+                  : "HTTP API"}
+            </button>
+          </InspectorFact>
+          {route.methods ? (
+            <InspectorFact label="Methods">
+              {route.methods === "*" ? "Every method" : route.methods.join(", ")}
+            </InspectorFact>
+          ) : null}
+        </InspectorFacts>
+        <div className="grid min-w-0 gap-2">
+          <p className={inspectorNoteClasses}>
+            {authenticated
+              ? route.kind === "webSocket"
+                ? "The $connect authorizer admits the connection."
+                : "The gateway admits signed-in users only. The handler still checks the user itself if it needs one."
+              : "Open to any caller."}
           </p>
-        ) : null}
-        <p className="mt-0 mb-2 text-graphite text-caption">
-          {authenticated
-            ? route.kind === "webSocket"
-              ? "The $connect authorizer admits the connection."
-              : "The gateway admits signed-in users only. The handler still checks the user itself if it needs one."
-            : "Open to any caller."}
-        </p>
-        <p className="mt-0 mb-2 text-graphite text-caption">
-          The public path keeps its existing deployment target. Update application call sites and
-          external callers that use the old path separately.
-        </p>
-      </section>
+          <p className={inspectorNoteClasses}>
+            The public path keeps its existing deployment target. Update application call sites and
+            external callers that use the old path separately.
+          </p>
+        </div>
+      </InspectorSection>
       <ResourceLogs selected={route.id} />
       {target ? (
         <InspectorDisclosure title="Settings" status={settingChanges.length ? settingChanges.some(entry => entry.error) ? "invalid" : "modified" : undefined}>

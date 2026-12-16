@@ -15,7 +15,7 @@ import { readConfiguredCatalog, readResourceLinks, type CatalogEntrySource } fro
 import { descriptorFactory } from "./factories";
 import { cognitoReference, webSocketAuthorizerEditability } from "./gateway-authorizers";
 import { readConstructorSites, readStackUsage } from "./stack-usage";
-import { matchesExportStack, readExportStacks, type ExportStackSource } from "./export-stacks";
+import { matchesStackSource, readExportStacks, stackSourceId, type StackSource } from "./export-stacks";
 import { scanCdkLinks } from "./cdk-links";
 import { discoverCapabilities } from "./capabilities";
 import { discoverPolicyRules } from "./permission-rules";
@@ -37,7 +37,7 @@ import { stackTagLocation, tagEditability } from "./tags";
 export interface BuiltSourceIndex {
   readonly index: SourceIndex;
   readonly catalog: ReadonlyMap<string, CatalogEntrySource>;
-  readonly exportStacks: readonly ExportStackSource[];
+  readonly stackSources: readonly StackSource[];
   readonly located?: LocatedConfigSource;
 }
 
@@ -178,6 +178,7 @@ export function buildSourceIndex(
   repositoryRoot: string,
   model: ModeModel,
   files: SourceFiles = new SourceFiles(),
+  production?: ModeModel,
 ): BuiltSourceIndex {
   const problems: string[] = [];
   const entities: Record<string, EntitySource> = {};
@@ -216,6 +217,15 @@ export function buildSourceIndex(
         const declaration = value && parsed && declarationObject(value, parsed.section, parsed.chain);
         if (declaration && !("unsupported" in declaration)) editability[target.ref]!.gateways = literalListEditability(declaration.object, "gateways", target.compute.gateways);
       }
+    }
+    if (production && model.mode !== "prod" && !production.stale) for (const target of production.targets) {
+      const origin = target.origins[0];
+      const fields = production.fields[target.ref]?.filter(fact => fieldById(fact.field)?.mode === "prod");
+      if (!origin || !fields?.length) continue;
+      const source = locateOrigin(repositoryRoot, files, located, origin);
+      if (source) entities[target.ref] ??= source;
+      const settings = editability[target.ref] ??= {};
+      for (const fact of fields) settings[fact.field] = fieldEditability(files, located, origin, fact);
     }
     for (const gateway of model.gateways ?? []) {
       if (!gateway.origin) continue;
@@ -266,12 +276,12 @@ export function buildSourceIndex(
   let triggerCapabilities: SourceIndex["triggerCapabilities"] = [];
   let permissionCapabilities: SourceIndex["permissionCapabilities"] = [];
   let capabilityFiles: SourceIndex["capabilityFiles"] = {};
-  // Cataloged and framework-owned stacks share one type-aware member discovery.
+  // Cataloged, exported and application-native stacks share one type-aware member discovery.
   const sites = readConstructorSites(repositoryRoot);
-  let exportStacks: readonly ExportStackSource[] = [];
-  try { exportStacks = readExportStacks(repositoryRoot, sites); }
+  let stackSources: readonly StackSource[] = [];
+  try { stackSources = readExportStacks(repositoryRoot, sites); }
   catch (error) { problems.push(`Root environment export stacks could not be read: ${error instanceof Error ? error.message : String(error)}`); }
-  if (exportStacks.length || [...catalog.values()].some(entry => {
+  if (stackSources.length || sites.constructors.size || [...catalog.values()].some(entry => {
     const source = files.get(path.join(repositoryRoot, entry.value.file));
     const value = expressionAt(source, entry.value.start, entry.value.end);
     let native = !!entry.stack;
@@ -280,15 +290,15 @@ export function buildSourceIndex(
     return native;
   })) {
     try {
-      const discovered = discoverCapabilities(repositoryRoot, catalog, model.triggerAdapters ?? [], exportStacks);
+      const discovered = discoverCapabilities(repositoryRoot, catalog, model.triggerAdapters ?? [], stackSources, sites);
       catalog = new Map(discovered.catalog);
       triggerCapabilities = discovered.capabilities;
       permissionCapabilities = discovered.permissionCapabilities;
       capabilityFiles = discovered.files;
-      exportStacks = discovered.exportStacks;
+      stackSources = discovered.stackSources;
     } catch (error) { problems.push(`Native resource capabilities could not be read: ${error instanceof Error ? error.message : String(error)}`); }
   }
-  // One walk of the CDK app's imports answers both the catalog and the export stacks.
+  // Reuse the constructor sites for catalog entries whose types were just resolved.
   const stackUsage = readStackUsage(repositoryRoot, catalog, sites);
   for (const [key, entry] of catalog) catalog.set(key, { ...entry, stackUsage: entry.stackUsage ?? stackUsage.get(key) });
   for (const [catalogPath, entry] of catalog) {
@@ -309,16 +319,16 @@ export function buildSourceIndex(
   }
 
   try {
-    for (const stack of exportStacks) {
-      const entry = [...catalog].find(([, item]) => matchesExportStack(item.stack, stack));
-      const id = entry ? `resource:${entry[0]}` : `framework-stack:${stack.className}`;
+    for (const stack of stackSources) {
+      const entry = [...catalog].find(([, item]) => matchesStackSource(item.stack, stack));
+      const id = entry ? `resource:${entry[0]}` : stackSourceId(stack);
       entities[id] ??= { origin: stack.className, key: stack.location, value: stack.location };
       catalogFacts[id] ??= { stackClass: stack.className, stackLocation: stack.location };
       for (const member of stack.members ?? []) entities[`${id}.${member.name}`] ??= {
         origin: `${stack.className}.${member.name}`, key: member.location, value: member.location,
       };
     }
-  } catch (error) { problems.push(`Root environment export stacks could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+  } catch (error) { problems.push(`Stack source locations could not be read: ${error instanceof Error ? error.message : String(error)}`); }
 
   let links: Record<string, SourceLocation[]> = {};
   let linkAnalysis: NonNullable<SourceIndex["linkAnalysis"]> = { complete: false, groups: [], unknown: [] };
@@ -342,9 +352,9 @@ export function buildSourceIndex(
     for (const member of entry.stack?.members ?? []) taggedEntities.add(`resource:${key}.${member.name}`);
   }
   const tagSources = located ? { located, catalog } : undefined;
-  for (const stack of exportStacks) {
-    if ([...catalog.values()].some(item => matchesExportStack(item.stack, stack))) continue;
-    const id = `framework-stack:${stack.className}`;
+  for (const stack of stackSources) {
+    if (!stack.outputs || [...catalog.values()].some(item => matchesStackSource(item.stack, stack))) continue;
+    const id = stackSourceId(stack);
     taggedEntities.add(id);
     const tagLocation = stackTagLocation(repositoryRoot, model, files, stack.className, tagSources);
     if (tagLocation) catalogFacts[id] = { ...catalogFacts[id], tagLocation };
@@ -356,7 +366,7 @@ export function buildSourceIndex(
   return {
     index: { entities, editability, links, linkAnalysis, applicationDatabaseFactory: sites.applicationDatabaseFactory, catalog: catalogFacts, problems, cdkLinks, triggerCapabilities, permissionCapabilities, capabilityFiles, policyRules },
     catalog,
-    exportStacks,
+    stackSources,
     ...(located ? { located } : {}),
   };
 }

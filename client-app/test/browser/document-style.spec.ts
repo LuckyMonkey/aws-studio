@@ -12,8 +12,7 @@ async function expectPageColumn(page: Page, element: Locator) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
-async function expectPageTitle(page: Page) {
-  const title = page.locator("main h1:visible");
+async function expectPageTitle(page: Page, title = page.locator("main h1:visible")) {
   await expect(title).toHaveCount(1);
   await expect(title).toHaveCSS("font-size", "18px");
   await expect(title).toHaveCSS("font-family", /Barlow/);
@@ -46,9 +45,10 @@ for (const width of [1440, 390]) test.describe(`document styles at ${width}px`, 
     await expect(card).toHaveCSS("border-top-left-radius", "6px");
     await expect(card).toHaveCSS("padding-left", width <= 720 ? "12px" : "16px");
     await expectPageColumn(page, card);
-    const paragraph = card.getByText("Pothos has been reviewed against the current database contract.", { exact: true });
+    const evidenceHeading = card.getByRole("heading", { name: "Local evidence", exact: true });
+    const paragraph = card.getByText("Recorded model shapes match the current database contract.", { exact: true });
     await expect(paragraph).toHaveCSS("font-size", "14px");
-    const titleBox = await cardHeading.boundingBox(), copyBox = await paragraph.boundingBox();
+    const titleBox = await evidenceHeading.boundingBox(), copyBox = await paragraph.boundingBox();
     expect(copyBox!.y - titleBox!.y - titleBox!.height).toBeCloseTo(12, 0);
     const layers = page.getByRole("region", { name: "Contract chain layers", exact: true });
     await expect(layers).toBeInViewport();
@@ -58,14 +58,16 @@ for (const width of [1440, 390]) test.describe(`document styles at ${width}px`, 
   });
 
   test("page titles and reading cards share typography, padding and surfaces", async ({ page, studio }) => {
+    await studio.goto("/deploy");
+    await expectPageTitle(page);
+    await expect(page.getByRole("region", { name: "Machine readiness", exact: true })).toBeVisible();
     const pages = [
-      { path: "/deploy", heading: "This machine" },
-      { path: "/cognito/user-pools", heading: "Application user pool" },
-      { path: "/domains", heading: "Read-only deployment inspection" },
+      { path: "/cognito/user-pools", title: "User Pools", level: 2, heading: "Application user pool" },
+      { path: "/domains", title: "DNS / Domains", level: 1, heading: "Read-only deployment inspection" },
     ];
-    for (const { path, heading } of pages) {
+    for (const { path, title, level, heading } of pages) {
       await studio.goto(path);
-      await expectPageTitle(page);
+      await expectPageTitle(page, page.getByRole("heading", { name: title, level, exact: true }));
       const cardHeading = page.getByRole("heading", { name: heading, exact: true });
       await expect(cardHeading).toBeVisible();
       await expect(cardHeading).toHaveCSS("font-size", "15px");

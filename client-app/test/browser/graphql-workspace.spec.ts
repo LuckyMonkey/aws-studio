@@ -45,6 +45,27 @@ for (const width of [1440, 390]) test(`GraphQL tabs browse source and prepare an
   expect(studio.requests.filter(request => request.path === "/api/graphql/execute")).toHaveLength(1);
 });
 
+test("the wide Explorer reserves room for a wrapped runtime status", async ({ page, studio }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  let release!: () => void;
+  const readiness = new Promise<void>(resolve => { release = resolve; });
+  const message = "The local GraphQL API is stopped. Inspect the local runtime in Studio before sending an operation to the application.";
+  studio.reply("GET", "/api/graphql/runtime", async route => {
+    await readiness;
+    await route.fulfill({ json: { status: "stopped", endpoint: null, message } });
+  });
+  await studio.goto("/graphql/explorer");
+  const connection = page.getByRole("region", { name: "Local API connection", exact: true });
+  await expect(connection.getByText("Checking local API readiness…", { exact: true })).toBeVisible();
+  const token = connection.getByLabel("Cognito ID token", { exact: true });
+  const before = await token.boundingBox();
+  expect(before).not.toBeNull();
+
+  release();
+  await expect(connection.getByText(message, { exact: true })).toBeVisible();
+  expect(await token.boundingBox()).toEqual(before);
+});
+
 test("scratch mutations require an explicit fresh confirmation and failures stay visible", async ({ page, studio }) => {
   studio.reply("GET", "/api/graphql/runtime", route => route.fulfill({ json: { status: "ready", endpoint: "http://127.0.0.1:3001/graphql", message: "Local API is ready." } }));
   studio.reply("POST", "/api/graphql/execute", route => route.fulfill({ status: 401, json: { error: "The local API rejected the token." } }));

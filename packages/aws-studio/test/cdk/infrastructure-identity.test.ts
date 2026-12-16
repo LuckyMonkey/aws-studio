@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os, { devNull } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assemblyDirectory, compareAssemblyIdentity, readAssemblyIdentity } from "../../cli/infrastructure-identity";
+import { assemblyDirectory, compareAssemblyIdentity, compareStatefulAssemblyIdentity, offlineSynthesisEnvironment, readAssemblyIdentity } from "../../cli/infrastructure-identity";
+import { resolveRepositoryTarget } from "../../src/deploy/node";
 
 const ASSET = "a".repeat(64);
 const OTHER_ASSET = "b".repeat(64);
@@ -119,4 +121,104 @@ test("captures synthesize into one fixed directory per mode, at the depth of cdk
   assert.equal(assemblyDirectory(root, "prod"), path.join(root, ".cache", "infrastructure-assembly-prod"));
   assert.equal(assemblyDirectory(root, "dev"), assemblyDirectory(root, "dev"));
   assert.equal(path.relative(root, assemblyDirectory(root, "dev")).split(path.sep).length, path.relative(root, path.join(root, "cdk-app", "cdk.out")).split(path.sep).length);
+});
+
+test("named captures use the authored target inputs and remove all conventional credential providers", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "named-identity-"));
+  try {
+    const cdk = path.join(root, "cdk-app");
+    mkdirSync(cdk);
+    writeFileSync(path.join(cdk, "cdk.json"), JSON.stringify({ context: {
+      "framework:app": "fixture", "framework:appId": "ad3d5e8d-8068-43e3-b060-09896f2bf139",
+      "framework:targets": { prod: { account: "111111111111", region: "eu-west-2", inputs: "cdk-app/.env.named" } },
+      deployment: "unexpected", useLocalDevStack: true,
+    } }));
+    writeFileSync(path.join(cdk, "cdk.context.json"), JSON.stringify({ "fixture:lookup": 7, prodDeployment: false, "framework:targets": {} }));
+    writeFileSync(path.join(cdk, ".env.named"), "FIXTURE_VALUE=yes\n");
+    const env = offlineSynthesisEnvironment({ repositoryRoot: root, mode: "prod", deployment: "fixture-prod", bundling: false, outdir: cdk, account: "111111111111", region: "eu-west-2" }, {
+      AWS_PROFILE: "fixture", AWS_ACCESS_KEY_ID: "fixture", AWS_WEB_IDENTITY_TOKEN_FILE: "fixture",
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: "fixture", AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE: "fixture",
+      Aws_config_file: "fixture", AWS_SHARED_CREDENTIALS_FILE: "fixture", AWS_EC2_METADATA_DISABLED: "false",
+      NODE_OPTIONS: "--require=fixture", FRAMEWORK_INPUTS_FILE: "unexpected", PATH: "fixture-tools",
+    });
+    const context = JSON.parse(env.CDK_CONTEXT_JSON!);
+    const resolved = resolveRepositoryTarget({ root, get: key => context[key], env });
+    assert.equal(resolved.target.name, "fixture-prod");
+    assert.equal(resolved.inputsFile, path.join(cdk, ".env.named"));
+    assert.equal(context["fixture:lookup"], 7);
+    assert.deepEqual(context["aws:cdk:bundling-stacks"], []);
+    assert.equal(env.AWS_CONFIG_FILE, devNull);
+    assert.equal(env.AWS_SHARED_CREDENTIALS_FILE, devNull);
+    assert.equal(env.AWS_EC2_METADATA_DISABLED, "true");
+    assert.equal(env.PATH, "fixture-tools");
+    for (const key of ["AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "Aws_config_file", "FRAMEWORK_INPUTS_FILE", "NODE_OPTIONS"]) assert.equal(env[key], undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("redacted stateful comparison counts physical risk across stateful stacks and dependencies", () => {
+  const network: FixtureStack = { name: "PrivateNetwork", resources: { Route: { Type: "AWS::EC2::Route", Properties: { Cidr: "before-private-route" } } } };
+  const rds: FixtureStack = { name: "PrivateDatabase", dependsOn: [network.name], resources: { Writer: { Type: "AWS::RDS::DBInstance" } }, tags: { private: "before-private-tag" } };
+  const stateless: FixtureStack = { ...base[1]!, dependsOn: [] };
+  const before = withAssembly([network, rds, stateless], readAssemblyIdentity);
+  const changed = withAssembly([
+    { ...network, resources: { Route: { Type: "AWS::EC2::Route", Properties: { Cidr: "after-private-route" } } } },
+    { ...rds, resources: { Writer: { Type: "AWS::RDS::DBInstance", Properties: { DeletionProtection: true } } }, tags: { private: "after-private-tag" } },
+  ], readAssemblyIdentity);
+  assert.deepEqual(compareStatefulAssemblyIdentity(before, changed), {
+    status: "changed", targetSelection: "not-recorded", stacks: { before: 2, after: 2 }, changes: { identity: 1, properties: 2, assets: 0 },
+  });
+  const named = { digest: "c".repeat(64), bundling: false };
+  assert.equal(compareStatefulAssemblyIdentity({ ...before, namedTarget: named }, { ...before, namedTarget: named }).targetSelection, "matched");
+  assert.throws(() => compareStatefulAssemblyIdentity({ ...before, namedTarget: named }, { ...changed, namedTarget: { ...named, bundling: true } }), /same named deployment/);
+  const empty = { version: 1, stacks: {} } as const;
+  assert.equal(compareStatefulAssemblyIdentity(empty, empty).status, "no-stateful-stacks");
+});
+
+test("the CLI captures and compares a named target through the application's CDK entry point", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "named-identity-cli-"));
+  try {
+    const cdk = path.join(root, "cdk-app");
+    mkdirSync(path.join(cdk, "bin"), { recursive: true });
+    const cdkModules = path.dirname(path.dirname(require.resolve("aws-cdk-lib/package.json")));
+    symlinkSync(cdkModules, path.join(cdk, "node_modules"), "junction");
+    writeFileSync(path.join(cdk, "cdk.json"), JSON.stringify({ context: {
+      "framework:app": "fixture", "framework:appId": "ad3d5e8d-8068-43e3-b060-09896f2bf139",
+      "framework:targets": { prod: { account: "111111111111", region: "eu-west-2", inputs: "cdk-app/.env.named" } },
+    } }));
+    const resolver = path.resolve(__dirname, "../../src/deploy/node.ts");
+    writeFileSync(path.join(cdk, "bin/app.ts"), `
+      import assert from "node:assert/strict";
+      import { readFileSync } from "node:fs";
+      import { devNull } from "node:os";
+      import { App, CfnResource, Stack } from "aws-cdk-lib";
+      import { resolveRepositoryTarget } from ${JSON.stringify(resolver)};
+      assert.equal(process.env.AWS_SHARED_CREDENTIALS_FILE, devNull);
+      assert.equal(process.env.AWS_ACCESS_KEY_ID, undefined);
+      const app = new App();
+      const { target, inputsFile } = resolveRepositoryTarget({ root: ${JSON.stringify(root)}, get: key => app.node.tryGetContext(key), env: process.env });
+      const stack = new Stack(app, target.name, { env: { account: target.account, region: target.region } });
+      new CfnResource(stack, "Writer", { type: "AWS::RDS::DBInstance", properties: { DeletionProtection: readFileSync(inputsFile, "utf8").trim() === "protect" } });
+      app.synth();
+    `);
+    const entry = path.resolve(__dirname, "../../cli/infrastructure-identity.ts");
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", entry, ...args], { cwd: process.cwd(), encoding: "utf8", env: {
+      ...process.env, FRAMEWORK_REPOSITORY_ROOT: root, FRAMEWORK_INPUTS_FILE: "unexpected", AWS_ACCESS_KEY_ID: "fixture-credential",
+    } });
+    const [before, after] = [path.join(root, "before.json"), path.join(root, "after.json")];
+    const capture = (out: string, ...options: string[]) => run("capture", "--deployment", "fixture-prod", "--out", out, ...options);
+    writeFileSync(path.join(cdk, ".env.named"), "snapshot\n");
+    const initial = capture(before);
+    assert.equal(initial.status, 0, initial.stderr);
+    writeFileSync(path.join(cdk, ".env.named"), "protect\n");
+    const candidate = capture(after);
+    assert.equal(candidate.status, 0, candidate.stderr);
+    const compare = run("compare", before, after, "--stateful");
+    assert.equal(compare.status, 1, compare.stderr);
+    assert.deepEqual(JSON.parse(compare.stdout), {
+      status: "changed", targetSelection: "matched", stacks: { before: 1, after: 1 }, changes: { identity: 0, properties: 1, assets: 0 },
+    });
+    const wrong = capture(after, "--region", "us-east-1");
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /pinned account and region/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

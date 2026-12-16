@@ -2,10 +2,11 @@ import {
   inspectorSectionClasses,
   inspectorTitleClasses,
   inspectorHeaderClasses,
+  inspectorHeadingActionClasses,
 } from "../inspector-ui";
 
 import { buttonClasses } from "../ui/Button";
-import { ExternalLink, Table2 } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import type { SourceLocation } from "../../shared/model";
 import { editorLink } from "../lookup";
@@ -17,10 +18,9 @@ export function SchemaLink() {
     <Link
       to="/database"
       search={{}}
-      className="flex items-center gap-2 font-semibold w-fit"
+      className={inspectorHeadingActionClasses}
       data-slot="schema-link"
     >
-      <Table2 size={16} aria-hidden />
       View schema
     </Link>
   );

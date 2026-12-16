@@ -1197,7 +1197,9 @@ export interface ConnectsToBinding {
   readonly capability: "connectsTo";
   readonly resource: CdkResourceSpec;
   readonly readers?: true;
+  readonly readerFallback?: "refuse";
   readonly connection?: "application" | "direct";
+  readonly role?: "migrator";
   readonly pool?: import("../database-pool").ResolvedDatabasePool;
 }
 

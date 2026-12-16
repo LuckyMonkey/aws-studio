@@ -1,36 +1,41 @@
 import { cx } from "../ui/classes";
+import { wrapPopoverTab } from "../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../ui/Surface";
 import {
   Bot,
   Container,
   Database,
-  KeyRound,
-  Layers3,
   Network,
   Plus,
   Route,
+  SlidersHorizontal,
   SquareFunction,
   Workflow,
   X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { CREATORS, type CreationKind } from "../../shared/creation";
+import { accentCss, ICON_TINT, ISLAND_TRIM } from "../scene/look";
 import { useStudio } from "../studio";
 import { CreationWizard } from "./CreationWizard";
 import { mapFloatingButtonClasses } from "./map-styles";
 
+/**
+ * Each option lights in the map's colour for what it creates: its service artwork's tint, or the island it
+ * founds (a VPC) or joins (an input, on the input parameters and secrets island). Input takes the map's
+ * configuration-input glyph.
+ */
 const options = [
-  { kind: "function", icon: SquareFunction },
-  { kind: "stack", icon: Layers3 },
-  { kind: "vpc", icon: Network },
-  { kind: "database", icon: Database },
-  { kind: "workflow", icon: Workflow },
-  { kind: "service", icon: Container },
-  { kind: "task", icon: Container },
-  { kind: "gateway", icon: Route, label: "API" },
-  { kind: "agent", icon: Bot },
-  { kind: "input", icon: Plus, label: "Input parameter or secret" },
-  { kind: "auth-provider", icon: KeyRound },
-] satisfies { kind: CreationKind; icon: typeof Plus; label?: string }[];
+  { kind: "function", icon: SquareFunction, tone: ICON_TINT.lambda },
+  { kind: "vpc", icon: Network, tone: ISLAND_TRIM["island:vpc"]! },
+  { kind: "database", icon: Database, tone: ICON_TINT.database },
+  { kind: "workflow", icon: Workflow, tone: ICON_TINT.workflow },
+  { kind: "service", icon: Container, tone: ICON_TINT.service },
+  { kind: "task", icon: Container, tone: ICON_TINT.task },
+  { kind: "gateway", icon: Route, tone: ICON_TINT.gateway, label: "API" },
+  { kind: "agent", icon: Bot, tone: ICON_TINT.agent },
+  { kind: "input", icon: SlidersHorizontal, tone: ISLAND_TRIM["island:inputs"]!, label: "Input parameter or secret" },
+] satisfies { kind: CreationKind; icon: typeof Plus; tone: string; label?: string }[];
 
 /** Creation shares the Inspector's guarded draft and complete diff review. */
 export function AddMenu() {
@@ -83,11 +88,13 @@ export function AddMenu() {
           <div
             data-ui="landscape-add-menu"
             className={cx(
-              "absolute right-0 bottom-[52px] max-h-[calc(100dvh-180px)] w-[min(320px,calc(100vw-48px))] overflow-y-auto overscroll-contain rounded-lg border p-4 shadow-popover vp-900:fixed vp-900:right-(--workspace-gutter) vp-900:bottom-[calc(var(--activity-drawer-visible,0px)+var(--activity-bar-height,40px)+16px)] vp-900:z-30 vp-900:max-h-[calc(100dvh-var(--activity-drawer-visible,0px)-var(--activity-bar-height,40px)-32px)] vp-900:w-[min(360px,calc(100vw-32px))]",
+              overlayRadiusClass,
+              "absolute right-0 bottom-[52px] max-h-[calc(100dvh-180px)] w-[min(320px,calc(100vw-48px))] overflow-y-auto overscroll-contain border p-4 shadow-popover vp-900:fixed vp-900:right-(--workspace-gutter) vp-900:bottom-[calc(var(--activity-drawer-visible,0px)+var(--activity-bar-height,40px)+16px)] vp-900:z-30 vp-900:max-h-[calc(100dvh-var(--activity-drawer-visible,0px)-var(--activity-bar-height,40px)-32px)] vp-900:w-[min(360px,calc(100vw-32px))]",
               "border-map-rule bg-map-panel text-map-ink",
             )}
             id={id}
             role="dialog"
+            onKeyDown={wrapPopoverTab}
             aria-labelledby={`${id}-title`}
             aria-describedby={`${id}-description`}
           >
@@ -95,7 +102,7 @@ export function AddMenu() {
               data-ui="landscape-add-heading"
               className="flex items-center justify-between gap-3"
             >
-              <h2 className="m-0 font-sans text-[16px] font-semibold" id={`${id}-title`}>
+              <h2 className={popoverTitleClasses} id={`${id}-title`}>
                 Add to application
               </h2>
               <button
@@ -130,7 +137,7 @@ export function AddMenu() {
             ) : null}
             <div
               data-ui="landscape-add-options"
-              className="grid grid-cols-2 gap-2"
+              className="grid auto-rows-fr grid-cols-2 gap-2"
               onKeyDown={(event) => {
                 const items = [
                   ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
@@ -159,13 +166,15 @@ export function AddMenu() {
                 items[next]?.focus();
               }}
             >
-              {options.filter(({ kind }) => kind !== "database" || !hasDatabase).map(({ kind, icon: Icon, ...option }) => (
+              {options.filter(({ kind }) => kind !== "database" || !hasDatabase).map(({ kind, icon: Icon, tone, ...option }) => (
                 <button
                   className={cx(
                     focusClasses,
-                    "flex min-h-12 min-w-0 cursor-pointer flex-row items-center gap-2 rounded-md border p-3 text-left text-caption disabled:cursor-not-allowed disabled:opacity-50",
-                    "border-map-tile-rule bg-map-tile text-map-text enabled:hover:border-map-tile-rule-hover enabled:hover:bg-map-row enabled:hover:text-map-title",
+                    "group flex min-h-12 min-w-0 cursor-pointer flex-row items-center gap-2 rounded-md border p-3 text-left text-caption transition-[background-color,border-color,color,box-shadow] duration-120 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50",
+                    // Neutral at rest; hover and keyboard focus light the option in its resource's colour, and a press deepens the wash.
+                    "border-map-tile-rule bg-map-tile text-map-text enabled:hover:border-resource-rule enabled:hover:bg-resource-wash enabled:hover:text-map-title enabled:hover:shadow-resource focus-visible:border-resource-rule focus-visible:bg-resource-wash focus-visible:text-map-title focus-visible:shadow-resource enabled:active:bg-resource-press enabled:active:shadow-none",
                   )}
+                  style={{ "--resource": accentCss(tone) } as CSSProperties}
                   key={kind}
                   disabled={disabled}
                   title={CREATORS[kind].help}
@@ -183,7 +192,11 @@ export function AddMenu() {
                     else draft.requestNavigation(start);
                   }}
                 >
-                  <Icon size={18} aria-hidden />
+                  <Icon
+                    size={18}
+                    aria-hidden
+                    className="shrink-0 transition-[color] duration-120 motion-reduce:transition-none group-enabled:group-hover:text-resource-ink group-focus-visible:text-resource-ink"
+                  />
                   <span className="min-w-0 wrap-anywhere">
                     {"label" in option ? option.label : CREATORS[kind].label}
                   </span>

@@ -6,7 +6,7 @@ import type { DatabaseCloudDestination } from "../../shared/database-cloud";
 import type { DatabaseApplicationReview } from "../../shared/database-application";
 import type { DatabaseCloudApproval } from "../../shared/database-cloud";
 import { test, expect } from "./support/test";
-import { NOW, workbench } from "./support/scenarios";
+import { NOW, stateful, workbench } from "./support/scenarios";
 
 const hash = "a".repeat(64), path = "packages/database/sql/inspection/inspect_application_records.sql";
 const sql = "SELECT id, title FROM application_records_with_a_long_physical_name WHERE title = $1;";
@@ -19,7 +19,7 @@ const comparison: DatabaseSchemaComparison = { from: "empty", to: hash, sourceHa
 const migrationReview: DatabaseMigrationReview = { id: "deep-migration-review", sourceHash: "db-browser", historyRevision: history.revision, from: hash, to: "b".repeat(64), noOp: false, summary: "Review the proposed forward migration.", operations: [operation], artifacts: [{ path: "packages/database/prisma/migrations/app/create_application_records_with_a_long_physical_name/migration.ts", contents: operation.statements[0].sql, hash }], pendingPlaceholders: false, warnings: [], createdAt: NOW, expiresAt: "2099-01-01T00:00:00Z", effects: { source: "unchanged", migrations: "review-only", database: "not-contacted" } };
 const target = { id: "local:postgres" as const, label: "Local PostgreSQL", available: true, identity: "deep-local-target", detail: "Fixture only. No connection is opened." };
 const observation: DatabaseObservation = { id: "deep-observation", targetId: target.id, targetIdentity: target.identity, observedAt: NOW, savedRevision: "db-browser", historyRevision: history.revision, baseline: { label: "Saved authored source", storageHash: hash }, status: "observed", marker: { status: "matches", storageHash: hash }, physical: { status: "matches", issues: [], warnings: [] }, migrationState: { status: "current", message: "At saved storage contract." }, ledger: [{ migrationHash: hash, name: history.migrations[0].name, from: null, to: hash, appliedAt: NOW }], message: "Fixture physical schema matches the saved contract.", limits: ["Data correctness and backfill completion are separate evidence."] };
-const destination: DatabaseCloudDestination = { id: "deep-destination", expiresAt: "2099-01-01T00:00:00Z", profile: "fixture", protocol: 1, binding: "fixture-only", identity: { deployment: "browser-production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/browser-production-database-migration-task:1" }, effects: ["Starts a billed task only after a separate typed approval."], launch: { cluster: "arn:aws:ecs:us-east-1:123456789012:cluster/browser-production", containerName: "Main", launchType: "FARGATE", platformVersion: "LATEST", subnets: ["subnet-fixture"], securityGroups: ["sg-fixture"], assignPublicIp: false }, logs: { group: "browser-production-database-task", streamPrefix: "task" } };
+const destination: DatabaseCloudDestination = { id: "deep-destination", expiresAt: "2099-01-01T00:00:00Z", profile: "fixture", protocol: 1, binding: "fixture-only", identity: { deployment: "browser-production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/browser-production-database-migration-task:1", writer: { resourceId: "db-BROWSERFIXTURE", host: "fixture.example", port: 5432, databaseName: "app_db" } }, effects: ["Starts a billed task only after a separate typed approval."], launch: { cluster: "arn:aws:ecs:us-east-1:123456789012:cluster/browser-production", containerName: "Main", launchType: "FARGATE", platformVersion: "LATEST", subnets: ["subnet-fixture"], securityGroups: ["sg-fixture"], assignPublicIp: false }, logs: { group: "browser-production-database-task", streamPrefix: "task" } };
 
 async function bounded(page: Page, scope: Locator = page.locator("main")) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
@@ -90,6 +90,32 @@ for (const width of [320, 1440]) {
   });
 }
 
+test("a failed retention read retries the same policy without staging a change", async ({ page, studio }) => {
+  let reads = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", "/api/stateful-resources/source", async (route, url) => {
+    if (++reads === 1) return route.fulfill({ status: 500, json: { error: "Fixture retention source unavailable." } });
+    expect(url.searchParams.get("mode")).toBe("prod");
+    await pending;
+    await route.fulfill({ json: stateful("prod") });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await studio.goto("/database/retention#production");
+  const region = page.getByRole("region", { name: "Stateful retention and reuse", exact: true });
+  const alert = region.getByRole("alert");
+  await expect(alert).toContainText("Couldn’t read the retention policy. Fixture retention source unavailable.");
+  const retry = alert.getByRole("button", { name: "Retry retention policy", exact: true });
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(retry).toBeDisabled();
+  release();
+  await expect(alert).toHaveCount(0);
+  await expect(region.getByRole("combobox", { name: "Database retention policy", exact: true })).toBeEnabled();
+  expect(reads).toBe(2);
+  expect(studio.requests.filter(({ method, path }) => method === "POST" && path.startsWith("/api/stateful-resources/"))).toEqual([]);
+});
+
 for (const width of [320, 768, 1440]) {
   test(`database deep views and review dialogs remain usable at ${width}px`, async ({ page, studio }, info) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -157,6 +183,7 @@ for (const width of [320, 768, 1440]) {
     await page.getByRole("button", { name: "Check database task destination" }).click();
     dialog = page.getByRole("dialog");
     await expect(dialog).toHaveAccessibleName("Authorize billed read-only database inspection");
+    await expect(dialog).toContainText("RDS writer db-BROWSERFIXTURE · Database app_db");
     await capture("production-destination");
     await expect(dialog.getByRole("button", { name: "Start billed read-only task" })).toBeDisabled();
     await page.keyboard.press("Escape");

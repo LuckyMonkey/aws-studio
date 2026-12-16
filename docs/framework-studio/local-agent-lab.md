@@ -1,5 +1,7 @@
 # Local coding agents
 
+Open **Agent** in the bottom bar of the installed Studio to choose **Conversation**, **Context** (Sightline), or **Coding** for the selected application. **Activity** opens the project's operation history. Conversation and Coding use the locally installed, signed-in provider CLI. Coding additionally checks its private workspace and native execution boundary before running.
+
 ## Conversation context
 
 **Agent → Conversation** answers questions using recent chat and an inspectable compact
@@ -43,6 +45,11 @@ prompt. Edit the prompt, then choose **Start coding task**. If a draft is alread
 An unsuccessful submission retains its request identity for retry. Local runtime can
 stay off. Existing contract runs are accessible via **Open in Coding** on the
 **Contract update** card.
+
+Opening GraphQL reads the selected project's saved task summaries. This also works
+before the first task or while the agent host is stopped. Opening a retained task
+reconnects to its host. Starting a new task captures saved application source and
+pins the host from the running Studio installation.
 
 ### Existing contract runs
 
@@ -95,6 +102,11 @@ an available conversational CLI does not guarantee an available coding runtime.
 Read-only toolchain grants reject filesystem roots, host home directories and
 directories containing the host working directory. Narrow versioned installations
 and inspected package aliases remain available; cached discovery never caches permission approval.
+On x64 Linux with a merged `/usr`, the dynamic loader can cross from `/lib64`
+to the system multiarch directory. When Node reports that loader, Studio
+allows its exact alias and canonical file for reading. Other library aliases
+still require the inspected library to remain under the resolved directory.
+This host change requires no app update, configuration edit or new permission.
 The agent supplies its own investigation, edits and development commands. Studio owns
 workspace preparation, permission boundaries, supervision, validation evidence and
 source integration rather than implementing another model/tool loop.
@@ -125,6 +137,12 @@ or provisions API keys; the authenticated native controller remains trusted.
 The submitted task authorizes commands inside that verified offline boundary, so routine
 commands proceed automatically. Unsupported capabilities remain denied. Approving source
 integration is a separate user action and never authorizes deployment or database changes.
+
+The independent project validator can read captured `.claude/skills/<name>/SKILL.md`
+files for whole-project checks. Studio grants this read-only access only when these
+are the entire physical contents of the private `.claude` tree and their hashes
+match the task baseline. Extra settings, hooks, changed files or links keep the
+directory inaccessible. The coding provider retains its separate directory denial.
 
 Both paths must pass actual disposable filesystem, symlink, process-signal, environment,
 loopback, external-network and local-socket boundary checks before receiving the source

@@ -27,8 +27,9 @@ import { RECORD_PATH, stackImporters } from "./deployment-review";
 import { writeDeploymentRecordAtomic } from "./deployment-artifact";
 import { acquireDeploymentLock } from "./deployment-workspace";
 import { statefulTeardownConsequences } from "./stateful-teardown";
-import { primaryDatabaseWriter, readPrimaryDatabaseResourceId } from "./database-deployment-guard";
+import { primaryDatabaseWriter, readPrimaryDatabaseWriter } from "./database-deployment-guard";
 import { recordRetainedResources, type RetainedResourceEvidence } from "./retained-resources";
+import { assemblyStackHooks, deployedStackHooks, hookPhase, runStackHooks, stackHookOperationId, stackHookSummaries, type StackHook, type StackHookRun, type StackHookSummary } from "./stack-hooks";
 
 const root = frameworkRepositoryRoot();
 const POLL_MS = Number(process.env.FRAMEWORK_POLL_MS ?? 5000);
@@ -78,9 +79,10 @@ export interface TeardownPlan {
   readonly remains: readonly Remains[];
   readonly secrets: readonly string[];
   readonly record: boolean;
+  readonly stackHooks?: readonly StackHookSummary[];
 }
 
-function teardownPlan(aws: AwsTarget, account: string, region: string, name: string, statedMode: "dev" | "prod" | undefined, policy: TeardownPlan["policy"]): TeardownPlan {
+function teardownPlan(aws: AwsTarget, account: string, region: string, name: string, statedMode: "dev" | "prod" | undefined, policy: TeardownPlan["policy"]): { plan: TeardownPlan; preDeleteHooks: readonly StackHook[] } {
   const stacks = (() => {
     const all: ObservedStack[] = [];
     let token: string | undefined;
@@ -175,8 +177,12 @@ function teardownPlan(aws: AwsTarget, account: string, region: string, name: str
         let writerEvidence: Pick<RetainedResourceEvidence, "databaseResourceId" | "appId" | "stage"> = {};
         if (logicalId === writer) {
           if (!physicalId) throw new Error("Cannot locate the primary writer's physical instance in the deployed stack.");
+          const observed = readPrimaryDatabaseWriter(physicalId, stackIdentity, aws);
+          if (effectivePolicy(logicalId, resource) === "Snapshot" && observed.deletionProtection !== false) {
+            throw new Error("A final-snapshot teardown requires confirmed disabled deletion protection on the live writer. Deploy and verify a reviewed protection change, or retain the writer.");
+          }
           writerEvidence = {
-            databaseResourceId: readPrimaryDatabaseResourceId(physicalId, stackIdentity, aws),
+            databaseResourceId: observed.resourceId,
             ...(stackIdentity.appId ? { appId: stackIdentity.appId } : {}),
             ...(stackIdentity.stage ? { stage: stackIdentity.stage } : {}),
           };
@@ -199,12 +205,29 @@ function teardownPlan(aws: AwsTarget, account: string, region: string, name: str
   } catch (error) { blockers.push("Managed secret inventory is unreadable; deletion cannot establish the retained scope. " + (error instanceof Error ? error.message : String(error))); }
   let record = false;
   try { record = (runAwsSync(["ssm", "get-parameters-by-path", "--path", RECORD_PATH], aws).Parameters ?? []).some((parameter: any) => parameter.Name === `${RECORD_PATH}${name}`); } catch (error) { warnings.push("Deployment record inventory is unreadable. " + (error instanceof Error ? error.message : String(error))); }
+  let preDeleteHooks: readonly StackHook[] = [];
+  if (mode === "prod") {
+    const hookStacks = owned.filter(stack => !["ROLLBACK_COMPLETE", "ROLLBACK_FAILED", "CREATE_FAILED", "REVIEW_IN_PROGRESS"].includes(stack.status));
+    try {
+      const declared = assemblyStackHooks(hookStacks.flatMap(({ name: stackName }) =>
+        deployedTemplates.has(stackName) ? [{ id: stackName, name: stackName, dependencies: [], template: deployedTemplates.get(stackName) }] : []));
+      const deployed = deployedStackHooks(hookStacks.map(({ name: stackName }) => described.get(stackName)!), { deployment: name, mode, account, region });
+      preDeleteHooks = hookPhase("preDelete", deployed, declared);
+    } catch (error) {
+      blockers.push(error instanceof Error ? error.message : "Cannot establish the deployed Custom Resource Lambdas.");
+    }
+  }
+  const stackHooks = stackHookSummaries(preDeleteHooks, ["preDelete"]);
   const scope = {
     deployment: name, mode, account, region, policy,
     stacks: ordered.map((stackName) => ({ name: stackName, id: described.get(stackName)?.StackId ?? "", updated: described.get(stackName)?.LastUpdatedTime ?? described.get(stackName)?.CreationTime, templateDigest: templates.get(stackName) ?? "unknown", failedResources: failures.get(stackName) ?? [], status: described.get(stackName)?.StackStatus ?? "UNKNOWN", terminationProtection: described.get(stackName)?.EnableTerminationProtection === true, importedBy: importedBy.get(stackName) ?? [] })),
     leftInPlace, remains, secrets: secrets.sort(), record,
   };
-  return { version: 1, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(), digest: digest(scope), blockers, warnings, ...scope };
+  const review = { ...scope, ...(stackHooks.length ? { stackHooks } : {}) };
+  return {
+    plan: { version: 1, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(), digest: digest({ ...review, ...(preDeleteHooks.length ? { preDeleteHooks } : {}) }), blockers, warnings, ...review },
+    preDeleteHooks,
+  };
 }
 
 function digest(value: unknown): string {
@@ -216,6 +239,7 @@ function printPlan(plan: TeardownPlan): void {
   for (const message of plan.warnings) console.warn(message);
   console.log(`Deleting ${plan.deployment} (${plan.mode}) in ${plan.account}/${plan.region} removes, in this order:`);
   for (const stack of plan.stacks) console.log(`  ${stack.name} (${stack.status})${stack.terminationProtection ? " — termination protection on" : ""}`);
+  if (plan.stackHooks?.length) console.log(`Custom Resource Lambdas before deletion: ${plan.stackHooks.map(hook => hook.id).join(", ")}.`);
   if (plan.remains.length) {
     console.log("What deletion leaves behind:");
     for (const item of plan.remains) console.log(`  ${item.stack}/${item.logicalId} (${item.type}): ${item.policy === "Snapshot" ? "a final snapshot is kept" : "retained"}`);
@@ -272,7 +296,7 @@ async function main(): Promise<void> {
   const release = saved && opts.confirm ? acquireDeploymentLock(path.join(root, ".cache/deploy"), name) : () => {};
   try {
   if (saved && (opts.retainFailed && !saved.policy?.retainFailed || opts.allowDisableProtection && !saved.policy?.disableProtection)) throw new Error("Deletion policy differs from the saved review. Review again. Nothing was deleted.");
-  const plan = teardownPlan(aws, account, region, name, statedMode, saved?.policy ?? { retainFailed: opts.retainFailed, disableProtection: opts.allowDisableProtection });
+  const { plan, preDeleteHooks } = teardownPlan(aws, account, region, name, statedMode, saved?.policy ?? { retainFailed: opts.retainFailed, disableProtection: opts.allowDisableProtection });
   if (opts.plan || opts.confirm === undefined) {
     if (opts.savePlan) { mkdirSync(path.dirname(path.resolve(opts.savePlan)), { recursive: true }); writeFileSync(path.resolve(opts.savePlan), JSON.stringify(plan, null, 2) + "\n", { mode: 0o600, flag: "wx" }); }
     if (opts.json) process.stdout.write(JSON.stringify(plan, null, 2) + "\n");
@@ -286,13 +310,35 @@ async function main(): Promise<void> {
   printPlan(plan);
   const completed: string[] = [];
   let pending: string | undefined;
-  const journal = (state: string, problem?: string) => writeDeploymentRecordAtomic(path.resolve(opts.apply!) + ".result.json", { digest: saved.digest, deployment: name, account, region, state, completed, pending, ...(problem ? { problem } : {}), updatedAt: new Date().toISOString() });
+  let stackHookRun: StackHookRun | undefined;
+  const journalPath = path.resolve(opts.apply!) + ".result.json";
+  const journal = (state: string, problem?: string) => writeDeploymentRecordAtomic(journalPath, { digest: saved.digest, deployment: name, account, region, state, completed, pending, ...(problem ? { problem } : {}), ...(stackHookRun ? { stackHookRun } : {}), updatedAt: new Date().toISOString() });
   const retainedEvidence = (phase: "before-teardown" | "teardown-completed" | "teardown-failed", problem?: string) => recordRetainedResources(root, { account, region, deployment: name, mode: plan.mode }, { reviewDigest: saved.digest, createdAt: new Date().toISOString(), phase, resources: plan.remains, completedStackIds: [...completed], ...(problem ? { problem } : {}) });
+  const identity = { deployment: name, mode: plan.mode, account, region };
+  const operationId = stackHookOperationId(identity, "preDelete", saved.digest);
+  let previous: StackHookRun | undefined;
+  if (preDeleteHooks.length) {
+    try {
+      const prior = JSON.parse(readFileSync(journalPath, "utf8"));
+      if (prior.digest === saved.digest && prior.stackHookRun?.operationId === operationId && Array.isArray(prior.stackHookRun.results)) previous = prior.stackHookRun;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
   // Persist physical identities before the first destructive request. Failure to
   // preserve this evidence prevents teardown; no write is silently best effort.
   retainedEvidence("before-teardown");
-  journal("running");
   try {
+  if (preDeleteHooks.length) {
+    stackHookRun = await runStackHooks(aws, identity, preDeleteHooks, "preDelete", operationId, {
+      previous: previous?.results,
+      onProgress: run => { stackHookRun = run; journal("running pre-delete hooks"); },
+    });
+    if (stackHookRun.results.some(result => result.status === "failed")) {
+      throw new Error("One or more Custom Resource Lambdas failed before deletion. Nothing was deleted. Fix the failure and reapply the same review while it is valid.");
+    }
+  }
+  journal("running");
   for (const stack of plan.stacks) {
     pending = stack.id;
     journal("checking stack");

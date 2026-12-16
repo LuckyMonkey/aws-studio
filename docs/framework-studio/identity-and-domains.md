@@ -209,6 +209,8 @@ private DNS from inside an associated VPC and cannot verify its reachability.
 
 ## Production domain intent
 
+Studio 1.0.0 deployments use generated service hostnames. Domains can list and reopen DNS receipts saved in the selected project's local history, including uncertain submission outcomes. Reading a receipt makes no AWS request. The Domains workspace selects production inputs while taking its AWS profile from the current shell connection. Keep production inspection and DNS actions with ambiguous profile binding unavailable until the installed candidate passes direct and stale-target refusal checks. The operations below describe the broader source implementation.
+
 The production domain intent card stages the existing `cdk-app/.env.prod` inputs through the
 protected environment editor. Both Cognito and frontend custom domains apply only
 to production. Development parks authored custom-domain values. Updating an older

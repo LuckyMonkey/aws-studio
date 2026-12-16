@@ -5,7 +5,7 @@ import Module from "node:module";
 import ts from "typescript";
 import { performance } from "node:perf_hooks";
 import { listDeployConditions, deployKey, withDeferredInvocationAvailability, type DeployInputs, type FrameworkConfig } from "aws-studio/config";
-import * as databaseModule from "aws-studio/config/database";
+import { isFrameworkDatabase } from "aws-studio/config/database";
 import type { Mode } from "../../shared/model";
 import type { DatabaseSettingsProjection } from "../../shared/managed-database";
 import type { DatabaseSettingsRequest } from "../database-settings-preview";
@@ -101,8 +101,7 @@ process.once("message", (message: { type?: string; overrides?: Record<string, st
       config = frameworkFrom(loaded);
       const database = config.database;
       send({ type: "conditions", conditions: listDeployConditions(config),
-        ...(mode === "prod" && typeof databaseModule.inspectDatabaseSettings === "function"
-          && databaseModule.isFrameworkDatabase(database) && database.provisioning === "framework"
+        ...(mode === "prod" && isFrameworkDatabase(database) && database.provisioning === "framework"
           ? { database: { settings: database.settings, settingsInputs: database.settingsInputs } } : {}) });
     });
   } catch (error) {

@@ -153,7 +153,7 @@ export function LocalValue({
             role="status"
             data-slot="local-input-status"
           >
-            <span className="size-1.5 flex-none rounded-full bg-current" aria-hidden />
+            <span className={cx("size-1.5 flex-none rounded-full", edit ? "bg-dev-signal" : requiredMissing ? "bg-refuse-signal" : "bg-current")} aria-hidden />
             <span className="grid min-w-0" data-slot="inspector-status-copy">
               <span className="[grid-area:1/1] aria-hidden:invisible" aria-hidden={otherChanges}>
                 {status}
@@ -257,7 +257,7 @@ export function LocalValue({
             {/* The status line already says Empty or Not set, and an empty value select already reads "Use default · value". */}
             {hasPublicDefault && !(resource.values && !secret && value === "") ? (
               <p className="m-0">
-                Default: <code className="text-[inherit]">{resource.default}</code>
+                Default: <code className="text-inherit">{resource.default}</code>
               </p>
             ) : requiredMissing ? (
               <p className="m-0">A non-blank value is required.</p>

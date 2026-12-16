@@ -18,7 +18,7 @@ export interface ModelScope {
   readonly kinds: readonly ScopeKind[];
   /** A short phrase for the model's header. */
   readonly label: string;
-  /** In the client API at all. */
+  /** Has a Prisma AG row policy. Registration in the GraphQL API is separate evidence. */
   readonly exposed: boolean;
 }
 
@@ -42,7 +42,7 @@ export function modelScopes(parsed: Parsed): Partial<Record<string, ModelScope>>
     }
     const row = parsed.rows.models[name];
     if (!row) {
-      if (governed) scopes[name] = { kinds: [], label: "not in the API", exposed: false };
+      if (governed) scopes[name] = { kinds: [], label: "no row policy", exposed: false };
       continue;
     }
     const kinds = new Set<ScopeKind>();

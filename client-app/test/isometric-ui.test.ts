@@ -11,20 +11,22 @@ import { landscapeFocus, SEARCH_FADE } from "../src/scene/focus";
 import { SceneRenderer, type RenderState } from "../src/scene/render";
 import { fitScene } from "../src/scene/fit";
 import { iconUrl } from "../src/icons";
-import { buildScene, cornerBadges } from "../src/scene/build";
+import { buildScene, cornerBadges, iconBadges } from "../src/scene/build";
 import { filterSceneByTag } from "../src/scene/tag-filter";
 import { UNTAGGED_FILTER } from "../src/tag-groups";
 import { connectionMidpoint } from "../src/scene/routing";
+import { connectionHead, cumulativeDistances, FLOW } from "../src/scene/flow";
 import { screenToWorld, worldToScreen, type Camera, type Viewport } from "../src/scene/camera";
 import { catalogAvailability } from "../src/deployment";
-import { BAND_TRIM, DECK, EDGE_COLORS, hexRgb, ICON_TINT, ISLAND_TRIM, ISSUE_COLOR, MAP_LOOK, wireCss } from "../src/scene/look";
-import { NODE_CAPTION, NODE_DEPLOYMENT_TAG, SUBNET_LABEL, subnetLabelPresentation, subnetLabelRect, rectanglesOverlap } from "../src/scene/labels";
+import { BAND_TRIM, DECK, EDGE_COLORS, hexRgb, ICON_TINT, ISLAND_TRIM, ISSUE_COLOR, MAP_LOOK, ROLE_BADGE, wireCss } from "../src/scene/look";
+import { NODE_CAPTION, NODE_DEPLOYMENT_TAG, SUBNET_LABEL, nodeCaptionPresentation, subnetLabelPresentation, subnetLabelRect, rectanglesOverlap } from "../src/scene/labels";
 import { project } from "../src/scene/iso";
 import { insidePolygon, pickEntity, pickIsland } from "../src/scene/picking";
 import { islandDrawOrder, islandSlabs } from "../src/scene/slabs";
 import { connectionHoverEase, EDGE_HOVER_DURATION, offLens } from "../src/scene/connections";
 import { missingConnectionInput } from "../src/connections";
 import { CDK_ENVIRONMENT_ID } from "../shared/deployment-inputs";
+import { gatewaysOf } from "../shared/gateways";
 import { connectionDescriptionId } from "../shared/descriptions";
 
 let builder: SnapshotBuilder;
@@ -46,8 +48,8 @@ const strokes: string[] = [];
 const labels: string[] = [];
 const labelPaints: { text: string; alpha: number; x: number; y: number; font: string; fill: string }[] = [];
 const iconStrokes: { icon: string; color: string; width: number }[] = [];
-const pathStrokes: { color: string; width: number; dash: number[]; alpha: number }[] = [];
-const paintOrder: ({ kind: "highlight"; clipped: boolean } | { kind: "image" })[] = [];
+const pathStrokes: { color: string; width: number; dash: number[]; alpha: number; dashOffset: number }[] = [];
+const paintOrder: ({ kind: "highlight"; clipped: boolean } | { kind: "image" } | { kind: "stroke"; style: string })[] = [];
 let measurements = 0;
 let glyphWidth = 6;
 
@@ -55,7 +57,7 @@ before(async () => {
   const require = createRequire(import.meta.url);
   const { JSDOM } = require("jsdom");
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/", pretendToBeVisual: true });
-  for (const name of ["window", "self", "document", "navigator", "HTMLElement", "HTMLCanvasElement", "HTMLDialogElement", "Node", "MutationObserver", "getComputedStyle"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
+  for (const name of ["window", "self", "document", "navigator", "Element", "HTMLElement", "HTMLCanvasElement", "HTMLDialogElement", "Node", "MutationObserver", "getComputedStyle"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   Object.defineProperty(globalThis, "EventSource", { configurable: true, value: class { addEventListener() {} removeEventListener() {} close() {} } });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
@@ -65,7 +67,7 @@ before(async () => {
   Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; } });
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: (id: number) => frames.delete(id) });
   Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: () => ({ matches: true }) });
-  Object.defineProperty(globalThis, "Path2D", { configurable: true, value: class { moveTo() {} lineTo() {} closePath() {} arc() {} roundRect() {} } });
+  Object.defineProperty(globalThis, "Path2D", { configurable: true, value: class { moveTo() {} lineTo() {} closePath() {} arc() {} rect() {} roundRect() {} addPath() {} } });
   Object.defineProperty(globalThis, "Image", { configurable: true, value: class { src = ""; complete = true; naturalWidth = 48; onload = null; } });
   const gradient = () => ({ addColorStop() {} });
   let activeClip: Path2D | undefined;
@@ -77,9 +79,11 @@ before(async () => {
     strokeStyle: "",
     lineWidth: 1,
     stroke(path?: Path2D) {
-      strokes.push(this.strokeStyle);
+      // Gradients (the flow) record as "[object Object]", so colour lookups match only flat strokes.
+      strokes.push(String(this.strokeStyle));
       if (this.strokeStyle === "rgba(167, 215, 255, 0.85)" || this.strokeStyle === "rgba(207, 229, 248, 0.6)") paintOrder.push({ kind: "highlight", clipped: !!activeClip });
-      if (path) pathStrokes.push({ color: this.strokeStyle, width: this.lineWidth, dash: [...lineDash], alpha: this.globalAlpha });
+      else paintOrder.push({ kind: "stroke", style: String(this.strokeStyle) });
+      if (path) pathStrokes.push({ color: String(this.strokeStyle), width: this.lineWidth, dash: [...lineDash], alpha: this.globalAlpha, dashOffset: Number((this as { lineDashOffset?: number }).lineDashOffset ?? 0) });
       if (paintedIcon) iconStrokes.push({ icon: paintedIcon, color: this.strokeStyle, width: this.lineWidth });
       paintedIcon = "";
     },
@@ -226,7 +230,7 @@ test("conditional deployment inspection names its framework input and points fro
 test("purpose filters replace IAM filtering and do not arm source edits", async () => {
   await mount();
   assert.equal(ui.screen.queryByRole("button", { name: "Only IAM grants" }), null);
-  const categories = ui.within(ui.screen.getByRole("group", { name: "Background connections" })).getAllByRole("button").filter(button => button.textContent !== "Errors");
+  const categories = ui.within(ui.screen.getByRole("toolbar", { name: "Background connections" })).getAllByRole("button").filter(button => button.textContent !== "Errors");
   assert.equal(categories.length, 3);
   assert.deepEqual(categories.map(button => button.getAttribute("aria-pressed")), ["false", "false", "false"]);
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Resource interactions" })); await draw();
@@ -240,7 +244,7 @@ test("connection filters omit unused purposes and return when source adds those 
   const onlyRoutes = (mode: "dev" | "prod") => ({ ...response.snapshot.models[mode], edges: response.snapshot.models[mode].edges.filter(edge => edge.relation === "routes") });
   const sparse = { ...response, snapshot: { ...response.snapshot, models: { dev: onlyRoutes("dev"), prod: onlyRoutes("prod") } } };
   const update = await mount(false, undefined, sparse);
-  const filterNames = () => ui.within(ui.screen.getByRole("group", { name: "Background connections" })).getAllByRole("button").map(button => button.textContent).filter(name => name !== "Errors");
+  const filterNames = () => ui.within(ui.screen.getByRole("toolbar", { name: "Background connections" })).getAllByRole("button").map(button => button.textContent).filter(name => name !== "Errors");
   assert.deepEqual(filterNames(), ["Routes and events"]);
   await update(response);
   assert.deepEqual(filterNames(), ["Routes and events", "Environment and secrets", "Resource interactions"]);
@@ -275,6 +279,33 @@ test("an Errors filter appears only with errors, starts on, and keeps error wire
   assert.notEqual(state.pickAt(at.x, at.y)?.id, wire.id, "off, the wire follows its category filter again");
 });
 
+test("an inspector's identity icon carries the corner badges its map icon paints", async () => {
+  const scene = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models) });
+  const plain = (role: string) => scene.nodes.find(node => node.roleIcon === role && !node.issues?.length);
+  const cases = [plain("event"), plain("webSocket"), plain("agent"), plain("managed"),
+    scene.nodes.find(node => node.issues?.length), scene.props.find(prop => prop.serviceIcon), scene.nodes.find(node => !node.roleIcon && !node.issues?.length && !node.frameworkManaged)];
+  assert.ok(cases.every(Boolean), "the reference app covers each kind of badge");
+  for (const item of cases) {
+    ui.cleanup(); frames.clear();
+    await mount(true, item!.id);
+    const identity = document.querySelector<HTMLElement>("[data-slot=inspector-content] [data-slot=entity-name]")!;
+    assert.ok(identity.querySelector("[data-entity-icon]"), `${item!.id} shows its artwork`);
+    const painted = Object.fromEntries([...identity.querySelectorAll<HTMLImageElement>("[data-entity-badge]")].map(badge => [badge.dataset.corner ?? "", badge] as const));
+    const expected = iconBadges(item!);
+    assert.deepEqual(Object.fromEntries(Object.entries(painted).map(([corner, badge]) => [corner, badge.dataset.entityBadge])),
+      Object.fromEntries((["right", "left"] as const).flatMap(corner => expected[corner] ? [[corner, expected[corner]]] : [])), `${item!.id}: the header's badges are the map's`);
+    for (const [corner, badge] of Object.entries(painted)) {
+      const key = badge.dataset.entityBadge as keyof typeof ICON_TINT;
+      const role = ROLE_BADGE[key];
+      // The same treatment as the canvas: a role's backdrop and artwork, service art, or the glyph itself.
+      const src = corner === "right" && expected.artwork ? expected.artwork : iconUrl(role?.artwork ?? key);
+      assert.ok(badge.getAttribute("src")!.endsWith(src), `${item!.id}: ${key} uses the map's artwork`);
+      if (role) assert.equal(badge.style.backgroundColor.replace(/\s/g, ""), `rgb(${hexRgb(role.fill).join(",")})`);
+      assert.equal(badge.style.borderColor.replace(/\s/g, ""), `rgba(${hexRgb(ICON_TINT[key]).join(",")},0.75)`, `${key} is framed in its own tint`);
+    }
+  }
+});
+
 test("framework settings groups expose input requirements and show errored connections for missing lines", async () => {
   const scene = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models) });
   const node = scene.nodes.find(item => item.id === "framework:local")!;
@@ -291,13 +322,21 @@ test("framework settings groups expose input requirements and show errored conne
   await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Selection").textContent, "framework:local.postgresHostPort"));
   const behavior = document.querySelector<HTMLElement>("[data-slot=\"framework-input-behavior\"]")!;
   assert.ok(behavior, "the input's behavior is shown");
-  const required = inspector.getByRole<HTMLInputElement>("checkbox", { name: "Required in development" });
-  assert.equal(required.checked, true);
-  assert.equal(required.matches(":disabled"), false);
-  assert.equal(inspector.getByRole("checkbox", { name: "Available in development" }).matches(":disabled"), true);
-  assert.equal(inspector.queryByLabelText("Default in development"), null, "Compose reads the port from the file");
-  ui.fireEvent.click(required);
-  assert.equal(required.checked, false);
+  const owner = response.snapshot.models.dev.ownership?.["framework:local.postgresHostPort"];
+  if (owner?.basis === "declared") {
+    assert.equal(owner.managedBy, "framework");
+    const development = behavior.querySelector('[data-slot="input-mode"][data-mode="dev"]');
+    assert.deepEqual([...development!.querySelectorAll("dt, dd")].map(item => item.textContent), ["Available", "Yes", "Required", "Yes", "Default", "None"]);
+    assert.equal(inspector.queryByRole("checkbox", { name: "Required in development" }), null, "a framework-owned declaration keeps its behavior read-only");
+  } else {
+    const required = inspector.getByRole<HTMLInputElement>("checkbox", { name: "Required in development" });
+    assert.equal(required.checked, true);
+    assert.equal(required.matches(":disabled"), false);
+    assert.equal(inspector.getByRole("checkbox", { name: "Available in development" }).matches(":disabled"), true);
+    assert.equal(inspector.queryByLabelText("Default in development"), null, "Compose reads the port from the file");
+    ui.fireEvent.click(required);
+    assert.equal(required.checked, false);
+  }
   ui.cleanup();
   // A required line its file leaves unset is a missing value on the group's connection.
   const unset = (model: typeof response.snapshot.models.dev) => ({
@@ -357,7 +396,14 @@ test("an input group inspects through its entries and adds a new input into itse
 });
 
 test("inferred infrastructure keeps its summary and owner navigation without a disabled Deploy selector", async () => {
-  await mount(true, "gateway:http");
+  const inferred = (model: typeof response.snapshot.models.dev): typeof response.snapshot.models.dev => {
+    const http = gatewaysOf(model).find(gateway => gateway.id === "gateway:http");
+    if (!http?.origin) return model;
+    return { ...model, gateways: gatewaysOf(model).map(gateway => gateway.protocol === "http" && gateway === http ? { ...gateway, origin: undefined } : gateway),
+      ownership: { ...model.ownership, "gateway:http": { managedBy: "framework", basis: "catalog" } } };
+  };
+  const models = { dev: inferred(response.snapshot.models.dev), prod: inferred(response.snapshot.models.prod) };
+  await mount(true, "gateway:http", { ...response, snapshot: { ...response.snapshot, models } });
   assert.equal(ui.screen.queryByRole("region", { name: "Deployment" }), null);
   ui.fireEvent.click(document.querySelector<HTMLButtonElement>("[data-slot=inspector-kind] [data-environment=dev]")!);
   const deployment = ui.within(ui.screen.getByRole("dialog"));
@@ -409,7 +455,10 @@ test("input and environment grouping inspectors omit deployment controls", async
     const content = document.querySelector('[data-slot="inspector-content"]')!;
     const summaries = content.querySelectorAll('summary');
     const entries = ui.screen.getByText("Island entries", { selector: "summary span" }).closest("section");
-    assert.equal(content.lastElementChild, entries, `${island.id}: entries follow all island controls`);
+    // Entries follow all island controls; only a removable island's Remove resource comes after them.
+    const last = content.lastElementChild?.getAttribute("data-slot") === "resource-removal"
+      ? content.lastElementChild.previousElementSibling : content.lastElementChild;
+    assert.equal(last, entries, `${island.id}: entries follow all island controls`);
     assert.equal(ui.screen.queryByRole("heading", { name: "Files" }), null, island.id);
     assert.equal([...summaries].filter(summary => summary.textContent?.startsWith("Island entries")).length, 1, island.id);
     ui.cleanup();
@@ -579,11 +628,13 @@ test("the keyboard entity navigator dismisses its preview before Escape returns 
   await mount();
   const list = ui.screen.getByRole("list", { name: "Entities in the landscape" });
   assert.ok(list.matches('[data-ui~="landscape-entity-list"]'), "the list becomes visible on keyboard focus");
-  assert.match(list.textContent!, /Escape to return to the map/);
+  assert.match(list.textContent!, /Escape to dismiss previews or return to the map/);
   const buttons = ui.within(list).getAllByRole("button");
+  assert.deepEqual(buttons.filter(button => button.tabIndex === 0), [buttons[0]]);
   await ui.act(async () => buttons[0]!.focus());
   ui.fireEvent.keyDown(buttons[0]!, { key: "ArrowDown" });
   assert.equal(document.activeElement, buttons[1]);
+  assert.deepEqual(buttons.filter(button => button.tabIndex === 0), [buttons[1]]);
   ui.fireEvent.keyDown(buttons[1]!, { key: "End" });
   assert.equal(document.activeElement, buttons.at(-1));
   ui.fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -806,7 +857,10 @@ test("resource browsing previews successive rows with animated connections and l
       assert.equal(ui.screen.getByLabelText("Selection").textContent, "none");
       assert.ok(ui.screen.getByRole("complementary", { name: "Resources" }));
       assert.equal(render.mock.calls.at(-1)!.result!.animating, true);
-      assert.ok(pathStrokes.some(stroke => Math.abs(stroke.width - 2.2 / camera.zoom) < 1e-8 && Number(/, ([\d.]+)\)$/.exec(stroke.color)?.[1]) > 0.94), `connections receive the selection highlight for ${row.dataset.resourceId}`);
+      // Packets ride a full-strength wire; flowing connections draw their pipe at the flow's strength beneath the flow.
+      const lit = [0.95, MAP_LOOK.dark.wire.flow.conduit, MAP_LOOK.light.wire.flow.conduit];
+      assert.ok(pathStrokes.some(stroke => Math.abs(stroke.width - 2.2 / camera.zoom) < 1e-8 &&
+        lit.some(alpha => Math.abs(Number(/, ([\d.]+)\)$/.exec(stroke.color)?.[1]) - alpha) < 1e-9)), `connections receive the selection highlight for ${row.dataset.resourceId}`);
       ui.fireEvent.pointerLeave(row, { pointerType: "mouse" });
     }
     await draw();
@@ -1143,7 +1197,7 @@ test("connections over terrain receive hover and clicks while clear terrain stil
 
 test("connection filter pills hide background wires and preserve selected resource connections", async () => {
   await mount(true); await draw();
-  const group = ui.screen.getByRole("group", { name: "Background connections" });
+  const group = ui.screen.getByRole("toolbar", { name: "Background connections" });
   const pills = ui.within(group).getAllByRole("button").filter(pill => pill.textContent !== "Errors");
   assert.deepEqual(pills.map(pill => pill.textContent), ["Routes and events", "Environment and secrets", "Resource interactions"]);
   assert.deepEqual(pills.map(pill => pill.getAttribute("aria-pressed")), ["false", "false", "false"]);
@@ -1161,7 +1215,7 @@ test("connection filter pills hide background wires and preserve selected resour
   assert.notEqual(state.pickAt(at.x, at.y)?.id, edge.id, "a hidden background wire cannot intercept the canvas");
   assert.equal(ui.screen.getByLabelText("Selection").textContent, "none");
   strokes.length = 0;
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, Framework-managed API Gateway/ }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, (?:Framework-managed )?API Gateway/ }));
   await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Selection").textContent, "gateway:http")); await draw();
   assert.ok(strokes.includes("rgba(163, 116, 255, 0.95)"), "selected resource connections still receive their normal highlight");
   assert.ok(pickablePoint(), "the selected resource's hidden-category links become pickable");
@@ -1214,7 +1268,7 @@ test("the real renderer strokes connections leaving the APIs island in purple an
   const leaving = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models) }).edges.filter((edge) => edge.edge.relation === "routes" && edge.from.startsWith("gateway:")).length;
   assert.ok(purple.length >= leaving, `${purple.length} purple strokes for ${leaving} route connections`);
   strokes.length = 0;
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, Framework-managed API Gateway/ }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, (?:Framework-managed )?API Gateway/ }));
   await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Selection").textContent, "gateway:http")); await draw();
   assert.ok(strokes.includes("rgba(163, 116, 255, 0.95)"), "a selected API connection lights in the same purple");
 });
@@ -1377,12 +1431,23 @@ test("grouped route previews and member summaries retain each route name without
 });
 
 test("clicking a disabled wire explains its endpoints in the inspector and the notice follows the mode", async () => {
-  await mount(true);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Environment and secrets" })); await draw();
-  const scene = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models), conditions: Object.fromEntries(Object.entries(response.snapshot.source.catalog).map(([id, facts]) => [id, facts.condition])) });
-  // A production-only input group retains its own availability after both files share one source node.
-  const edge = scene.edges.find((edge) => edge.from === CDK_ENVIRONMENT_ID && !edge.availability.dev && edge.availability.prod)!;
+  const { models, source } = response.snapshot;
+  const options = { layoutModels: Object.values(models), resourceAvailability: catalogAvailability(models),
+    conditions: Object.fromEntries(Object.entries(source.catalog).map(([id, facts]) => [id, facts.condition])) };
+  // The historical fixture supplies a production-only database setting. The writer
+  // fixture's optional production settings are blank, but its client group is dev-only.
+  const viewingProduction = models.prod.managedDatabase?.provisioning === "framework";
+  const scene = buildScene(viewingProduction ? models.prod : models.dev, options);
+  const edge = scene.edges.find(edge => edge.from === CDK_ENVIRONMENT_ID && (viewingProduction
+    ? edge.to === "resource:client" && edge.availability.dev && !edge.availability.prod
+    : !edge.availability.dev && edge.availability.prod));
   assert.ok(edge);
+  await mount(true);
+  if (viewingProduction) {
+    ui.fireEvent.click(ui.screen.getByRole("button", { name: "Switch environment" }));
+    await draw();
+  }
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Environment and secrets" })); await draw();
   const state = (dom.window as unknown as { __studioLandscape: { camera(): Camera; viewport(): Viewport; pickAt(x: number, y: number): { id: string } | undefined } }).__studioLandscape;
   const at = scene.routes[edge.id]!.points.map((point) => worldToScreen(state.camera(), state.viewport(), point))
     .find((point) => state.pickAt(point.x, point.y)?.id === edge.id);
@@ -1391,9 +1456,10 @@ test("clicking a disabled wire explains its endpoints in the inspector and the n
   ui.fireEvent.pointerDown(canvas, { clientX: at.x, clientY: at.y, button: 0 });
   ui.fireEvent.pointerUp(canvas, { clientX: at.x, clientY: at.y, button: 0 });
   const notice = await ui.screen.findByRole("note", { name: "Connection deployment status" });
-  assert.deepEqual(visibleTags(document.querySelector("[data-slot=\"connection-header\"]")!), [["off", "Dev"], ["prod", "Prod"]]);
-  assert.ok(notice.textContent?.includes("Disabled in Development"));
-  assert.ok(document.querySelector('[data-slot="connection-map-members"]')?.textContent?.includes(".env.prod"));
+  assert.deepEqual(visibleTags(document.querySelector("[data-slot=\"connection-header\"]")!),
+    viewingProduction ? [["dev", "Dev"], ["off", "Prod"]] : [["off", "Dev"], ["prod", "Prod"]]);
+  assert.ok(notice.textContent?.includes(viewingProduction ? "Disabled in Production" : "Disabled in Development"));
+  assert.ok(document.querySelector('[data-slot="connection-map-members"]')?.textContent?.includes(viewingProduction ? ".env.dev" : ".env.prod"));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Switch environment" })); await draw();
   await ui.waitFor(() => assert.equal(ui.screen.queryByRole("note", { name: "Connection deployment status" }), null));
 });
@@ -1505,7 +1571,7 @@ test("in Development the real renderer strokes the unbuilt VPC as one deck with 
   assert.ok(subnetStrokes().length > 0, "production terraces keep their subnet colours");
 });
 
-test("production subnet headings stay horizontal and legible across zoom; development draws none", () => {
+test("production subnet headings stay horizontal and legible across zoom, and make room for every name on their network; development draws none", () => {
   const renderer = new SceneRenderer(document.createElement("canvas"));
   const viewport = { width: 3840, height: 2160 };
   for (const mode of ["dev", "prod"] as const) {
@@ -1518,8 +1584,18 @@ test("production subnet headings stay horizontal and legible across zoom; develo
         const camera = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2, zoom };
         labelPaints.length = 0;
         renderer.setScene(scene);
-        renderer.render({ camera, viewport, dpr: 1, time: 0, motion: false, focus: landscapeFocus(scene) });
+        // Names shrink with the map; measure them at their own size (Barlow 12 px is about 6 px a glyph).
+        glyphWidth = 6 * nodeCaptionPresentation(zoom).scale;
+        renderer.fontsChanged();
+        const { cards, badges } = renderer.render({ camera, viewport, dpr: 1, time: 0, motion: false, focus: landscapeFocus(scene) });
         const headings = labelPaints.filter(label => /subnet$/i.test(label.text));
+        // Every building and fixture standing in view keeps its name; headings never take its place.
+        const inView = [...scene.nodes, ...scene.props].filter(item => {
+          const points = Array.from({ length: item.geometry.hull.length / 2 }, (_, at) => worldToScreen(camera, viewport, { x: item.geometry.hull[at * 2]!, y: item.geometry.hull[at * 2 + 1]! }));
+          return points.every(point => point.x >= 0 && point.x <= viewport.width && point.y >= 0 && point.y <= viewport.height);
+        });
+        // At the 0.05 floor names are a faint 2 px texture; there diagonal neighbours may give way.
+        if (zoom >= 0.18) assert.deepEqual(inView.map(item => item.id).filter(id => !cards.some(card => card.id === id)), [], `${mode} ${island.id} at ${zoom}: every resource and fixture in view is named`);
         if (mode === "dev") assert.deepEqual(headings, [], `${mode} at ${zoom} has no subnet headings`);
         else {
           assert.deepEqual(headings.map(label => label.text).sort(), ["Isolated subnet", "Private subnet", "Public subnet"], `${island.id} at ${zoom} shows all section headings`);
@@ -1532,11 +1608,14 @@ test("production subnet headings stay horizontal and legible across zoom; develo
             const scale = subnetLabelPresentation(zoom).scale;
             const width = (band.title.length * glyphWidth + SUBNET_LABEL.padding * 2 + SUBNET_LABEL.cue) * scale;
             const rimEndX = worldToScreen(camera, viewport, { x: rimEndWorldX, y: 0 }).x;
-            const rect = subnetLabelRect(anchor, width, SUBNET_LABEL.height * scale, scale, rimEndX, previous);
+            const height = SUBNET_LABEL.height * scale;
+            const rail = subnetLabelRect(anchor, width, height, scale, rimEndX, previous);
+            const rect = { x: label.x - (SUBNET_LABEL.padding + SUBNET_LABEL.cue) * scale, y: label.y - height / 2, width, height };
             if (previous) assert.ok(!rectanglesOverlap(rect, previous, Math.max(SUBNET_LABEL.minSpacing, SUBNET_LABEL.gap * scale) - 0.0001), "overview headings retain clear spacing along their rim");
             previous = rect;
-            assert.ok(Math.abs(label.x - (rect.x + (SUBNET_LABEL.padding + SUBNET_LABEL.cue) * scale)) < 0.0001);
-            assert.ok(Math.abs(label.y - (rect.y + rect.height / 2)) < 0.0001, "all subnet names keep the same top-right gap from their terrace, never independent collision lifts");
+            assert.ok(Math.abs(rect.y - rail.y - (rect.x - rail.x) / 2) < 0.0001, "a heading only slides along its own rim, keeping the same top-right gap from its terrace");
+            const crowded = [...cards, ...badges].filter(card => rectanglesOverlap(rect, card, 0));
+            assert.deepEqual(crowded.map(card => card.id), [], `${band.title} at ${zoom} makes room for the names and tags on its network`);
           });
           const pan = { x: camera.x + 2400, y: camera.y + 1200, zoom };
           labelPaints.length = 0;
@@ -1581,6 +1660,76 @@ test("selected and hovered island outlines paint with terrain beneath resource n
     }
   }
   renderer.dispose();
+});
+
+test("a development deck paints its whole dashed rim before anything stands on it", () => {
+  const renderer = new SceneRenderer(document.createElement("canvas"));
+  const viewport = { width: 1920, height: 1000 };
+  const full = buildScene(response.snapshot.models.dev);
+  const island = full.islands.find(candidate => candidate.ghost === "blueprint")!;
+  assert.ok(island, "the development VPC is one deck");
+  const scene = { ...full, islands: [island], nodes: full.nodes.filter(node => node.island === island.id), props: full.props.filter(prop => prop.serves.some(id => island.bands.some(band => band.id === id))), frames: full.frames.filter(frame => frame.members.includes(island.id)), edges: [], routes: {} };
+  assert.ok(island.bands.length > 1 && scene.nodes.some(node => node.band === island.bands[0]!.id), "an earlier subnet has buildings the rim could cross");
+  const { bounds } = islandSlabs(scene)[0]!;
+  const [r, g, b] = hexRgb(ISLAND_TRIM["island:vpc"]!);
+  const rim = `rgba(${r}, ${g}, ${b}, ${DECK.rim})`;
+  renderer.setScene(scene);
+  for (const selected of [undefined, island.id]) {
+    paintOrder.length = 0;
+    renderer.render({ camera: { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2, zoom: 0.5 }, viewport, dpr: 1, time: 0, motion: false, selected, focus: landscapeFocus(scene, selected) });
+    const rimAt = paintOrder.findIndex(paint => paint.kind === "stroke" && paint.style === rim);
+    const firstIcon = paintOrder.findIndex(paint => paint.kind === "image");
+    assert.ok(rimAt >= 0 && firstIcon >= 0, "the real renderer strokes the rim and paints icons");
+    assert.ok(rimAt < firstIcon, `the dashed rim lies beneath every building${selected ? " while the VPC is selected" : ""}`);
+  }
+  renderer.dispose();
+});
+
+test("a selection dims light plaques as one layer, while dark and the resting map keep their layering", () => {
+  // A plaque's depth and badges composited over its translucent face would keep most of a dimmed neutral
+  // plaque's weight on the light ground. Light draws the depth only around the face and nothing beneath the
+  // badges; every plaque depth fill records how many even-odd clips confine it and its alpha.
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d") as unknown as Record<string, unknown> & { fillStyle: unknown; globalAlpha: number };
+  const original = { save: context.save as () => void, restore: context.restore as () => void, clip: context.clip as (path?: Path2D) => void };
+  const depths = new Set([MAP_LOOK.dark.plaque.glyph.depth, MAP_LOOK.dark.plaque.tile.depth, MAP_LOOK.light.plaque.glyph.depth, MAP_LOOK.light.plaque.tile.depth]);
+  let clips = [0];
+  const fills: { alpha: number; clips: number }[] = [];
+  Object.assign(context, {
+    save() { clips.push(clips.at(-1)!); original.save.call(context); },
+    restore() { if (clips.length > 1) clips.pop(); original.restore.call(context); },
+    clip(path?: Path2D, rule?: CanvasFillRule) { if (rule === "evenodd") clips[clips.length - 1]! += 1; original.clip.call(context, path); },
+    fill() { if (depths.has(String(context.fillStyle))) fills.push({ alpha: context.globalAlpha, clips: clips.at(-1)! }); },
+  });
+  try {
+    const scene = buildScene(response.snapshot.models.prod);
+    const viewport = { width: 1920, height: 1000 }, camera = fitScene(scene, viewport);
+    const solid = (node: (typeof scene.nodes)[number]) => !node.tagFiltered && !["other", "nowhere", "absent"].includes(node.presence ?? "");
+    const selected = scene.nodes.find(node => solid(node) && scene.edges.some(edge => edge.from === node.id || edge.to === node.id))!;
+    const focus = landscapeFocus(scene, selected.id);
+    const dimmed = scene.nodes.filter(node => solid(node) && !focus.nodes.has(node.id));
+    assert.ok(dimmed.some(node => cornerBadges(node).right || cornerBadges(node).left), "a dimmed solid building carries a corner badge");
+    const renderer = new SceneRenderer(canvas);
+    renderer.setScene(scene);
+    const paint = (theme: "dark" | "light", selection?: string) => {
+      fills.length = 0; clips = [0];
+      renderer.setTheme(theme);
+      renderer.render({ camera, viewport, dpr: 1, time: 0, motion: false, selected: selection, focus: landscapeFocus(scene, selection) });
+      return [...fills];
+    };
+    const light = paint("light", selected.id);
+    const faded = light.filter(fill => fill.alpha < MAP_LOOK.light.fade.dimmed + 0.01);
+    assert.ok(faded.length >= dimmed.length && faded.every(fill => fill.clips >= 1), "every dimmed light plaque draws its depth only around its face");
+    assert.ok(faded.some(fill => fill.clips === 2), "a dimmed light plaque with badges draws nothing beneath them");
+    assert.ok(light.some(fill => fill.alpha > 0.5) && light.filter(fill => fill.alpha > 0.5).every(fill => fill.clips === 0), "lit plaques keep their layering");
+    assert.ok(paint("light").every(fill => fill.clips === 0), "the resting light map is unchanged");
+    const dark = paint("dark", selected.id);
+    assert.ok(dark.some(fill => fill.alpha < 0.5) && dark.every(fill => fill.clips === 0), "dark keeps the layering that sinks a dimmed plaque into shadow");
+    renderer.dispose();
+  } finally {
+    Object.assign(context, original);
+    delete context.fill;
+  }
 });
 
 test("unused production VPCs and their fixtures paint identically to used production VPCs", () => {
@@ -1864,7 +2013,8 @@ test("hovering a framework-managed resource labels it, and an undescribed node a
   await mount();
   const card = await hoverOver("database:application");
   assert.deepEqual(visibleTags(card), [["dev", "Dev"], ["prod", "Prod"]]);
-  assert.equal(card.querySelector("[data-resource-status=\"managed\"]")?.textContent, "Framework managed");
+  const managed = await hoverOver("framework:local", "dialog");
+  assert.equal(managed.querySelector("[data-resource-status=\"managed\"]")?.textContent, "Framework managed");
   const unused = await hoverOver("resource:referenceExamples");
   assert.deepEqual(visibleTags(unused), [["off", "Dev"], ["off", "Prod"]], "both go dark");
   const issue = unused.querySelector("[data-ui~=\"landscape-hover-issue\"]");
@@ -1935,7 +2085,8 @@ test("painted labels keep clear of icon and lock silhouettes and remain pickable
       const tagGeometry = badges.map(({ id, x, y, width, height }) => ({ id, x, y, width, height }));
       if (badgesByZoom.has(zoom)) assert.deepEqual(tagGeometry, badgesByZoom.get(zoom), "mode switches preserve every deployment tag and its position");
       else badgesByZoom.set(zoom, tagGeometry);
-      assert.ok(cards.some((card) => card.id === selected.id), `selected stack keeps its label at ${zoom}`);
+      assert.ok(scene.edges.some(edge => edge.from === selected.id || edge.to === selected.id));
+      assert.ok(!cards.some((card) => card.id === selected.id), `a connected selection gives its name's place to its wires at ${zoom}`);
       assert.ok(cards.length >= 3, "captions remain useful in a dense stack island");
       const buildings = [...scene.nodes, ...scene.props].map((item) => {
         const points = Array.from({ length: item.geometry.hull.length / 2 }, (_, at) => worldToScreen(camera, viewport, { x: item.geometry.hull[at * 2]!, y: item.geometry.hull[at * 2 + 1]! }));
@@ -1943,7 +2094,7 @@ test("painted labels keep clear of icon and lock silhouettes and remain pickable
         return { x, y, width: Math.max(...points.map((point) => point.x)) - x, height: Math.max(...points.map((point) => point.y)) - y };
       });
       for (const card of cards) {
-        const node = scene.nodes.find((node) => node.id === card.id)!;
+        const node = [...scene.nodes, ...scene.props].find((item) => item.id === card.id)!;
         const tile = project({ x: node.gx, y: node.gy, h: node.h });
         const anchor = worldToScreen(camera, viewport, { x: tile.x, y: tile.y + NODE_CAPTION.offset });
         assert.ok(Math.abs(card.x + card.width / 2 - anchor.x) < 1e-8, "caption stays centred on its plinth");
@@ -1956,7 +2107,11 @@ test("painted labels keep clear of icon and lock silhouettes and remain pickable
       const focus = landscapeFocus(scene, selected.id);
       assert.deepEqual(renderer.render({ ...view, selected: selected.id, hovered: cards[0]!.id, time: 2, focus }).cards, cards, "hover changes no caption positions or sizes");
       const overview = renderer.render({ ...view, time: 3, focus: landscapeFocus(scene) }).cards;
-      assert.deepEqual(overview, cards, "selection changes styling, never caption placement");
+      assert.ok(overview.some((card) => card.id === selected.id), "the name returns once nothing is selected");
+      for (const card of cards) {
+        const before = overview.find(({ id }) => id === card.id);
+        if (before) assert.deepEqual(card, before, "selection never moves the captions that stay");
+      }
     }
     renderer.dispose();
   }
@@ -2168,6 +2323,16 @@ test("every connection shares opacity and thickness across provenance, relations
   const layoutModels = modes.map(mode => ({ ...response.snapshot.models[mode], ownership: {
     ...response.snapshot.models[mode].ownership, "resource:rds": { managedBy: "developer", basis: "declared" } as const,
   } }));
+  if (layoutModels[1]?.managedDatabase?.provisioning === "framework") {
+    // The packaged writer does not expose its implementation as an authored
+    // stack member. Supply the same native containment case for the renderer.
+    const prod = layoutModels[1]!;
+    const writer = prod.managedDatabase!.resource;
+    layoutModels[1] = { ...prod, edges: [...prod.edges, {
+      id: `contains:resource:rds->${writer}`, from: "resource:rds", to: writer,
+      relation: "contains", provenance: "derived", label: "Database in stack",
+    }] };
+  }
   for (const model of layoutModels) {
     const { mode } = model;
     const source = buildScene(model, { layoutModels });
@@ -2234,15 +2399,19 @@ test("connection hover fades quickly while environment changes update immediatel
     assert.ok(stroke);
     return { frame, ...stroke, alpha: Number(stroke.color.slice(prefix.length, -1)) };
   };
+  // A flowing interaction lights its pipe to the flow's strength; the flow inside it carries the emphasis.
+  const lit = MAP_LOOK.dark.wire.flow.conduit;
+  const near = (actual: number, expected: number, message?: string) => assert.ok(Math.abs(actual - expected) < 1e-9, message ?? `${actual} ≈ ${expected}`);
   const resting = paint(1);
   assert.equal(paint(2, edge.id).alpha, resting.alpha);
   const middle = paint(2 + EDGE_HOVER_DURATION / 2, edge.id);
-  assert.ok(middle.alpha > resting.alpha && middle.alpha < 0.95);
-  assert.ok(middle.alpha > resting.alpha + (0.95 - resting.alpha) * 0.9, "ease-out responds strongly before its soft finish");
+  assert.ok(middle.alpha > resting.alpha && middle.alpha < lit);
+  assert.ok(middle.alpha > resting.alpha + (lit - resting.alpha) * 0.9, "ease-out responds strongly before its soft finish");
   assert.ok(middle.width > resting.width);
-  assert.equal(paint(2.1, edge.id).alpha, 0.95);
+  near(paint(2.1, edge.id).alpha, lit);
+  assert.equal(paint(2.1, edge.id).frame.animating, true, "a lit interaction keeps flowing");
   paint(3);
-  assert.ok(paint(3 + EDGE_HOVER_DURATION / 2).alpha < 0.95);
+  assert.ok(paint(3 + EDGE_HOVER_DURATION / 2).alpha < lit);
   assert.equal(paint(3.1).alpha, resting.alpha);
   assert.equal(paint(3.2).frame.animating, false);
   paint(4, edge.id);
@@ -2254,7 +2423,8 @@ test("connection hover fades quickly while environment changes update immediatel
   renderer.setScene(scene);
   assert.equal(paint(4.06).alpha, resting.alpha);
   renderer.setScene({ ...scene });
-  assert.equal(paint(5, edge.id).alpha, 0.95, "hover retained through an environment switch also applies immediately");
+  near(paint(5, edge.id).alpha, lit, "hover retained through an environment switch also applies immediately");
+  assert.equal(paint(5.5, edge.id, false).alpha, 0.95, "without motion there is no flow, so the wire itself carries the highlight");
   assert.equal(paint(6, undefined, false).alpha, resting.alpha, "reduced motion bypasses hover transitions");
   assert.equal(connectionHoverEase(0), 0);
   assert.equal(connectionHoverEase(1), 1);
@@ -2264,6 +2434,39 @@ test("connection hover fades quickly while environment changes update immediatel
     assert.ok(value >= previous && value <= 1, "the easing never reverses or overshoots");
     previous = value;
   }
+  renderer.dispose();
+});
+
+test("a lit dashed connection's dashes travel with the flow, and stand still without motion", () => {
+  const source = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models) });
+  const edge = source.edges.find(edge => edge.style.dashed && !edge.otherLens && !missingConnectionInput(edge))!;
+  assert.ok(edge);
+  const scene = { ...source, edges: [edge] };
+  const renderer = new SceneRenderer(document.createElement("canvas"));
+  renderer.setScene(scene);
+  const viewport = { width: 1920, height: 1000 };
+  const state: RenderState = { camera: { ...connectionMidpoint(scene.routes[edge.id]!.points), zoom: 0.5 }, viewport, dpr: 1, time: 1, motion: true,
+    selected: edge.id, focus: landscapeFocus(scene, edge.id) };
+  const prefix = `rgba(${hexRgb(edge.style.color).join(", ")}, `;
+  const wire = (overrides: Partial<RenderState>) => {
+    pathStrokes.length = 0;
+    const frame = renderer.render({ ...state, ...overrides });
+    return { frame, stroke: pathStrokes.find(stroke => stroke.color.startsWith(prefix) && Math.abs(stroke.width - 2.2 / 0.5) < 1e-9)! };
+  };
+  const first = wire({ time: 1 }), later = wire({ time: 1.1 });
+  assert.deepEqual(first.stroke.dash, [FLOW.dash.on, FLOW.dash.off], "the dashes are measured in world units, so zoom keeps their spacing");
+  assert.equal(first.frame.animating, true);
+  const period = FLOW.dash.on + FLOW.dash.off;
+  const travelled = (((first.stroke.dashOffset - later.stroke.dashOffset) % period) + period) % period;
+  assert.ok(Math.abs(travelled - (FLOW.speed * FLOW.dash.pace * 0.1) % period) < 1e-6, "the dashes move toward the target at the dashed pace");
+  const still = wire({ motion: false });
+  assert.deepEqual(still.stroke.dash, [5 / 0.5, 4 / 0.5], "without motion the wire keeps its screen-sized dashes");
+  // Still, the pattern is phased so the wire ends on a whole dash inside its head's notch (stopped half a pixel past it).
+  const points = scene.routes[edge.id]!.points;
+  const until = connectionHead(points, cumulativeDistances(points), 0.5).stop + 0.5 / 0.5;
+  const stillPeriod = 9 / 0.5;
+  assert.ok(Math.abs(((((until + still.stroke.dashOffset) % stillPeriod) + stillPeriod) % stillPeriod) - 5 / 0.5) < 1e-6, "the last dash ends at the head");
+  assert.equal(still.frame.animating, false);
   renderer.dispose();
 });
 
@@ -2474,7 +2677,7 @@ test("discarding invalid tag edits restores source rows and clears the local val
 test("the map repaints in Studio's light theme, keeping its selection, and back", async () => {
   await mount();
   try {
-    ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, Framework-managed API Gateway/ }));
+    ui.fireEvent.click(ui.screen.getByRole("button", { name: /^HTTP API, (?:Framework-managed )?API Gateway/ }));
     await ui.waitFor(() => assert.equal(ui.screen.getByLabelText("Selection").textContent, "gateway:http")); await draw();
     const dark = "rgba(163, 116, 255, 0.95)";
     const [r, g, b] = MAP_LOOK.light.wire.ink(EDGE_COLORS.routes);

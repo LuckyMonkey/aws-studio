@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1-labs@sha256:63e440b412b6acba117974e793b7e7f702e58ee65e044bdff1b8d388ee0d853b
 # The Dockerfile syntax frontend is pinned by digest; update it deliberately.
-# The Node base and Docker CLI COPY sources below use floating tags.
+# Keep both Node stages on the same multi-platform digest. Review Node and Docker CLI digest updates together.
 #
 # The one image every local container runs. Compose Watch synchronizes source
 # into it; dependencies, the Prisma client and the framework's generated
 # contracts are owned by the image, so a host node_modules cannot shadow them.
+FROM docker:28-cli@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d AS docker-cli
+
 # Normalize the install inputs for both the platform workspace and a vendored app.
 # Only this stage sees the source bind. The install layer is keyed by its outputs.
-FROM node:24-bookworm-slim AS release-inputs
+FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS release-inputs
 WORKDIR /install
 RUN --mount=type=bind,source=.,target=/app \
     if [ -f /app/packages/aws-studio/package.json ]; then \
@@ -17,7 +19,7 @@ RUN --mount=type=bind,source=.,target=/app \
       mkdir -p vendor && node -e 'const fs = require("node:fs"); const pin = require("/app/package.json").dependencies?.["aws-studio"]; if (!/^file:vendor\/aws-studio-[A-Za-z0-9.-]+\.tgz$/.test(pin)) throw Error("Expected a vendored aws-studio archive."); const file = pin.slice(5); fs.copyFileSync("/app/" + file, file);'; \
     fi
 
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 WORKDIR /workspace
 ENV FRAMEWORK_REPOSITORY_ROOT=/workspace
 
@@ -30,8 +32,8 @@ ENV FRAMEWORK_REPOSITORY_ROOT=/workspace
 # fails with "x509: certificate signed by unknown authority" without them.
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker:28-cli /usr/local/libexec/docker/cli-plugins/docker-buildx \
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx \
      /usr/local/libexec/docker/cli-plugins/docker-buildx
 
 # Manifests before sources: editing a handler must not reinstall the workspace.
@@ -46,7 +48,9 @@ RUN --mount=type=cache,target=/root/.npm \
     && npm ci --prefer-offline --no-audit --no-fund \
     && mv /tmp/workspace-package.json package.json
 
-# The Prisma client is regenerated only when the contract changes.
+# Prisma generation loads the project-owned framework projections through the framework CLI.
+COPY packages/framework-generated/src ./packages/framework-generated/src
+# Copy database inputs before the remaining application source to keep this layer cacheable.
 COPY packages/database/prisma.config.ts ./packages/database/prisma.config.ts
 COPY packages/database/prisma ./packages/database/prisma
 RUN npm --workspace @repo/database run generate

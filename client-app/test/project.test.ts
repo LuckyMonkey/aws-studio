@@ -8,10 +8,15 @@ import { test } from "node:test";
 import { IncompatibleProjectError, resolveStudioProject } from "../server/project";
 import { studioInstallation, type FrameworkCompatibility } from "../server/project-release";
 
+const compatibleRelease = {
+  version: "2.0.0",
+  compatibility: { minimumStudio: "1.0.0", protocol: 1, capabilities: [] },
+} satisfies { version: string; compatibility: FrameworkCompatibility };
+
 /** Create a physical synthetic release with inspectable exports in each app. */
 function project(root: string, name: string, options: { framework?: boolean; version?: string; compatibility?: FrameworkCompatibility } = {}): string {
   const directory = path.join(root, name);
-  const version = options.version ?? "2.0.0";
+  const { version, compatibility } = { ...compatibleRelease, ...options };
   const spec = `file:vendor/aws-studio-${version}.tgz`;
   const manifest = { name, private: true, dependencies: { "aws-studio": spec } };
   mkdirSync(path.join(directory, "framework-config"), { recursive: true });
@@ -27,7 +32,7 @@ function project(root: string, name: string, options: { framework?: boolean; ver
       "./config": "./config.cjs", "./config/project-declarations": "./declarations.cjs",
       "./deploy/stateful-resources": "./resources.cjs", "./deploy/stateful-references": "./references.cjs", "./cli": "./run.cjs",
     };
-    writeFileSync(path.join(framework, "package.json"), JSON.stringify({ name: "aws-studio", version, studioCompatibility: options.compatibility, exports, bin: { "aws-studio": "./run.cjs" } }));
+    writeFileSync(path.join(framework, "package.json"), JSON.stringify({ name: "aws-studio", version, studioCompatibility: compatibility, exports, bin: { "aws-studio": "./run.cjs" } }));
     for (const entry of Object.values(exports)) writeFileSync(path.join(framework, entry), `module.exports = { owner: ${JSON.stringify(name)} };\n`);
   }
   return realpathSync(directory);
@@ -119,7 +124,7 @@ test("a supported release must match the app's own lockfile", () => fixture((roo
 }));
 
 test("an unknown legacy pin names the offending release before evaluating project code", () => fixture((root) => {
-  const app = project(root, "legacy", { version: "1.9.1" });
+  const app = project(root, "legacy", { version: "1.9.1", compatibility: undefined });
   writeFileSync(path.join(app, "node_modules/aws-studio/config.cjs"), 'throw new Error("FRAMEWORK_CODE_EVALUATED");');
   assert.throws(() => {
     resolveStudioProject({ args: [], env: {}, cwd: app });

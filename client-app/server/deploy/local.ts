@@ -241,6 +241,35 @@ export class LocalEnvironment {
       disabled.has(service.name) && service.state === "exited" && service.exitCode === 0 ? { ...service, disabledByDeploy: true as const } : service);
   }
 
+  private async invocationRunnerId(view: LocalRunView): Promise<string> {
+    const observed = view.services.find(service => service.name === "local-invocation-runner" && service.state === "running");
+    const runner = (await this.services()).find(service => service.name === "local-invocation-runner" && service.state === "running");
+    if (view.project !== this.project || !runner || runner.id !== observed?.containerId || !/^[a-f0-9]{12,64}$/.test(runner.id)) {
+      throw new LocalRuntimeConflict("The local invocation runner changed. Wait for the local stack to be running and retry.");
+    }
+    return runner.id;
+  }
+
+  /** Resolve the loopback port from the same owned runner that established readiness. */
+  async invocationRunnerOrigin(view: LocalRunView): Promise<string> {
+    const id = await this.invocationRunnerId(view);
+    const result = await this.run(this.tools.docker(["port", id, "8090/tcp"], this.env), { timeoutMs: 15_000 });
+    const port = /^127\.0\.0\.1:(\d+)$/.exec(result.stdout.trim())?.[1];
+    if (result.code !== 0 || !port || Number(port) < 1 || Number(port) > 65_535 || this.runRecord()?.stopped) {
+      throw new LocalRuntimeConflict("The local invocation runner is unavailable on its loopback port.");
+    }
+    return `http://127.0.0.1:${port}`;
+  }
+
+  /** Operator requests enter through the owned container's loopback interface. */
+  async invocationRunnerCommand(view: LocalRunView) {
+    const id = await this.invocationRunnerId(view);
+    return (script: string, inputLine: string) => {
+      if (this.runRecord()?.stopped) throw new LocalRuntimeConflict("Wait for the local stack to be running and retry.");
+      return this.run(this.tools.docker(["exec", "-i", id, "node", "-e", script], this.env), { timeoutMs: 15_000, inputLine });
+    };
+  }
+
   /** Every active container in this checkout, including paused/partial runner work and database infrastructure. What a stop acts on. */
   async activeContainers(compose?: readonly (ServiceView & { readonly id: string })[], scope: "all" | "compute" = "all"): Promise<{ readonly id: string; readonly state: string }[]> {
     if (compose === undefined) await this.discoverProject({ watch: { running: false }, client: { running: false } });

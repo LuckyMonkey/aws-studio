@@ -1,5 +1,7 @@
 # Working on AWS Studio
 
+Preserve existing ownership contracts, unrelated work and release pins. Version changes, tags and publication require explicit maintainer approval.
+
 This repository holds Studio, the framework, CDK factories, runtime servers and the
 release CLI. Read the [README](README.md) for local commands and the
 [knowledge router](docs/aws-studio-knowledge/README.md) for the ownership map.
@@ -19,6 +21,28 @@ guide. Update the affected guide when an implementation contract changes.
 | Repository cleanup and artifact retention | [Repository hygiene](docs/REPOSITORY-HYGIENE.md) |
 
 ## Ownership and implementation
+
+### Engineering obligations for every release
+
+- When an app exposes a reusable need, implement the capability in Studio or
+  its framework. Keep domain behavior and app-specific adapters in the app.
+  Return the supported integration to affected starters, documentation and tests.
+- Classify the impact on the host, framework and existing apps. Version them
+  independently. Ship a documented, tested adoption path with every downstream
+  change, including how an older app stays on its pin or declines an option.
+- Plan the complete supported path before editing. Account for skipped versions,
+  missing prerequisites, customization and drift. Validate repeated application,
+  interrupted recovery, stale plans and infrastructure identity. Preserve local
+  work and stop with actionable conflicts when the baseline is ambiguous.
+- Prefer deterministic transformations. For unresolved conflicts, offer the
+  existing agent an authorized, bounded candidate. Independently validate
+  proposed changes and obtain approval for the exact diff. Keep a manual path.
+- Retain immutable historical apps and release bytes. Extend the supported
+  fixtures and regression tests when an application reveals a gap. Require
+  [release qualification](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases)
+  for the exact artifact before publishing. Skips and pending jobs block release.
+
+### Existing contracts
 
 - Preserve unrelated work and keep the npm 11 lockfile in sync. Preserve native
   bindings and `libc` records for supported macOS, Linux and Windows hosts. Keep
@@ -68,24 +92,12 @@ guide. Update the affected guide when an implementation contract changes.
   renewal each require authorization for the target. Offline code, plan and test
   work can proceed independently.
 
-## Refactor freeze
-
-Defer new features that depend on these implementation details until the
-framework/project boundary refactor lands:
-
-- The framework resource catalog in `client-app/server/model/framework-resource-catalog.ts`.
-- Provider and identity-pool parsing in `client-app/server/identity/service.ts`.
-- The evidence file list in `client-app/server/stateful-resources.ts`.
-
-Bug fixes can proceed. Record each fix in the readiness checklist's Step 23
-results so it carries through the refactor.
-
 ## Verification
 
 Use the local starter commit recorded by `scripts/starters.json` and the
 `AWS_STUDIO_STARTERS` override. Run `node scripts/bootstrap-test-peer.mjs`
 before a clean `npm ci --offline`. Platform integration tests share the
-prepared public starter. Use a disposable isolated copy for tests that write app
+pinned starter fixture. Use a disposable isolated copy for tests that write app
 source, private state, dependency trees or generated files. Use the platform
 root for framework and Studio source paths. Build Studio, then run
 `npm run verify` and the applicable focused suites.
@@ -95,3 +107,11 @@ generation and Contract Chain checks. Verify both bundled and unbundled identity
 captures for infrastructure changes and explain each asset delta. Use the
 appropriate browser, Docker and live checks where their behavior is affected.
 Record exactly which commands ran and preserve evidence for any pending gate.
+
+For Studio UI releases, compare the candidate with the last accepted development
+checkout and the UX branches used there. Keep the focused Prisma Access and
+GraphQL layout checks in both themes. Pack Studio with the pinned project
+framework archive, run `scripts/verify-studio-distribution.mjs`, and exercise
+Activity, Sightline, Conversation and the Coding review flow in the installed
+host against an independent app. Record the Studio archive digest separately
+from the project framework pin.

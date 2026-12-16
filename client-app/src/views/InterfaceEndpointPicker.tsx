@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -134,7 +135,7 @@ export function InterfaceEndpointPicker({
                     </strong>
                     <code className="truncate text-micro leading-[1.35] text-graphite">{id}</code>
                   </span>
-                  <X size={13} aria-hidden className="flex-none text-graphite" />
+                  <X size={iconSize.label} aria-hidden className="flex-none text-graphite" />
                 </button>
               </li>
             );
@@ -165,10 +166,10 @@ export function InterfaceEndpointPicker({
         }}
         data-slot="endpoint-picker-toggle"
       >
-        <Plus size={15} aria-hidden />
+        <Plus size={iconSize.control} aria-hidden />
         <span className="flex-1 text-left">Add services</span>
         <span className="text-graphite text-caption">{selected.length} selected</span>
-        <ChevronDown size={15} aria-hidden className={expanded ? "rotate-180" : undefined} />
+        <ChevronDown size={iconSize.control} aria-hidden className={expanded ? "rotate-180" : undefined} />
       </button>
       {!services?.length ? (
         <p className="mt-0 mb-2 text-refuse wrap-anywhere text-caption" role="status">
@@ -185,7 +186,7 @@ export function InterfaceEndpointPicker({
         >
           <div className="relative flex items-center gap-2" data-slot="endpoint-search">
             <Search
-              size={15}
+              size={iconSize.control}
               aria-hidden
               className="pointer-events-none absolute left-2.5 text-graphite"
             />
@@ -288,7 +289,7 @@ export function InterfaceEndpointPicker({
                     aria-hidden
                     data-slot="endpoint-option-mark"
                   >
-                    {chosen.has(service.id) ? <Check size={15} /> : <Plus size={15} />}
+                    {chosen.has(service.id) ? <Check size={iconSize.control} /> : <Plus size={iconSize.control} />}
                   </span>
                 </button>
               </li>

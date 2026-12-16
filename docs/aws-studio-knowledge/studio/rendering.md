@@ -67,7 +67,8 @@ Tag keys and value totals use active-mode membership: enabled workload lanes and
 non-absent catalog entries, enabled local services and built production VPCs. Union-topology
 placeholders retain their metadata for filtering/inspection but contribute no counts.
 Development VPCs use the continuous blueprint deck: one opaque surface in the VPC violet with
-dashed edges, with no per-subnet colour. Production renders every declared VPC
+dashed edges, with no per-subnet colour. All of its subnets and its dashed rim paint before
+anything that stands on the deck, so the rim never crosses a building. Production renders every declared VPC
 and its gateways/endpoints as solid terraces, including unused VPCs. Captions and hover facts
 still report whether production actually builds the network; rendering never provisions it.
 The first tag selector includes **Untagged**, matching entities with no effective tags at all,
@@ -137,9 +138,12 @@ scatter names away from the network. Headings track the camera exactly and share
 existing easing/reduced-motion behavior. Viewport edges never reflow or hide names:
 the canvas clips them naturally. Overview opacity follows the node-caption fade convention,
 but holds full contrast down to 0.5× and reaches a stronger 50% text floor at 0.08×. Cards dissolve
-faster than text. Resource captions yield to section headings.
-No independent heading animation runs at rest. Placement caches invalidate with
-camera, viewport, scene and font changes. Development shows no subnet names on the canvas
+faster than text. Headings make room for resource names: each slides the shortest way along
+its own rim (`railSlide` in `labels.ts`) to clear every caption and deployment tag standing on
+its network, never passing the previous heading. Names keep their fixed slots, so no resource
+on the network loses its name to a heading. A name from another island still yields to a
+painted heading. No independent heading animation runs at rest. Placement caches invalidate with
+camera, viewport, scene, font and Errors-filter changes. Development shows no subnet names on the canvas
 or VPC hover title; the declaration and inspector still retain their networking configuration.
 
 Isometric's one side panel, below its toolbar, shows **Resources** or the **Inspector**, never
@@ -341,7 +345,7 @@ keeps shorter paths proportional with many types. Opposite directions share the 
 canonical ordering but retain their actual source and destination. Obstacles choose the
 shared base curve by checking every sibling's offset at the final 24-segment resolution,
 including opposite-direction wires; a clear first member cannot hide an obstructed outer
-member. Drawing, packets and picking reuse the resulting per-type path.
+member. Drawing, flow and picking reuse the resulting per-type path.
 
 Independent connections can still compete for one corridor: lift moves an arc straight up
 the page, so steep wires into one node arrive at nearly the same angle and lie on top of
@@ -364,21 +368,20 @@ only while groups are removed, bounded by the moving group count. The pass is de
 independent of input order and lens, and leaves unrelated wires bit-identical; above
 `CORRIDOR_LIMIT` (300) connections it is skipped.
 
-After separation, `trimNarrowCrests` corrects only tall hairpins: a single-type wire
-with at least 320 world units of projected depth, width at most 10% of that depth,
-and a crest above the higher endpoint exceeding both 48 units and its width. The
-largest avoidance detour can otherwise save one icon collision by making a nearly
-vertical connection rise sharply and double back. The correction retains the normal
-physical/projected lift, trying the current horizontal control coordinate then offsets
-of ±24 and ±48 units. It accepts only a smaller crest within that bound, with no newly
-hit obstacle, no additional crossings and no increase in corridor overlap length.
-If no candidate passes, the exact original path stays. This final pass cannot feed
-back into layout or earlier routing decisions; ordinary arcs and parallel-type fans
-keep their exact samples. It shares the 300-connection limit. Drawing, packets and
-picking all reuse the corrected cached path.
+After separation, `trimAvoidanceDetours` checks single-type wires for a tall, narrow
+crest or an excessive bow after corridor movement. Tall crests have at least 320
+world units of projected depth, a width at most 10% of that depth, and a crest that
+exceeds both 48 units and the width. The correction tries the ordinary lift with
+the current horizontal control coordinate and offsets of ±24 and ±48 units. A
+corridor-moved curve bowing more than a quarter of its projected chord gets one
+control-point adjustment toward the chord. Each correction must preserve ordinary
+attachment clearance and add no obstacle hits, crossings or corridor overlap.
+If no candidate passes, the original path stays. This bounded final pass shares
+the 300-connection limit and leaves parallel-type fans and layout positions intact.
+Drawing, flow and picking reuse the resulting cached path.
 
 Conditional deployment is an input-control relationship: `Conditional deployment: $inputPath`.
-It uses the same dashed colour as Supplies input. Its model endpoints, arrow, packets,
+It uses the same dashed colour as Supplies input. Its model endpoints, arrow, flow,
 hover and inspector all run from the selecting input to the workload it controls.
 Deployment availability and comparison literals still come from the workload's `Lanes.when`;
 the connection ID and description key remain stable when changing this visual direction.

@@ -10,9 +10,7 @@ the framework remains usable through code and commands without Studio. A map nod
 a source declaration, a synthesized resource and a running AWS resource are related
 representations with different evidence and responsibilities.
 
-See the [implementation status](aws-studio-knowledge/reference/status.md) and
-[capability matrix](aws-studio-knowledge/reference/capabilities.md) for the supported
-surfaces and their verification boundaries.
+The [implementation status](aws-studio-knowledge/reference/status.md) and [capability matrix](aws-studio-knowledge/reference/capabilities.md) describe the broader source tree.
 
 ## Who it serves and what it solves
 
@@ -158,8 +156,7 @@ target-specific database evidence/application. Cognito separates user pools, ide
 pools, providers and permission evidence. Domains handles production domain intent and
 bounded diagnostics/DNS operations. WebSockets presents local and AWS connection
 panels; connecting or sending a message is a runtime action. Deploy separates source
-configuration from named deployments, local lifecycle, reviewed cloud operations and
-frontend release. The [interface guide](aws-studio-knowledge/studio/interface.md)
+configuration from named deployments, local lifecycle and reviewed cloud operations. Static frontend publication has a [separate operator procedure](PROD-DEPLOYMENT.md#publish-the-client). The [interface guide](aws-studio-knowledge/studio/interface.md)
 explains controls, state ownership and safe workflows.
 
 ### Configuration without hidden equivalence

@@ -1,11 +1,21 @@
 import { cx } from "./ui/classes";
+import { overlayRadiusClass } from "./ui/Surface";
 
 /** Panel geometry is shared by the map, database inspector and native dialogs. */
 export const panelVariables =
   "[--panel-control-height:32px] [--panel-icon-target:32px] [--panel-caption-target:24px] [--field-label-width:120px] [--field-column-gap:12px] coarse:[--panel-control-height:44px] coarse:[--panel-icon-target:44px] coarse:[--panel-caption-target:44px]";
 
+/**
+ * Two legibility floors that hold whatever wraps an element, at zero specificity so an explicit
+ * size on the element still wins: field text reads at the 14 px body size even inside a caption
+ * label, and monospace never compounds below 11 px (the base `code` rule is 0.86em).
+ */
+const inspectorTypeFloors =
+  "[:where(&)_:is(input,select,textarea)]:text-body [:where(&)_code]:[font-size:max(0.86em,11px)]";
+
 export const inspectorContextClasses = cx(
   panelVariables,
+  inspectorTypeFloors,
   "group/inspector text-body leading-[1.5] [container:inspector/inline-size] vp-540:[--field-label-width:100px] coarse:[&_button]:min-h-11 coarse:[&_summary]:min-h-11",
 );
 export const inspectorPanelClasses = cx(
@@ -17,11 +27,12 @@ export const inspectorPanelClasses = cx(
 export const inspectorContentClasses =
   "relative min-h-0 flex-1 overflow-auto overscroll-contain scrollbar-thin scrollbar-gutter-stable";
 export const inspectorHeaderClasses = "border-b border-rule px-5 py-4";
-export const inspectorSectionClasses = "border-b border-rule px-5 py-4 [&>:first-child]:mt-0";
+/** A section's first and last children bring no outer margin, so it always opens and closes on 16 px. */
+export const inspectorSectionClasses = "border-b border-rule px-5 py-4 [&>:first-child]:mt-0 [&>:last-child]:mb-0";
 /** A header fact's identifier, path or type: monospace at the fact label's optical size. */
-export const inspectorFactCodeClasses = "min-w-0 text-meta leading-[1.5] wrap-anywhere";
+export const inspectorFactCodeClasses = "min-w-0 text-code-sm wrap-anywhere";
 export const inspectorTitleClasses =
-  "mt-1 mb-1.5 font-sans text-[20px] leading-[1.3] font-semibold tracking-[-.025em] wrap-anywhere text-balance last:mb-0";
+  "mt-1 mb-1.5 font-sans text-title-inspector font-semibold wrap-anywhere text-balance last:mb-0";
 
 /** Shared tag content rhythm; passed directly to InspectorDisclosure's content slot. */
 export const tagDisclosureContentClasses = "grid gap-3";
@@ -42,13 +53,19 @@ export function inspectorFieldRowClasses({
   return cx(
     "grid min-w-0 gap-x-(--field-column-gap) gap-y-1 border-t border-rule first-of-type:border-t-0",
     isSwitch ? "grid-cols-[minmax(0,1fr)_auto] items-center" : "grid-cols-[minmax(0,1fr)]",
-    flush ? "py-0 -mt-1.5" : "py-3 first:pt-0 last:pb-0",
+    // A row directly under its group's legend (or the legend's description) is the group's first
+    // field: the heading already keeps 12 px from it, so the row adds no top padding of its own.
+    flush ? "py-0 -mt-1.5" : "py-3 first:pt-0 last:pb-0 [legend+&]:pt-0 [legend+p+&]:pt-0",
   );
 }
 export const inspectorFieldClasses = inspectorFieldRowClasses();
 export const inspectorSwitchFieldClasses = inspectorFieldRowClasses({ switch: true });
 /** An unruled stacked field, for a single control inside a section that supplies its own rhythm. */
 export const inspectorStackedFieldClasses = "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1";
+/** The switch counterpart of `inspectorStackedFieldClasses`: label and switch on one centered line,
+ * full-width support beneath, and no padding of its own, for a gap container's rhythm. */
+export const inspectorStackedSwitchFieldClasses =
+  "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--field-column-gap) gap-y-1";
 /** A `label` that wraps its own control: label text, control and help on one left edge, 4 px apart. */
 export const inspectorLabelFieldClasses =
   "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-label font-medium wrap-anywhere";
@@ -59,9 +76,24 @@ export const inspectorLabelHelpClasses =
 export const inspectorEditorClasses = "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3";
 /** A form's commit, cancel and alternative actions, or a section's add actions, on one wrapping line. */
 export const inspectorEditorActionsClasses = "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2";
-/** The caption-size links that close an opened row: inspect, edit, remove, undo. */
+/** The caption-size links that close an opened row: inspect, edit, remove, undo. They read in the
+ * ink colour wherever the row sits, so the same action never changes colour between inspectors. */
 export const inspectorRowActionsClasses =
-  "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption";
+  "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-ink";
+/**
+ * A standalone action link (open a file, inspect, recover, create): caption size in the ink colour,
+ * whatever text wraps it. Links inside a sentence keep `buttonClasses({ variant: "link" })` and
+ * read in their sentence's size and colour.
+ */
+export const inspectorActionLinkClasses = cx(
+  "cursor-pointer border-0 bg-transparent p-0 text-left text-caption text-ink underline decoration-rule-strong underline-offset-[3px] hover:decoration-ink disabled:cursor-not-allowed disabled:opacity-45",
+);
+/**
+ * A section heading's action (Edit, View schema, Database parameters): one quiet caption treatment.
+ * Graphite at rest and ink on hover or focus, with the caption target overhanging the title line.
+ */
+export const inspectorHeadingActionClasses =
+  "inline-flex min-h-(--panel-caption-target) cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-sans text-caption font-medium text-graphite no-underline hover:text-ink focus-visible:text-ink disabled:cursor-not-allowed disabled:opacity-45";
 /** A ruled field whose control is a composite (a picker or list) rather than one input. */
 export const inspectorWideFieldClasses = inspectorFieldClasses;
 export function inspectorFieldLabelClasses({
@@ -76,7 +108,8 @@ export function inspectorFieldLabelClasses({
 }
 export const inspectorLabelClasses = inspectorFieldLabelClasses();
 export const inspectorControlClasses = "flex min-w-0 flex-nowrap items-center gap-2";
-const supportingTextClasses = "min-w-0 text-caption leading-[1.4] text-graphite wrap-anywhere";
+/** Supporting text owns no margins on any element; without Preflight a bare `<p>` would add 1em. */
+const supportingTextClasses = "m-0 min-w-0 text-caption leading-[1.4] text-graphite wrap-anywhere";
 /** Help sits directly beneath its control, on the label's left edge. */
 export const inspectorHelpClasses = cx("col-span-full", supportingTextClasses);
 /** Switch rows have no help column. A full-width support row keeps long descriptions
@@ -148,7 +181,8 @@ export function dialogClasses({
   };
   return cx(
     panelVariables,
-    "pointer-events-auto m-auto max-h-[calc(100vh-48px)] border border-rule-strong bg-sheet p-0 text-body leading-[1.5] text-ink rounded-lg shadow-(--elevation-dialog) backdrop:bg-(--dialog-scrim) open:flex open:flex-col open:overflow-hidden coarse:[&_button]:min-h-11 coarse:[&_summary]:min-h-11",
+    "pointer-events-auto m-auto max-h-[calc(100vh-48px)] border border-rule-strong bg-sheet p-0 text-body leading-[1.5] text-ink shadow-(--elevation-dialog) backdrop:bg-(--dialog-scrim) open:flex open:flex-col open:overflow-hidden coarse:[&_button]:min-h-11 coarse:[&_summary]:min-h-11",
+    overlayRadiusClass,
     widths[size],
     size === "help" ? "backdrop:backdrop-blur-[6px]" : "backdrop:backdrop-blur-[2px]",
     className,
@@ -156,7 +190,7 @@ export function dialogClasses({
 }
 export const dialogHeaderClasses = "flex-none border-b border-rule px-5 pt-4 pb-3";
 export const dialogSubtitleClasses = "mt-0 mb-1 text-caption text-graphite";
-export const dialogTitleClasses = "m-0 font-sans text-[22px] font-semibold";
+export const dialogTitleClasses = "m-0 font-sans text-step1 font-semibold";
 export const dialogBodyClasses =
   "grid min-h-0 flex-1 auto-rows-max content-start gap-4 overflow-auto px-5 py-4";
 export const dialogBodyHeadingClasses = "mt-0 -mb-2 text-label";

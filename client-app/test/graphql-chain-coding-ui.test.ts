@@ -88,6 +88,7 @@ test("a GraphQL handoff opens the ordinary composer with no checks or submission
   const coding = ui.within(await ui.screen.findByRole("region", { name: "Coding tasks" }));
   const prompt = await coding.findByRole("textbox", { name: "Coding request" }) as HTMLTextAreaElement;
   await ui.waitFor(() => assert.equal(prompt.value, "Generate and check GraphQL documents in the saved project."));
+  await ui.waitFor(() => assert.equal(dom.window.document.activeElement, prompt));
   const start = coding.getByRole("button", { name: "Start coding task" });
   await ui.waitFor(() => assert.equal(start.hasAttribute("disabled"), false));
   assert.equal(tray.getByRole("tab", { name: "Coding" }).getAttribute("aria-selected"), "true");
@@ -121,8 +122,13 @@ test("the first lazy hand-off only prefills Coding and preserves an existing dra
   ui.fireEvent.change(prompt, { target: { value: "Keep this unsent source request" } });
   prepare("second", "Another propagation request");
   assert.equal(prompt.value, "Keep this unsent source request");
+  const suggestion = await ui.screen.findByRole("button", { name: "Use suggested prompt" });
+  await ui.waitFor(() => assert.equal(dom.window.document.activeElement, suggestion));
+  prompt.focus();
+  ui.fireEvent.change(prompt, { target: { value: "Finish editing my unsent request" } });
+  assert.equal(dom.window.document.activeElement, prompt);
   ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Keep current draft" }));
-  assert.equal(prompt.value, "Keep this unsent source request");
+  assert.equal(prompt.value, "Finish editing my unsent request");
   prepare("third", "Use this propagation request");
   ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Use suggested prompt" }));
   assert.equal(prompt.value, "Use this propagation request");

@@ -19,7 +19,7 @@ import { EditDialog } from "./EditDialog";
 import { Inspector } from "./Inspector";
 import { UnsavedChangesDialog } from "./DraftControls";
 import { SourceRecoveryPanel } from "./SourceRecovery";
-import { navigationItemClasses, NavigationStrip } from "./NavigationStrip";
+import { navigationItemClasses, NavigationStrip, workspaceDestinations } from "./NavigationStrip";
 import { AppNameMenu } from "./AppName";
 import { SourceEnvironment } from "./SourceContext";
 import { GlobalActivity } from "./GlobalActivity";
@@ -64,7 +64,7 @@ function Drawer(props: {
       id={HEALTH_PANEL_ID}
       hidden={!open}
       data-ui="drawer"
-      className="fixed top-[calc(var(--bar)+12px)] right-4 z-20 flex max-h-[max(240px,calc(100dvh-var(--bar)-var(--activity-bar-height,40px)-var(--activity-drawer-visible,0px)-25px))] w-[min(620px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-rule-strong bg-sheet text-body leading-[1.5] shadow-[0_18px_50px_-24px_light-dark(#233c604f,color-mix(in_srgb,var(--ink)_60%,transparent))] transition-[opacity,translate,display] transition-discrete duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] starting:-translate-y-1 starting:opacity-0 motion-reduce:transition-none [&[hidden]]:-translate-y-1 [&[hidden]]:opacity-0 vp-700:top-3 vp-700:max-h-[calc(100dvh-24px)]"
+      className="fixed top-[calc(var(--bar)+12px)] right-4 z-20 flex max-h-[max(240px,calc(100dvh-var(--bar)-var(--activity-bar-height,40px)-var(--activity-drawer-visible,0px)-25px))] w-[min(620px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-rule-strong bg-sheet text-body leading-[1.5] shadow-[0_18px_50px_-24px_light-dark(#1118274f,color-mix(in_srgb,var(--ink)_60%,transparent))] transition-[opacity,translate,display] transition-discrete duration-160 ease-[cubic-bezier(0.22,1,0.36,1)] starting:-translate-y-1 starting:opacity-0 motion-reduce:transition-none [&[hidden]]:-translate-y-1 [&[hidden]]:opacity-0 vp-700:top-3 vp-700:max-h-[calc(100dvh-24px)]"
       aria-labelledby={id}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -75,7 +75,7 @@ function Drawer(props: {
       }}
     >
       <header className="flex flex-none items-center justify-between border-b border-rule px-5 py-3">
-        <h2 id={id} className="m-0 font-sans text-[16px] text-balance">
+        <h2 id={id} className="m-0 font-sans text-step1 text-balance">
           {props.title}
         </h2>
         <button
@@ -133,7 +133,7 @@ function CommandOutput(props: {
               </span>
             </p>
           ) : null}
-          <pre className="m-0 font-mono text-[0.78rem] whitespace-pre-wrap wrap-anywhere">
+          <pre className="m-0 font-mono text-code whitespace-pre-wrap wrap-anywhere">
             {result.output}
           </pre>
         </>
@@ -305,59 +305,22 @@ export function Shell(props: {
           >
             Map
           </Link>
-          {applicationOn ? <>
-          <Link
-            to="/database/schema"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-            aria-current={databasePage ? "page" : undefined}
-          >
-            Database
-          </Link>
-          <Link
-            to="/deploy"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-          >
-            Deploy
-          </Link>
-          <Link
-            to="/graphql/schema"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-            aria-current={pathname.startsWith("/graphql/") ? "page" : undefined}
-          >
-            GraphQL
-          </Link>
-          <Link
-            to="/cognito/user-pools"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-            aria-current={pathname.startsWith("/cognito/") ? "page" : undefined}
-          >
-            Cognito
-          </Link>
-          <Link
-            to="/domains"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-          >
-            Domains
-          </Link>
-          <Link
-            to="/websockets"
-            search={{}}
-            className={navigationItemClasses}
-            activeOptions={{ includeSearch: false }}
-          >
-            WebSockets
-          </Link>
-          </> : null}
+          {applicationOn ? workspaceDestinations.map((destination) => {
+            const section = "section" in destination ? destination.section : undefined;
+            const sectionActive = section && (pathname === section || pathname.startsWith(`${section}/`));
+            return (
+              <Link
+                key={destination.to}
+                to={destination.to}
+                search={{}}
+                className={navigationItemClasses}
+                activeOptions={{ includeSearch: false }}
+                aria-current={sectionActive ? "page" : undefined}
+              >
+                {destination.name}
+              </Link>
+            );
+          }) : null}
           <PluginNavigation />
         </NavigationStrip>
         <HealthStatus
@@ -394,14 +357,15 @@ export function Shell(props: {
         <main
           data-ui="canvas"
           data-stale={studio.model.stale || undefined}
-          tabIndex={0}
+          tabIndex={-1}
+          aria-label="Workspace"
           className="relative min-h-0 overflow-auto"
         >
           {props.children}
         </main>
         {showInspector ? <Inspector /> : null}
       </div>
-      <GlobalActivity />
+      <GlobalActivity applicationName={snapshot.application?.name} />
       {studio.draftState.reviewOpen ? <EditDialog review={studio.draftState.review} /> : null}
       <UnsavedChangesDialog />
       <Drawer open={drawerOpen} view={drawerView} title={drawerTitle} returnFocus={healthStatus} onClose={closeDrawer}>

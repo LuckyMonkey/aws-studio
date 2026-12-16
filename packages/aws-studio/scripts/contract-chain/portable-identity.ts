@@ -34,6 +34,7 @@ export const CONTRACT_PROOF_POLICY_ID = "contract-chain/offline-v1";
 export const CONTRACT_PROOF_POLICY_FILES = [
   "scripts/contract-chain/cli.ts",
   "scripts/contract-chain/access-modules.ts",
+  "scripts/contract-chain/access-graph-binding.ts",
   "scripts/contract-chain/authored-documents.ts",
   "scripts/contract-chain/ci.ts",
   "scripts/contract-chain/ci-observation.ts",
@@ -68,6 +69,7 @@ export const CONTRACT_PROOF_POLICY_FILES = [
   "scripts/contract-chain/source-lease.ts",
   "scripts/contract-chain/verification.ts",
   "scripts/contract-chain/worker.ts",
+  "src/graphql/binding.ts",
   "scripts/source/workspace.ts",
   "scripts/source/source-gate.ts",
   "scripts/source/io.ts",

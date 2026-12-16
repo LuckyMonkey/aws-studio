@@ -15,11 +15,21 @@ export function withDeferredInvocationAvailability<T>(inspect: () => T & (T exte
   finally { deferInvocationAvailability = previous; }
 }
 import {
+  CUSTOM_RESOURCE_SOURCE_ROOT,
   EVENT_SOURCE_ROOT,
   LAMBDA_SOURCE_ROOT,
   TASK_SOURCE_ROOT,
   defaultComputeDirectory,
 } from "./conventions";
+import { validateCustomResourceProductionHooks, type CustomResourceProductionHooks } from "./custom-resources";
+export {
+  CUSTOM_RESOURCE_HOOK_FIELDS,
+  CUSTOM_RESOURCE_OPERATIONS,
+  CUSTOM_RESOURCE_OUTPUT_PREFIX,
+  type CustomResourceEvent,
+  type CustomResourceOperation,
+  type CustomResourceProductionHooks,
+} from "./custom-resources";
 import { isDeploySettingEnabled, assertDeploySetting, deployKey, deployFits, DEV_GRAPH_ROLES } from "./deploy";
 import {
   getAgentBrowserRoutes,
@@ -212,6 +222,7 @@ export type TargetRole =
   | "webSocket"
   | "webSocketAuthorizer"
   | "event"
+  | "customResource"
   | "tool"
   | "agent"
   | "service"
@@ -236,6 +247,7 @@ export type UrlPath = `/${string}`;
 export {
   COMPUTE_SOURCE_ROOT,
   COMPUTE_SOURCE_ROOTS,
+  CUSTOM_RESOURCE_SOURCE_ROOT,
   defaultComputeDirectory,
   HTTP_SOURCE_ROOT,
   WEBSOCKET_SOURCE_ROOT,
@@ -304,6 +316,13 @@ function getDefaultEventDirectory(id: string): FrameworkDirectory {
   return filed?.startsWith(`${EVENT_SOURCE_ROOT}/`)
     ? (filed as FrameworkDirectory)
     : defaultComputeDirectory("event", id);
+}
+
+function getDefaultCustomResourceDirectory(id: string): FrameworkDirectory {
+  const filed = (LAMBDA_SOURCE_DIRECTORY_BY_ID as Readonly<Record<string, string | undefined>>)[id];
+  return filed?.startsWith(`${CUSTOM_RESOURCE_SOURCE_ROOT}/`)
+    ? (filed as FrameworkDirectory)
+    : defaultComputeDirectory("customResource", id);
 }
 
 const TARGET_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -564,6 +583,15 @@ export interface EventLambdaTargetDefinition<Catalog = AnyResourceCatalog>
   readonly onFailure?: EventFailureDestination;
 }
 
+/** A Lambda invoked by the production deployment lifecycle or a local manual test. */
+export interface CustomResourceLambdaTargetDefinition<Catalog = AnyResourceCatalog>
+  extends LambdaTargetDefinition, TargetEnvironment<Catalog> {
+  readonly directory?: SuggestedLambdaDirectory;
+  readonly deploy?: DeploySetting;
+  readonly cloud?: EventCloudSettings<Catalog>;
+  readonly productionHooks?: CustomResourceProductionHooks;
+}
+
 // ---------------------------------------------------------------------------
 // Local task facilities. A service's local container is Compose's: generated
 // from its declaration and docker-compose.yml's x-framework-service, or declared
@@ -591,6 +619,7 @@ export const RESERVED_LOCAL_ENVIRONMENT_KEYS = [
   "PRIMARY_DATABASE_URL",
   "PRIMARY_DATABASE_AUTH",
   "PRIMARY_DATABASE_READ_URLS",
+  "PRIMARY_DATABASE_READER_FALLBACK",
   "PRIMARY_DATABASE_POOL_OPTIONS",
 ] as const;
 
@@ -599,14 +628,14 @@ export const RESERVED_LOCAL_ENVIRONMENT_KEYS = [
  * which never carries a password in AWS, and how to authenticate ("iam" in
  * AWS, absent locally). Read by `databaseConnection()`.
  */
-export const DATABASE_ENVIRONMENT_KEYS = ["PRIMARY_DATABASE_URL", "PRIMARY_DATABASE_AUTH", "PRIMARY_DATABASE_READ_URLS", "PRIMARY_DATABASE_POOL_OPTIONS"] as const;
+export const DATABASE_ENVIRONMENT_KEYS = ["PRIMARY_DATABASE_URL", "PRIMARY_DATABASE_AUTH", "PRIMARY_DATABASE_READ_URLS", "PRIMARY_DATABASE_READER_FALLBACK", "PRIMARY_DATABASE_POOL_OPTIONS", "PRIMARY_DATABASE_RESOURCE_ID"] as const;
 
 /**
- * The database role every workload logs in as: created on deploy with
- * `rds_iam` and no password, it owns the tables migrations create and is not a
- * superuser. The master user RDS requires is never a workload's.
+ * The migration owner and legacy shared login. The master user RDS requires
+ * is never a workload's login.
  */
 export const DATABASE_LOGIN = "app_user";
+export const DATABASE_RUNTIME_LOGIN = "app_runtime";
 
 /**
  * Compose service names the framework's own local infrastructure holds.
@@ -857,7 +886,10 @@ export interface TargetEnvironment<Catalog = AnyResourceCatalog> {
 /** Optional reader preference and direct writer access, never implicit query routing. */
 export interface DatabaseAccess {
   readonly readers?: true;
+  readonly readerFallback?: "refuse";
   readonly connection?: "application" | "direct";
+  /** Operator-only database schema migrations for a split-v1 managed writer. */
+  readonly role?: "migrator";
   readonly pool?: DatabasePoolSettings;
 }
 
@@ -1087,6 +1119,11 @@ export function getConnectsToBindings(
   return bindings.filter(
     (binding): binding is ConnectsToBinding => binding.capability === "connectsTo",
   );
+}
+
+function isDatabaseOperatorTask(target: NormalizedTarget): boolean {
+  return target.kind === "task" && (target.environment.DATABASE_REVIEW_WRITER_IDENTITY === "1"
+    || getConnectsToBindings(target.cloud.bindings).some(connection => connection.role === "migrator"));
 }
 
 export function getAgentInvocationBindings(bindings: readonly ResolvedBinding[]): readonly (InvokesAgentBinding & { readonly environment: string })[] {
@@ -1663,9 +1700,12 @@ export function resolveTargetSettings(
   if (declaration.database !== undefined) {
     const access = declaration.database === true ? {} : declaration.database;
     if (!access || typeof access !== "object" || Array.isArray(access)) throw new Error(`${origin} declares database ${JSON.stringify(declaration.database)}. It is true, a database access object, or left out.`);
-    for (const key of Object.keys(access)) if (!["readers", "connection", "pool"].includes(key)) throw new Error(`${origin} declares unknown database option "${key}".`);
+    for (const key of Object.keys(access)) if (!["readers", "readerFallback", "connection", "role", "pool"].includes(key)) throw new Error(`${origin} declares unknown database option "${key}".`);
     if (access.readers !== undefined && access.readers !== true) throw new Error(`${origin}: database.readers is true or left out.`);
+    if (access.readerFallback !== undefined && (access.readerFallback !== "refuse" || !access.readers)) throw new Error(`${origin}: database.readerFallback must be "refuse" and requires database.readers: true.`);
     if (access.connection !== undefined && !["application", "direct"].includes(access.connection)) throw new Error(`${origin}: database.connection is application or direct.`);
+    if (access.role !== undefined && access.role !== "migrator") throw new Error(`${origin}: database.role is migrator or left out.`);
+    if (access.role === "migrator" && (access.connection === "application" || access.readers)) throw new Error(`${origin}: a database migrator uses only the direct writer.`);
     const pool = resolveDatabasePool(access.pool, databasePoolDefaults);
     if (role === "workflow") {
       throw new Error(`${origin} declares database: true. A workflow has no process of its own; declare it on the target the workflow invokes.`);
@@ -1683,7 +1723,9 @@ export function resolveTargetSettings(
     bindings.push({
       capability: "connectsTo",
       ...(access.readers ? { readers: true as const } : {}),
-      ...(access.connection === "direct" ? { connection: "direct" as const } : {}),
+      ...(access.readerFallback ? { readerFallback: access.readerFallback } : {}),
+      ...(access.connection === "direct" || access.role === "migrator" ? { connection: "direct" as const } : {}),
+      ...(access.role === "migrator" ? { role: access.role } : {}),
       pool,
       resource: {
         $cdk: database.$cdk,
@@ -2231,7 +2273,7 @@ export interface WebSocketRouteDefinition {
 }
 
 /** The ways a Lambda can be invoked, and the config section for each. */
-export type LambdaSection = "http" | "webSocket" | "events" | "tools";
+export type LambdaSection = "http" | "webSocket" | "events" | "customResources" | "tools";
 
 /**
  * Defaults, cascading. A target inherits `lambda`, then its section's overrides,
@@ -2250,6 +2292,8 @@ export interface FrameworkDefaults {
   readonly webSocket?: Omit<LambdaTargetDefinition, "vpc" | "reservedConcurrentExecutions" | "provisionedConcurrentExecutions">;
   /** Overrides applied to every Lambda in the `events` section. */
   readonly events?: Omit<LambdaTargetDefinition, "vpc" | "reservedConcurrentExecutions" | "provisionedConcurrentExecutions">;
+  /** Overrides applied to every Lambda in the `customResources` section. */
+  readonly customResources?: Omit<LambdaTargetDefinition, "vpc" | "reservedConcurrentExecutions" | "provisionedConcurrentExecutions">;
   /** Overrides applied to every Lambda in the `tools` section. */
   readonly tools?: Omit<ToolLambdaTargetDefinition, "vpc" | "reservedConcurrentExecutions" | "provisionedConcurrentExecutions">;
 }
@@ -2287,6 +2331,11 @@ export type FrameworkWebSocket<Catalog = AnyResourceCatalog> = Readonly<
 /** Complete event Lambda inventory, keyed by stable target id. */
 export type FrameworkEvents<Catalog = AnyResourceCatalog> = Readonly<
   Record<string, EventLambdaTargetDefinition<Catalog>>
+>;
+
+/** Deployment lifecycle Lambda inventory, keyed by stable target id. */
+export type FrameworkCustomResources<Catalog = AnyResourceCatalog> = Readonly<
+  Record<string, CustomResourceLambdaTargetDefinition<Catalog>>
 >;
 
 /** Container services, keyed by the public path they are mounted at. */
@@ -2332,6 +2381,8 @@ export interface FrameworkConfig {
   readonly webSocket: Readonly<Record<string, WebSocketLambdaTargetDefinition>>;
   /** Lambdas AWS invokes directly, keyed by stable target id. */
   readonly events: Readonly<Record<string, EventLambdaTargetDefinition>>;
+  /** Custom Resource Lambdas, keyed by stable target id. */
+  readonly customResources?: FrameworkCustomResources;
   /** Container services, keyed by the public path they are mounted at. */
   readonly services: Readonly<Record<string, ServiceTargetDefinition>>;
   /**
@@ -2459,6 +2510,7 @@ export interface FrameworkConfigInput {
     Readonly<Record<string, WebSocketLambdaTargetDefinition>>
   >;
   readonly events: SectionInput<Readonly<Record<string, EventLambdaTargetDefinition>>>;
+  readonly customResources?: SectionInput<FrameworkCustomResources>;
   readonly services: SectionInput<Readonly<Record<string, ServiceTargetDefinition>>>;
   readonly tasks?: SectionInput<Readonly<Record<string, TaskTargetDefinition>>>;
   readonly workflows?: SectionInput<Readonly<Record<string, WorkflowDefinition>>>;
@@ -2500,6 +2552,7 @@ type FlattenedConfig<Input> = {
     | "http"
     | "webSocket"
     | "events"
+    | "customResources"
     | "services"
     | "tasks"
     | "workflows"
@@ -2593,6 +2646,7 @@ export function defineFrameworkConfig<const Input extends FrameworkConfigInput>(
     http: mergeSection("http", input.http),
     webSocket: mergeSection("webSocket", input.webSocket),
     events: mergeSection("events", input.events),
+    ...(input.customResources === undefined ? {} : { customResources: mergeSection("customResources", input.customResources) }),
     services: mergeSection("services", input.services),
     tasks: mergeSection("tasks", input.tasks ?? {}),
     workflows: mergeSection("workflows", input.workflows ?? {}),
@@ -2849,6 +2903,7 @@ export interface NormalizedTargetBase extends ResolvedTargetSettings {
   readonly reference: TargetReference;
   readonly role: TargetRole;
   readonly section?: LambdaSection;
+  readonly productionHooks?: CustomResourceProductionHooks;
   readonly deploy: DeploySetting;
   /**
    * The `cloud` section with defaults folded in. Never undefined: a target that
@@ -3187,7 +3242,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
   if ("managedBy" in config.defaults) throw new Error("defaults.managedBy is not supported. Declare managedBy on each workload or resource; ownership is never inherited from workload defaults.");
   if ("vpc" in config.defaults) throw new Error("defaults.vpc is not supported. Import a VPC explicitly on each workload; VPC references cannot be inherited.");
   const networks = networkRegistry(config);
-  for (const group of ["lambda", "container", "http", "webSocket", "events", "tools"] as const) {
+  for (const group of ["lambda", "container", "http", "webSocket", "events", "customResources", "tools"] as const) {
     const defaults = config.defaults[group];
     if (defaults && "tags" in defaults) throw new Error(`defaults.${group}.tags is not supported. Declare tags on each workload; only catalog stack members inherit their stack tags.`);
     if (defaults && "managedBy" in defaults) throw new Error(`defaults.${group}.managedBy is not supported. Declare managedBy on each workload; ownership is never inherited from defaults.`);
@@ -3240,6 +3295,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       readonly agentDefinition?: AgentTargetDefinition;
       readonly workflow?: NormalizedWorkflow;
       readonly deploy?: DeploySetting;
+      readonly productionHooks?: CustomResourceProductionHooks;
     } = {},
   ): MutableTarget => {
     // A workflow is authored entirely in the config, so it has no directory to
@@ -3384,6 +3440,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       ...(directory === undefined ? {} : { directory }),
       role,
       ...(section ? { section } : {}),
+      ...(extra.productionHooks === undefined ? {} : { productionHooks: extra.productionHooks }),
       deploy,
       ...settings,
       ...(selectedVpc ? { vpc: selectedVpc } : {}),
@@ -3538,6 +3595,24 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       definition,
       undefined,
       origin,
+    );
+  }
+
+  for (const [id, definition] of Object.entries(config.customResources ?? {})) {
+    const origin = `customResources["${id}"]`;
+    if ("id" in definition) throw new Error(`${origin} declares "id". The object key is already this target's id.`);
+    for (const field of ["localReplay", "triggers", "onFailure"] as const) {
+      if (field in definition) throw new Error(`${origin}.${field} is only supported by event Lambdas.`);
+    }
+    claim(
+      "lambda",
+      { directory: definition.directory ?? getDefaultCustomResourceDirectory(id), id },
+      "customResource",
+      "customResources",
+      definition,
+      undefined,
+      origin,
+      { productionHooks: validateCustomResourceProductionHooks(definition.productionHooks, origin) },
     );
   }
 
@@ -4014,6 +4089,7 @@ function assertNetworkEdges(
   const describe = (target: MutableTarget): string => target.origins[0] ?? target.reference;
   const lambdaSpec = (target: MutableTarget) =>
     resolveLambdaTargetDefinition(config, target.id, target.directory as FrameworkDirectory, target.definition, target.section);
+  const splitDatabase = isFrameworkDatabase(config.database) && config.database.rolePolicy === "split-v1";
 
   /** Why a Lambda cannot run in the VPC, or undefined when it can. */
   const outsideTheNetwork = (target: MutableTarget): string | undefined => {
@@ -4024,7 +4100,16 @@ function assertNetworkEdges(
   };
 
   for (const target of targets.values()) {
-    const database = getConnectsToBindings(target.cloud.bindings).length > 0;
+    const [databaseBinding] = getConnectsToBindings(target.cloud.bindings);
+    const database = databaseBinding !== undefined;
+    if (databaseBinding?.role === "migrator") {
+      if (!splitDatabase) throw new Error(`${describe(target)} declares a database migrator without a split-v1 managed database.`);
+      if (target.kind !== "task" || target.deploy !== "cloud-only") throw new Error(`${describe(target)} can use database.role "migrator" only as a cloud-only operator task.`);
+    }
+    if (target.kind === "task" && target.environment.DATABASE_REVIEW_WRITER_IDENTITY === "1") {
+      if (databaseBinding?.connection !== "direct" || target.deploy !== "cloud-only") throw new Error(`${describe(target)} declares reviewed database operations and needs a direct writer and cloud-only deployment.`);
+      if (splitDatabase && databaseBinding.role !== "migrator") throw new Error(`${describe(target)} declares reviewed database operations and needs database.role "migrator" under split-v1.`);
+    }
     const subnet = target.kind === "lambda" ? lambdaSpec(target).subnet : "none";
     const networked = target.kind === "service" || target.kind === "task" || database || subnet !== "none";
     if (!networked) {
@@ -4200,6 +4285,7 @@ function assertInvocationEdges(
         `${describe(caller)} ${where} names "${reference}", which is not declared. Declared ${kind} ids: ${available.length > 0 ? available.join(", ") : "none"}.`,
       );
     }
+    if (isDatabaseOperatorTask(destination)) throw new Error(`${describe(caller)} ${where} names a database migrator. Launch operator tasks through the reviewed migration workflow.`);
     for (const scope of deferInvocationAvailability && runtimeBinding ? [] : ["cloud", "local"] as const) {
       const callerEnabled = isDeploySettingEnabled(caller.deploy, scope, "unconditioned");
       const destinationEnabled = isDeploySettingEnabled(destination.deploy, scope, "unconditioned");
@@ -4371,7 +4457,7 @@ export function resolveLambdaTarget(
   const target = normalize(config).targets.get(`lambda:${id}`);
   if (!target || target.kind !== "lambda") {
     throw new Error(
-      `Lambda target "${id}" is not declared under http, webSocket, events or tools in the framework config.`,
+      `Lambda target "${id}" is not declared under http, webSocket, events, customResources or tools in the framework config.`,
     );
   }
   return resolveLambdaTargetDefinition(
@@ -4923,7 +5009,7 @@ export function validateFrameworkConfig(config: FrameworkConfig): void {
   }
   rejectObsoleteField(defaults, "vpc", "defaults.lambda", VPC_RETIRED);
   assertLambdaSubnet(defaults.subnet, "defaults.lambda.subnet is");
-  for (const section of ["http", "webSocket", "events", "tools"] as const) {
+  for (const section of ["http", "webSocket", "events", "customResources", "tools"] as const) {
     const sectionDefaults = config.defaults[section];
     if (!sectionDefaults) continue;
     rejectObsoleteField(sectionDefaults, "vpc", `defaults.${section}`, VPC_RETIRED);

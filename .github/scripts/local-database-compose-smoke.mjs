@@ -5,6 +5,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, r
 import os from "node:os";
 import path from "node:path";
 import { findProjectToolchain, projectToolchainEnv } from "../../packages/aws-studio/cli/project-node.mjs";
+import { composeProjectName } from "../../packages/aws-studio/cli/compose-project-ownership.mjs";
 import { preparedTestProject, prepareTestProject } from "../../scripts/prepare-test-project.mjs";
 import { platformRoot, publicStarterPath } from "../../scripts/test-project-source.mjs";
 
@@ -139,6 +140,13 @@ if (cleanupOnly) {
   try {
     const source = await prepareTestProject();
     copySmokeSource(source);
+    // Named apps take precedence over COMPOSE_PROJECT_NAME. Give only the
+    // disposable copy this run's name so startup, probes and cleanup agree.
+    const settings = path.join(root, "cdk-app", "cdk.json");
+    const app = JSON.parse(readFileSync(settings, "utf8"));
+    app.context["framework:app"] = project;
+    writeFileSync(settings, JSON.stringify(app, null, 2) + "\n");
+    assert.equal(composeProjectName(root, env), project);
     run(runtime.node, [runtime.npm, "ci", "--offline", "--no-audit", "--no-fund"], { inherited: true, timeout: 10 * 60_000 });
     preparedTestProject(source);
     const existing = run("docker", ["ps", "--all", "--quiet", "--filter", `label=com.docker.compose.project=${project}`]);
@@ -154,7 +162,7 @@ if (cleanupOnly) {
     assert.equal(readiness(sourceProof), null);
     const fixtureContract = path.join(sourceProof, "packages/database/prisma/contract.prisma");
     writeFileSync(fixtureContract, `${readFileSync(fixtureContract, "utf8")}\n// Simulated pulled database source; the actual checkout stays unchanged.\n`);
-    assert.match(readiness(sourceProof), /source, migration history or dependencies changed/);
+    assert.match(readiness(sourceProof), /^packages\/database\/prisma\/contract\.prisma changed after local storage was verified\./);
     console.log(JSON.stringify({ composeDatabaseSmoke: { project, changedCheckoutInputs: "blocked" } }));
 
     // A restart invalidates an exited verifier even when the volume is retained.

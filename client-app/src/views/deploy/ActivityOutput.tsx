@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import { ArrowDown, ChevronRight, Search, Sparkles } from "lucide-react";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JobLogLine, JobView } from "../../../shared/operations";
@@ -85,7 +86,7 @@ const LogChunk = memo(function LogChunk({ rows, root, query, target, onFold }: C
   return <span className={CHUNK}>
     {rows.map(row => row.kind === "line"
       ? <LogLine key={row.line.seq} line={row.line} root={root} query={query} target={target === row.line.seq} />
-      : <button key={`fold-${row.id}`} type="button" aria-expanded={row.open} className="flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent py-0 pr-4 pl-[7ch] text-left font-mono text-[0.76rem] leading-[1.5] text-graphite hover:bg-wash hover:text-ink"
+      : <button key={`fold-${row.id}`} type="button" aria-expanded={row.open} className="flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent py-0 pr-4 pl-[7ch] text-left font-mono text-code leading-[1.5] text-graphite hover:bg-wash hover:text-ink"
           onClick={() => onFold(row.id)}>
           <ChevronRight size={12} aria-hidden className={row.open ? "rotate-90" : undefined} />{row.label}
         </button>)}
@@ -168,7 +169,7 @@ export const ActivityOutput = memo(function ActivityOutput({ job, active, reposi
       <p role={job.status === "failed" ? undefined : "status"} className={cx("m-0 min-w-50 flex-1", job.status === "failed" && error ? "font-mono text-caption" : "text-caption")}>{message}</p>
       <span className="flex flex-none items-center gap-2">
         {error ? <Button type="button" variant="quiet" size="compact" onClick={() => update({ query: "", problemsOnly: false, target: error.seq, jumps: view.jumps + 1 })}>Line {error.seq}</Button> : null}
-        {onAskAgent ? <Button type="button" variant="quiet" size="compact" onClick={() => onAskAgent(askAgentPrompt(job, lines, error))}><Sparkles size={13} aria-hidden /> Ask in Conversation</Button> : null}
+        {onAskAgent ? <Button type="button" variant="quiet" size="compact" onClick={() => onAskAgent(askAgentPrompt(job, lines, error))}><Sparkles size={iconSize.label} aria-hidden /> Ask in Conversation</Button> : null}
       </span>
     </Notice> : null}
     {replay.problem ? <div role="alert" className="flex flex-none items-center justify-between gap-3 px-4 pb-2 text-caption">
@@ -177,7 +178,7 @@ export const ActivityOutput = memo(function ActivityOutput({ job, active, reposi
     </div> : null}
     <div className="flex flex-none flex-wrap items-center gap-1 border-t border-rule bg-paper py-0.5 pr-2 pl-4">
       <label className="flex min-w-30 flex-1 items-center gap-2 text-quiet">
-        <Search size={13} aria-hidden className="flex-none" />
+        <Search size={iconSize.label} aria-hidden className="flex-none" />
         <input id={FILTER_ID} type="search" aria-label="Filter log" placeholder="Filter log" value={view.query} autoComplete="off" spellCheck={false}
           onChange={event => update({ query: event.target.value, target: undefined })}
           onKeyDown={event => { if (event.key === "Escape" && view.query) { event.stopPropagation(); update({ query: "" }); } }}
@@ -191,7 +192,7 @@ export const ActivityOutput = memo(function ActivityOutput({ job, active, reposi
     {/* Stacked on a narrow screen the panel scrolls, so a long failure cannot squeeze out the log. */}
     <div className="relative flex min-h-0 flex-1 flex-col vp-900:h-75 vp-900:flex-none">
       <pre ref={log} role="log" aria-live="off" aria-label="Log" tabIndex={0} data-times={preferences.times} data-wrap={preferences.wrap}
-        className={cx("group m-0 min-h-0 flex-1 overflow-auto bg-paper py-2 font-mono text-[0.76rem] leading-[1.5]", preferences.wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre")}
+        className={cx("group m-0 min-h-0 flex-1 overflow-auto bg-paper py-2 font-mono text-code leading-[1.5]", preferences.wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre")}
         onScroll={event => {
           const element = event.currentTarget;
           const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
@@ -206,7 +207,7 @@ export const ActivityOutput = memo(function ActivityOutput({ job, active, reposi
         })}
         {lines.length && !rows.length ? <span className="block pl-[7ch] text-graphite">No lines match.</span> : null}
       </pre>
-      {below ? <Button type="button" size="compact" className="absolute right-4 bottom-2" onClick={latest}><ArrowDown size={13} aria-hidden /> Latest</Button> : null}
+      {below ? <Button type="button" size="compact" className="absolute right-4 bottom-2" onClick={latest}><ArrowDown size={iconSize.label} aria-hidden /> Latest</Button> : null}
     </div>
   </>;
 });

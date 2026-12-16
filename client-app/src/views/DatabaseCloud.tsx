@@ -374,6 +374,12 @@ export function DatabaseCloud({
             </code>{" "}
             · reviewed database protocol v1
           </p>
+          {identity.writer ? (
+            <p className={dialogTextClasses}>
+              RDS writer <code className={workbenchCodeClasses}>{identity.writer.resourceId}</code>
+              {" · "}Database <code className={workbenchCodeClasses}>{identity.writer.databaseName}</code>
+            </p>
+          ) : null}
           {placement ? (
             <section
               data-ui="workbench-card"

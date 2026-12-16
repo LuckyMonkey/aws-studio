@@ -7,6 +7,7 @@ import {
   getLambdaTargetIds,
   assertPrivateDnsLocalExecution,
   getFrameworkTargets,
+  getLocalTargets,
   normalizeFrameworkConfig,
   parseTargetReference,
   resolveLambdaTarget,
@@ -33,6 +34,8 @@ import {
   loadToolManifest,
 } from "aws-studio/local";
 import { registerAgentRoutes } from "./agent-routes";
+import { registerCustomResourceRoutes } from "./custom-resource-routes";
+import { registerWorkflowRun } from "./workflow-run";
 import { LocalAgentSupervisor } from "./agents";
 import { docker, dockerWithEnvironment, containerEnvironment, dockerBuild, composeIdentity, followContainerLogs, cancelDockerBuilds, buildsInFlight } from "./docker";
 import { LocalImageJanitor } from "./images";
@@ -52,6 +55,7 @@ const runtimeConfig: FrameworkConfig = framework;
 // AgentCore tools run cold, one process per call, so a tool edited between two
 // calls in one conversation runs as edited on the second.
 const toolExecutor = new LocalLambdaExecutor({ config: framework, repositoryRoot, pool: null });
+const customResourceExecutor = new LocalLambdaExecutor({ config: framework, repositoryRoot, pool: null });
 const runnerLabel = "com.matts-aws-framework.local-lambda=true";
 const buildPromises = new Map<string, Promise<string>>();
 
@@ -467,6 +471,12 @@ registerAgentRoutes(app, {
   tools: toolExecutor,
   loadTools: () => loadToolManifest(framework, repositoryRoot),
 });
+registerCustomResourceRoutes(app, {
+  targets: () => getLocalTargets(framework, ["customResource"], localDeployInputs(repositoryRoot))
+    .map(target => target.reference as LambdaTarget),
+  invoke: (target, event) => customResourceExecutor.invoke(target, event),
+  closing: () => closing,
+});
 
 app.post("/invoke", async (request, response) => {
   if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) {
@@ -557,6 +567,11 @@ app.post("/tasks/:runId/stop", async (request, response) => {
 // ---------------------------------------------------------------------------
 // Workflows: the authored graph, run by the local interpreter
 // ---------------------------------------------------------------------------
+
+registerWorkflowRun(app, {
+  start: (id, input) => workflowEngine.start(id, input),
+  rejected: (body, error) => observeRejectedSubmission("workflow", body, error),
+});
 
 app.post("/workflows", (request, response) => {
   let submission;
@@ -665,7 +680,7 @@ function shutdown(): Promise<void> {
   server?.close();
   for (const controller of lambdaControllers) controller.abort(new Error("Local runner is shutting down."));
   shutdownPromise = (async () => {
-    await Promise.all([agentSupervisor.close(), toolExecutor.close(), workflowEngine?.shutdown(), taskSupervisor?.shutdown()]);
+    await Promise.all([agentSupervisor.close(), toolExecutor.close(), customResourceExecutor.close(), workflowEngine?.shutdown(), taskSupervisor?.shutdown()]);
     await Promise.allSettled([...lambdaInvocations]);
     if (projectName) await cleanupStaleContainers();
     await developmentLogCollector?.close();

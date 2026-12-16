@@ -1,4 +1,4 @@
-import { IncompatibleProjectError, resolveStudioProject, resolveStudioProjectRoot } from "./project";
+import { checkProjectJournal, IncompatibleProjectError, NoProjectError, resolveStudioProject, resolveStudioProjectRoot } from "./project";
 import { describeStudioRelease } from "./project-release";
 import { assertWindowsUserContext } from "aws-studio/cli/windows-security";
 import { prepareProjectRuntime } from "./project-runtime";
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   assertWindowsUserContext();
   let args = process.argv.slice(2);
   if (args.includes("--help")) {
-    process.stdout.write("Usage: studio --project <directory> [--print]\n       studio --create-project <directory> [--name <project-name>] [--print]\n       studio --project <directory> --recover-upgrade [--status | --keep-current <id> <fingerprint>]\n");
+    process.stdout.write("Usage: studio (interactive starter picker)\n       studio --project <directory> [--print]\n       studio --create-project <directory> [--name <project-name>] [--print]\n       studio --project <directory> --recover-upgrade [--status | --keep-current <id> <fingerprint>]\n");
     return;
   }
   if (args.includes("--recover-upgrade")) {
@@ -34,6 +34,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${result}\n`);
     return;
   }
+  const explicit = args.includes("--project");
   if (args.includes("--create-project")) {
     const index = args.indexOf("--create-project");
     const target = args[index + 1];
@@ -46,7 +47,27 @@ async function main(): Promise<void> {
     process.stderr.write(`Created project: ${created}\n`);
     args = [...args.filter((_value, position) => position !== index && position !== index + 1 && (nameIndex < 0 || position !== nameIndex && position !== nameIndex + 1)), "--project", created];
   }
-  const { root: repositoryRoot } = resolveStudioProject({ args, env: process.env, cwd: process.cwd() });
+  const request = { args, env: process.env, cwd: process.cwd() };
+  if (explicit) {
+    const root = resolveStudioProjectRoot(request);
+    const { installIfMissing } = await import("./project-install");
+    await installIfMissing(root, () => checkProjectJournal(root));
+  } else if (!args.includes("--project") && !process.env.STUDIO_PROJECT) {
+    try { resolveStudioProjectRoot(request); }
+    catch (error) {
+      if (!(error instanceof NoProjectError)) throw error;
+      if (!process.stdin.isTTY || !process.stderr.isTTY || args.includes("--print") || args.some((arg, i) =>
+        arg !== "--port" && args[i - 1] !== "--port")) {
+        throw new IncompatibleProjectError("Run npm run studio in a terminal to choose a starter, or pass --project <directory> or --create-project <directory>.");
+      }
+      const { pickStarter } = await import("./starter-picker");
+      const created = await pickStarter();
+      if (!created) return;
+      process.stderr.write("Created project: " + created + "\n");
+      args.push("--project", created);
+    }
+  }
+  const { root: repositoryRoot } = resolveStudioProject(request);
   const runtime = await prepareProjectRuntime(repositoryRoot);
   process.stderr.write(`Studio runtime: Node ${process.versions.node} (${process.execPath}); project runtime: Node ${runtime.version} (${runtime.node}), npm ${runtime.npmVersion} (${runtime.npm})\n`);
   // The bundled CLI belongs to this installation, so neither the project nor the working directory locates it.

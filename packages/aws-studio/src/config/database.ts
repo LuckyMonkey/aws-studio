@@ -33,6 +33,29 @@ export interface DatabaseSettings {
 /** Omitted settings retain the framework's established infrastructure defaults. */
 export type DatabaseSettingsInput = Partial<DatabaseSettings>;
 
+/** Review these settings explicitly for each new production target; historical defaults remain unchanged. */
+export const DATABASE_PRODUCTION_SETTINGS_V1 = Object.freeze({
+  engineVersion: "16",
+  instanceClass: "db.m7g.large",
+  storageType: "gp3",
+  allocatedStorage: 100,
+  maxAllocatedStorage: 500,
+  multiAz: true,
+  backupRetentionDays: 14,
+  applyImmediately: false,
+  logExports: Object.freeze(["postgresql", "upgrade", "iam-db-auth-error"]),
+  logRetentionDays: 30,
+} satisfies DatabaseSettingsInput);
+
+export interface DatabaseMonitoringPolicy {
+  /** Existing standard SNS topic in the deployment account and region. */
+  readonly alarmTopicArn: string;
+  readonly lowStorageGiB?: number;
+  readonly lowMemoryMiB?: number;
+  readonly maxConnections?: number;
+  readonly replicaLagSeconds?: number;
+}
+
 /** Public inputs supplying production settings at synthesis. Literal settings are their fallback. */
 export type DatabaseSettingInputs = Partial<Record<keyof DatabaseSettings, ResourceReference<"string">>>;
 
@@ -46,6 +69,8 @@ export interface DatabaseSettingSource {
 
 export interface DatabaseSettingsInspection {
   readonly sources: Readonly<Partial<Record<keyof DatabaseSettings, DatabaseSettingSource>>>;
+  /** Resolved settings whose values do not come from deployment inputs or CDK context. */
+  readonly values?: Readonly<Partial<DatabaseSettings>>;
   readonly issue?: { readonly settings: readonly (keyof DatabaseSettings)[]; readonly message: string };
 }
 
@@ -114,6 +139,7 @@ export function assertDatabaseSettingInputs(value: unknown): asserts value is Da
 }
 
 export const DATABASE_BRAND = "aws-studio/database" as const;
+export type DatabaseRolePolicy = "split-v1";
 
 /** Native references remain useful for framework integrations and test fixtures. */
 export interface DatabaseReference {
@@ -132,6 +158,8 @@ export interface DatabaseDeclaration extends Omit<DatabaseReference, "resource">
   readonly subnet?: "private" | "isolated";
   readonly engine?: "postgres";
   readonly databaseName?: string;
+  readonly rolePolicy?: DatabaseRolePolicy;
+  readonly monitoring?: DatabaseMonitoringPolicy;
   readonly settings?: DatabaseSettingsInput;
   readonly settingsInputs?: DatabaseSettingInputs;
 }
@@ -144,6 +172,8 @@ export interface FrameworkDatabase extends DatabaseReference {
   readonly subnet: "private" | "isolated";
   readonly engine: "postgres";
   readonly databaseName: string;
+  readonly rolePolicy?: DatabaseRolePolicy;
+  readonly monitoring?: Readonly<DatabaseMonitoringPolicy>;
   readonly settings: Readonly<DatabaseSettingsInput>;
   readonly settingsInputs?: Readonly<DatabaseSettingInputs>;
 }
@@ -178,10 +208,27 @@ export function databaseSettingsProblem(error: unknown): string {
 export function defineDatabase(declaration: DatabaseDeclaration): FrameworkDatabase {
   if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) throw new Error("defineDatabase takes a literal database declaration.");
   for (const key of Object.keys(declaration)) {
-    if (!["tags", "managedBy", "id", "resource", "vpc", "subnet", "engine", "databaseName", "settings", "settingsInputs"].includes(key)) throw new Error(`Database declares unknown field "${key}". Put infrastructure options inside settings.`);
+    if (!["tags", "managedBy", "id", "resource", "vpc", "subnet", "engine", "databaseName", "rolePolicy", "monitoring", "settings", "settingsInputs"].includes(key)) throw new Error(`Database declares unknown field "${key}". Put infrastructure options inside settings.`);
   }
   if (typeof declaration.id !== "string" || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(declaration.id)) throw new Error("Database id must start with a lowercase letter and contain lowercase letters, digits, or single hyphens, such as application.");
   const provisioned = declaration.resource === undefined;
+  if (declaration.rolePolicy !== undefined && declaration.rolePolicy !== "split-v1") throw new Error('Database rolePolicy must be "split-v1" or left out.');
+  if (declaration.rolePolicy && !provisioned) throw new Error('Database rolePolicy "split-v1" requires framework-provisioned PostgreSQL. Define roles explicitly in the native database stack.');
+  const monitoring = declaration.monitoring;
+  if (monitoring !== undefined) {
+    if (!provisioned) throw new Error("Database monitoring requires framework-provisioned PostgreSQL. Define alarms in the native database stack.");
+    if (!monitoring || typeof monitoring !== "object" || Array.isArray(monitoring)
+      || typeof monitoring.alarmTopicArn !== "string" || !/^arn:(?:aws|aws-us-gov|aws-cn):sns:[a-z][a-z0-9-]*:\d{12}:[A-Za-z0-9_-]{1,256}$/.test(monitoring.alarmTopicArn)) {
+      throw new Error("Database monitoring needs the ARN of an existing standard SNS alarm topic.");
+    }
+    for (const [key, value] of Object.entries(monitoring)) {
+      if (key === "alarmTopicArn") continue;
+      if (!["lowStorageGiB", "lowMemoryMiB", "maxConnections", "replicaLagSeconds"].includes(key)
+        || value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)) {
+        throw new Error(`Invalid database monitoring setting "${key}". Use a supported positive whole-number threshold.`);
+      }
+    }
+  }
   const resource = provisioned ? applicationDatabaseGroup(declaration.tags).database : declaration.resource;
   assertDatabaseReference({ resource, vpc: declaration.vpc });
   validateRdsTags(mergeTags(`Database "${declaration.id}"`, resource.effectiveTags ?? resource.tags, declaration.tags), `Database "${declaration.id}"`);
@@ -193,7 +240,10 @@ export function defineDatabase(declaration: DatabaseDeclaration): FrameworkDatab
   if (typeof databaseName !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,62}$/.test(databaseName)) throw new Error(`Database "${declaration.id}" databaseName must start with a letter and contain up to 63 letters, digits, or underscores.`);
   const settings = declaration.settings ?? {};
   assertDatabaseSettingInputs(declaration.settingsInputs);
-  try { resolveDatabaseSettings({ getContext: () => undefined, env: {}, defaults: settings }); }
+  try {
+    const resolved = resolveDatabaseSettings({ getContext: () => undefined, env: {}, defaults: settings });
+    if (declaration.rolePolicy && Number(resolved.engineVersion.split(".")[0]) < 16) throw new Error('Database rolePolicy "split-v1" requires PostgreSQL 16 or newer.');
+  }
   catch (error) {
     throw new Error(`Database "${declaration.id}": ${databaseSettingsProblem(error)}`);
   }
@@ -203,6 +253,8 @@ export function defineDatabase(declaration: DatabaseDeclaration): FrameworkDatab
     $database: DATABASE_BRAND, id: declaration.id, resource, vpc: declaration.vpc,
     provisioning: provisioned ? "framework" : "native",
     subnet, engine, databaseName,
+    ...(declaration.rolePolicy === undefined ? {} : { rolePolicy: declaration.rolePolicy }),
+    ...(monitoring === undefined ? {} : { monitoring: Object.freeze({ ...monitoring }) }),
     settings: Object.freeze({ ...settings, ...(settings.logExports === undefined ? {} : { logExports: Object.freeze([...settings.logExports]) }) }),
     settingsInputs: Object.freeze({ ...declaration.settingsInputs }),
   });
@@ -226,10 +278,21 @@ export function resolveDatabaseSettings(options: DatabaseSettingsSources): Datab
   return resolveSettings(options, {});
 }
 
-/** Run the synthesis rules without returning any supplied values. */
+/** Run the synthesis rules and disclose only source-authored values and public defaults. */
 export function inspectDatabaseSettings(options: DatabaseSettingsSources): DatabaseSettingsInspection {
   const sources: Partial<Record<keyof DatabaseSettings, DatabaseSettingSource>> = {};
-  try { resolveSettings(options, sources); }
+  try {
+    const resolved = resolveSettings(options, sources);
+    const isPublic = (field: keyof DatabaseSettings): boolean => {
+      const source = sources[field];
+      return !!source && source.kind !== "context" && source.kind !== "override" && !source.contextKey && !source.variable;
+    };
+    const values = Object.fromEntries((Object.keys(resolved) as (keyof DatabaseSettings)[])
+      .filter(field => resolved[field] !== undefined && isPublic(field))
+      .filter(field => field !== "readReplicaInstanceClass" || sources[field]?.kind !== "default" || isPublic("instanceClass"))
+      .map(field => [field, resolved[field]]));
+    return { sources, values };
+  }
   catch (error) {
     return {
       sources,
@@ -238,7 +301,6 @@ export function inspectDatabaseSettings(options: DatabaseSettingsSources): Datab
         : { settings: [], message: "The PostgreSQL settings declaration could not be validated." },
     };
   }
-  return { sources };
 }
 
 class InvalidDatabaseSettings extends Error {
@@ -279,14 +341,19 @@ function resolveSettings({ getContext, env, defaults, inputs }: DatabaseSettings
     const inputId = input && `resource:${input.path.join(".")}`;
     if (input) {
       const result = resolveInput(input, { getContext, env });
-      if ("value" in result && result.value.trim() !== "") {
-        const variable = input.fromEnv;
+      const variable = input.fromEnv;
+      if (result.state === "missing") {
+        sources[field] = { kind: "mapping", input: inputId, ...(variable ? { variable } : {}) };
+        fail(`Database settingsInputs.${field}: ${formatResourceReference(input)} requires a value.`, key);
+      }
+      if ("value" in result && (result.state === "invalid" || result.value.trim() !== "")) {
         const mappedContextKey = variable && resourceEnvContextKey(variable);
-        const contextSupplied = mappedContextKey && text(getContext(mappedContextKey)) !== undefined;
+        const fromExternal = result.state !== "fallback" && input.authoredValue === undefined;
+        const contextSupplied = fromExternal && mappedContextKey && text(getContext(mappedContextKey)) !== undefined;
         sources[field] = {
           kind: "mapping", input: inputId,
           ...(contextSupplied ? { contextKey: mappedContextKey }
-            : variable && text(env[variable]) !== undefined ? { variable } : {}),
+            : fromExternal && variable && text(env[variable]) !== undefined ? { variable } : {}),
         };
         if (result.state === "invalid") fail(`Database settingsInputs.${field}: ${formatResourceReference(input)} does not match its allowed values.`, key);
         return result.value;
@@ -380,7 +447,7 @@ function resolveSettings({ getContext, env, defaults, inputs }: DatabaseSettings
     }
   }
   const logExports = [...new Set((read("DATABASE_CLOUDWATCH_LOGS_EXPORTS") ?? "").split(",").map(v => v.trim()).filter(Boolean))];
-  if (logExports.some(v => !["postgresql", "upgrade"].includes(v))) fail("DATABASE_CLOUDWATCH_LOGS_EXPORTS accepts postgresql,upgrade.", "DATABASE_CLOUDWATCH_LOGS_EXPORTS");
+  if (logExports.some(v => !["postgresql", "upgrade", "iam-db-auth-error"].includes(v))) fail("DATABASE_CLOUDWATCH_LOGS_EXPORTS accepts postgresql,upgrade,iam-db-auth-error.", "DATABASE_CLOUDWATCH_LOGS_EXPORTS");
   const logRetentionDays = integer("DATABASE_LOG_RETENTION_DAYS", 1, 3653, 30)!;
   if (![1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653].includes(logRetentionDays)) fail("DATABASE_LOG_RETENTION_DAYS must be a supported CloudWatch retention period.", "DATABASE_LOG_RETENTION_DAYS");
   return {

@@ -97,7 +97,7 @@ context; they are not deployment evidence or a current resource inventory.
 - [Database](../../DATABASE.md)
 - Composition root (`framework.config.ts` in the app)
 - Input catalog (`framework-config/inputs/index.ts` in the app) and native-stack catalog (`framework-config/stacks/index.ts` in the app)
-- Current RDS implementation (`cdk-app/lib/app/rds-stack.ts` in the app)
+- RDS implementation depends on the app pin. The selected historical template contains `cdk-app/lib/app/rds-stack.ts`. Current starter source composes the [framework factory](../../../packages/aws-studio/cdk/rds-stack.ts)
 
 ## Generation
 

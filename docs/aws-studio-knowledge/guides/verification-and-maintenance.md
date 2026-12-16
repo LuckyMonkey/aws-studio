@@ -9,6 +9,9 @@ source:
   - client-app/package.json
   - scripts/pack-studio.ts
   - scripts/verify-studio-distribution.mjs
+  - scripts/qualify-supported-starters.mjs
+  - scripts/supported-starters.json
+  - .github/workflows/verify.yml
   - docs/aws-studio-knowledge/check.mjs
 related:
   - reference.invariants
@@ -46,10 +49,105 @@ repository gates above.
 
 For a single test command run from the repository root, preserve workspace conditions (`--conditions=development --import tsx`). When failures appear in a changing checkout, report the actual failure and working-tree context; don't restore unrelated source to make verification pass.
 
+## Verify first launch
+
+Run `npm run studio` in a terminal without a selected project. The [picker](../../../client-app/server/starter-picker.ts) reads the current public catalog and materializes the selected directory from that same commit. The distribution fallback and noninteractive creation use the packaged starter. For source fallback, provide the pinned local catalog. Test both with a new sibling folder.
+
+Open a clean clone with `--project`. The [project installer](../../../client-app/server/project-install.ts) checks the lock, archive, protocol and runtime before launching npm. Verify that reopening skips installation, an interrupted upgrade takes precedence and a partial dependency tree is preserved. A project selected implicitly cannot trigger first install.
+
 ## Qualify Studio and framework releases
 
-Set Studio's version in the root `package.json`. From the Studio checkout,
-`npm version patch --no-git-tag-version` updates the version and lockfile together.
+### Support policy and publication
+
+Studio 1.0.1 targets protocol 1 and the exact public 1.0.0 Task Board framework.
+No project pin advance or structural migration is required. Retain the original
+[Studio distribution](https://github.com/drmatt13/aws-studio/releases/tag/v1.0.0)
+with SHA-256 `3f8b70b00cfea7515c1604edc3a33b7262ba6fbf7ab16b42b5c78bd30c107162`
+and the [historical starter](https://github.com/drmatt13/aws-studio-starter-projects/tree/a6d3220e285e9c0b9e5f541c4d513505239e8370/task-board).
+The [supported list](../../../scripts/supported-starters.json) records app commits
+and exact framework bytes. Keep each listed application until an announced
+retirement identifies the last working Studio and a tested adoption path.
+Support covers tested combinations. A new protocol, unrecognized layout or
+arbitrary source rewrite needs explicit qualification.
+
+1. Start from a short-lived branch. Compare against immutable tags, classify
+   host, framework, template and infrastructure impact, and document downstream
+   adoption. Include regression cases for customized apps, drift, interrupted
+   writes and skipped versions where a transition applies.
+2. Qualify the starter catalog on pull requests. Require **Qualify starter catalog**
+   on its protected main branch. After the exact starter commit is available in
+   that repository, update `scripts/starters.json` and keep the older commits
+   reachable in the checkout. Template CI accepts only an empty review record
+   with six successful executable checks and the exact first-review diagnostics.
+   The full application gate still requires the owner's explicit decisions.
+3. Use the [verification workflow](../../../.github/workflows/verify.yml).
+   It packages once using the retained vendor archive. Each OS checks the same
+   SHA-256, installs the candidate offline, opens a new app and verifies a
+   customized retained checkout. The [historical test](../../../scripts/qualify-supported-starters.mjs)
+   compares protected source and dependency bytes, including existing receipts
+   and uncommitted work. Keep the current and historical starter checkouts
+   available through `AWS_STUDIO_STARTERS` with full Git history.
+4. Require **Release qualification** for main. Source, catalog, PostgreSQL,
+   packaging and every native job must pass. The Apple Silicon job includes
+   Prisma Access, GraphQL and agent browser tests in both Chromium themes.
+   Review installed UI, migration and infrastructure evidence appropriate
+   to the change. A passing source
+   build alone never qualifies an installer. A canceled or partial run must
+   be repeated. Use a new version for any correction to a published artifact.
+5. Only with publication authority, dispatch the workflow on main with
+   `publish` enabled. It repeats qualification and checks the current main SHA,
+   unused version and checksum before creating the GitHub release. Ordinary
+   pushes, tags, pull requests and default dispatches never publish. Restrict
+   direct branch, tag and release writes with repository rules and permissions.
+   Workflow checks alone cannot constrain administrators publishing by hand.
+
+### Local rehearsal
+
+After bootstrap, clean installation, build and `npm run verify`, run
+`node .github/scripts/release-smoke.mjs acquire` under the project toolchain.
+Use the same populated npm cache for the host. With the Studio toolchain on PATH,
+set `AWS_STUDIO_CI_PROJECT_NODE` to the absolute project Node executable,
+`npm_config_cache` to the cache and `AWS_STUDIO_CANDIDATE` to a new absolute
+directory. Run `node .github/scripts/release-smoke.mjs pack`. Record its SHA-256
+independently as `AWS_STUDIO_CANDIDATE_SHA256` and run
+`node .github/scripts/release-smoke.mjs verify`. Keep the JSON evidence.
+
+### Production identity
+
+Studio's framework upgrade review verifies the candidate installation, source
+preflight, and the Contract Chain. It reports production stateful impact as
+unverified. Compare the exact production target in disposable, independently
+installed copies of the before and after revisions. Use the same version of the
+identity tool in both copies, the target's selected deployment inputs and cached
+lookup context, and the same assembly location relative to each app root.
+
+```sh
+npm run infrastructure:identity -- capture --deployment <name> --out <before-or-after.json>
+npm run infrastructure:identity -- compare <before.json> <after.json> --stateful
+```
+
+Repeat with `--bundling` on both captures to compare built assets. For an older
+framework that predates named capture, invoke the current tool's
+`cli/infrastructure-identity.ts` with the project Node and `--import tsx` from
+the older app root. The synth still runs that app's own CDK entry point and
+installed release. The count-only stateful report checks target and bundling
+agreement for named captures and groups identity, property, and asset changes.
+Keep raw captures and assemblies private. CloudFormation replacement and
+deployed state still require the separately reviewed deployment change set.
+
+For Task Board on Studio 1.0.1, the offline comparison with the 1.0.0 template
+preserved identities and properties in dev (4 stacks, 37 resources) and prod
+(13 stacks, 266 resources). Unbundled hashes include the project source tree.
+Bundled dev matched exactly. In bundled prod, the migration and invocation task
+build contexts differed only in the app instructions, quick start, database
+smoke script and review record. The example agent's source map embeds its
+checkout path. Its JavaScript matched. Compare staged bytes when interpreting
+these differences. Never ignore an asset delta based on its resource type.
+
+### Package a host release
+
+Publish the exact framework archive selected by the starter lock and verify both the interactive server and snapshot mode.
+The Studio identity lives in the root `package.json` and its lockfile.
 The packer reads that version and records it in the installed package. Set the
 bundled framework version and host runtime in `scripts/studio-release.json`.
 When changing a managed Node pin, update `scripts/studio-node-archives.json` using
@@ -61,12 +159,12 @@ Retain the exact framework archive when releasing a Studio-only change.
 `npm run pack:studio -- <destination> <retained-framework-archive>` packages that
 artifact in the new Studio distribution. [Independent release decision](../architecture/decisions.md#adr-010--evolve-studio-and-projects-independently)
 
-| Release | Studio toolchain | Reference application toolchain |
+| Historical packer and fixture pins | Studio toolchain | Reference application toolchain |
 | --- | --- | --- |
 | Studio 1.0.0 with Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
+| Studio 1.0.1 candidate with retained Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
 
-Framework 1.0.0 requires Studio 1.0.0 or newer and supports the
-`http-get-with-head` capability. Qualify an actual artifact on each intended
+Use the archive integrity to distinguish the public 1.0.0 build from earlier internal fixtures. Qualify an actual artifact on each intended
 native host and runtime pair before advertising support. A source workspace
 verification and a packaged native-host smoke establish different results.
 
@@ -76,7 +174,7 @@ directory whose parent exists.
 
 ```sh
 npm_config_cache=/path/to/npm-cache /path/to/node26/bin/node scripts/verify-studio-distribution.mjs \
-  /path/to/aws-studio-1.0.0-distribution.tar.gz /path/to/node26/bin/node \
+  /path/to/aws-studio-1.0.1-distribution.tar.gz /path/to/node26/bin/node \
   /path/to/node24/bin/node /path/to/new-smoke-directory
 ```
 
@@ -84,7 +182,7 @@ On Windows set `$env:npm_config_cache`, use the corresponding `node.exe` paths
 and run in an unelevated terminal with a user-owned NTFS directory. The smoke
 installs Studio and a new app offline, records toolchain paths and versions,
 verifies the embedded framework pin, and compares protected file digests before
-and after reopening Development and Production. Keep its `evidence.jsonl`
+and after loading Development and Production snapshots with `--print`. Also start the installed interactive server and open the app in a browser. Snapshot mode alone skips interactive server startup. Keep its `evidence.jsonl`
 with the archive SHA-256 digests and the exact starter commit. Record native or
 emulated execution explicitly.
 
@@ -105,7 +203,7 @@ Studio installation on Node 26 with a separate Studio and framework version,
 and an embedded starter pinned to the historical framework. Use this fixture
 for testing an eligible lockfile change, reviewed dependency activation,
 compatible reopen, minimum Studio refusal and rollback to the saved version.
-Use the single-release smoke above for the public 1.0.0 baseline.
+Keep this fixture as historical compatibility evidence.
 
 When the two fixture distributions and recorded digests are available, run:
 

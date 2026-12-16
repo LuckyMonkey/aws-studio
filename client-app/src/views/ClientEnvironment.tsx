@@ -741,7 +741,7 @@ export function ClientEnvironmentMappings({
                   unavailableDescription="blank"
                 />
                 <button
-                  className={iconButtonClasses({ className: "col-start-2 row-start-1" })}
+                  className={iconButtonClasses({ variant: "quiet", className: "col-start-2 row-start-1" })}
                   title="Rename field in both environments"
                   aria-label={`Rename ${name}`}
                   disabled={disabled}
@@ -750,7 +750,7 @@ export function ClientEnvironmentMappings({
                   <Pencil size={14} aria-hidden />
                 </button>
                 <button
-                  className={iconButtonClasses({ className: "col-start-3 row-start-1" })}
+                  className={iconButtonClasses({ variant: "quiet", tone: "danger", className: "col-start-3 row-start-1" })}
                   title="Remove field from both environments"
                   aria-label={`Remove ${name}`}
                   disabled={disabled}
@@ -900,7 +900,7 @@ export function ClientEnvironmentMappings({
                             aria-hidden
                             className={cx(
                               "size-1.5 shrink-0 rounded-full",
-                              mode === "dev" ? "bg-dev" : "bg-prod",
+                              mode === "dev" ? "bg-dev-signal" : "bg-prod-signal",
                             )}
                           />
                           {MODE_LABELS[mode]}

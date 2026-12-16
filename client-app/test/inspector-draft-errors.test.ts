@@ -1,5 +1,5 @@
 import assert from "./support/assert";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -45,7 +45,7 @@ const changes: BatchPlanResponse["changes"] = [
 ];
 
 test("failed review reports retain VPC intent, changed hunk coordinates and directly connected before/proposed state", t => {
-  const root = mkdtempSync(path.join(tmpdir(), "studio-draft-report-"));
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-draft-report-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const plan = { planId: "7b36a105-3715-4c3b-825c-cf6d538ca579", changes, preflight: { dev: failed("dev"), prod: failed("prod") } };
   const capture = recordInspectorDraftError(root, {
@@ -69,8 +69,8 @@ test("failed review reports retain VPC intent, changed hunk coordinates and dire
 });
 
 test("planning exceptions accumulate separately and a linked cache parent cannot receive reports", t => {
-  const root = mkdtempSync(path.join(tmpdir(), "studio-draft-history-"));
-  const linked = mkdtempSync(path.join(tmpdir(), "studio-draft-link-"));
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-draft-history-"));
+  const linked = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-draft-link-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   t.after(() => rmSync(linked, { recursive: true, force: true }));
   const input = { edits: [edit], revision: hidden, error: new Error(`Could not resolve ${hidden}`) };

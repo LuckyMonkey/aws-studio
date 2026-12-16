@@ -1,6 +1,15 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cx } from "../ui/classes";
 
+export const workspaceDestinations = [
+  { name: "Database", to: "/database/schema", section: "/database" },
+  { name: "Deploy", to: "/deploy" },
+  { name: "GraphQL", to: "/graphql/schema", section: "/graphql" },
+  { name: "Cognito", to: "/cognito/user-pools", section: "/cognito" },
+  { name: "Domains", to: "/domains" },
+  { name: "WebSockets", to: "/websockets" },
+] as const;
+
 export const navigationItemClasses = cx(
   "inline-flex min-h-8 flex-none cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border border-transparent bg-transparent px-3 py-1 font-sans text-label font-medium leading-[1.5] text-graphite no-underline hover:bg-wash hover:text-ink focus-visible:outline-offset-[-2px]",
   "[&:is([aria-current=page],[aria-pressed=true],[data-status=active])]:border-[light-dark(var(--selected-rule),var(--rule))] [&:is([aria-current=page],[aria-pressed=true],[data-status=active])]:bg-selected [&:is([aria-current=page],[aria-pressed=true],[data-status=active])]:text-selected-ink",

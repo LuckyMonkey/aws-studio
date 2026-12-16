@@ -1033,3 +1033,141 @@ test("schema commands diagnose ambiguous audiences, writes, columns and conditio
   }
   assert.ok(codes(compile(COMMAND_SOURCE, commandModules).problems).includes("AG-COMMAND-DIRECTIVE"), "a TS and schema command cannot share a name");
 });
+
+// ─── Direct owner access on a role root ───────────────────────────────────────
+
+const DIRECT_OWNER = "/// @access(read: isMe(ownerId))";
+const DIRECT_OWNER_SCOPE = CANONICAL
+  .replace("enum WorkspaceRole {", "/// @access(seeConfidential: [OWNER, ADMIN])\nenum WorkspaceRole {")
+  .replace("  bills       Billing[]", "  bills       Billing[]\n  workspaces  Workspace[]")
+  .replace("model Workspace {", "model Workspace {\n  /// @access(readonly)\n  ownerId String\n  owner User @relation(fields: [ownerId], references: [id])\n  archived Boolean @default(false)\n  references WorkspaceReference[]")
+  .replace("model WorkspaceMember {", "/// @access(from: workspace, only: [read, delete])\nmodel WorkspaceMember {")
+  .replace("model Case {", "/// @access(deny read: confidential == true && !seeConfidential)\nmodel Case {\n  confidential Boolean @default(false)")
+  .replace("model Billing {", "model Billing {\n  lines BillingLine[]") + `
+// This relation follows all of its target's readers, unlike from:.
+/// @access(read: workspace.read)
+model WorkspaceReference {
+  id String @id
+  workspaceId String
+  workspace Workspace @relation(fields: [workspaceId], references: [id])
+}
+
+/// @access(from: bill)
+model BillingLine {
+  id String @id
+  billId String
+  bill Billing @relation(fields: [billId], references: [id])
+}
+`;
+const DIRECT_OWNER_COMMANDS = [
+  DIRECT_OWNER,
+  "/// @access(command createOwnedProject, create(name): owner)",
+  "/// @access(command archiveOwnedProject, update(archived): owner)",
+  "/// @access(command deleteOwnedProject, delete: owner)",
+].join("\n");
+const ownerScope = (directives: string) =>
+  DIRECT_OWNER_SCOPE.replace("model Workspace {", `${directives}\nmodel Workspace {`);
+
+test("a role root compiles an explicit direct owner read and named owner writes", () => {
+  const { graph, policy, problems, rows, settings } = compile(ownerScope(DIRECT_OWNER_COMMANDS));
+  assert.deepEqual(problems, []);
+  assert.equal(graph.models.Workspace!.base, "roles");
+  assert.deepEqual(rows.models.Workspace!.rules.find((rule) => rule.kind === "owner"), {
+    kind: "owner", relation: "owner", fields: ["ownerId"], direct: true,
+  });
+  assert.equal(settings.Workspace!.ownerId, "read-only");
+  for (const [command, verb] of [
+    ["createOwnedProject", "create"], ["archiveOwnedProject", "update"], ["deleteOwnedProject", "delete"],
+  ] as const) {
+    assert.equal(policy.commands?.[command]?.who, "owner");
+    assert.equal(policy.commands?.[command]?.writes[0]?.verb, verb);
+  }
+});
+
+test("root ownership never changes decisions inherited from the active membership", async () => {
+  const open = { id: "C1", workspaceId: "W1", title: "First", confidential: false };
+  const secret = { ...open, id: "C-secret", confidential: true };
+  const document = { id: "D-secret", caseId: secret.id, title: "Private", content: "Private" };
+  const membership = { workspaceId: "W1", userId: "U77", role: "VIEWER", status: "ACTIVE" };
+  const workspace = { id: "W1", ownerId: U42.id, name: "One", archived: false };
+  const proposed = { workspaceId: workspace.id, title: "Proposed", confidential: false };
+  for (const [role, status, openRead, secretRead, createAllowed, updateAllowed, deleteAllowed] of [
+    [null, null, false, false, false, false, false],
+    ["OWNER", "SUSPENDED", false, false, false, false, false],
+    ["OWNER", "ACTIVE", true, true, true, true, true],
+    ["ADMIN", "ACTIVE", true, true, true, true, true],
+    ["EDITOR", "ACTIVE", true, false, true, true, false],
+    ["CONTRIBUTOR", "ACTIVE", true, false, true, false, false],
+    ["VIEWER", "ACTIVE", true, false, false, false, false],
+  ] as const) {
+    const store = world();
+    store.Workspace = [workspace];
+    store.Case = [open, secret];
+    store.Document = [document];
+    store.WorkspaceMember = [membership];
+    if (role && status) member(store, "W1", role, status);
+    const access = runtimeOf(ownerScope(DIRECT_OWNER_COMMANDS), store);
+    const baseline = runtimeOf(DIRECT_OWNER_SCOPE, store);
+
+    assert.equal(await access.visible("Workspace", workspace, U42), true, `${role} ${status}: owned root`);
+    assert.equal(await access.can("Workspace", workspace, U42, "member"), openRead);
+    assert.equal(await access.can("Workspace", workspace, U42, "seeConfidential"), secretRead);
+    assert.equal(await access.visible("Case", open, U42), openRead);
+    assert.equal(await access.visible("Case", secret, U42), secretRead);
+    assert.equal(await access.visible("Document", document, U42), secretRead);
+    assert.equal(await access.visible("WorkspaceMember", membership, U42), openRead);
+    const create = await access.authorize("Case", "create", proposed, U42, proposed);
+    assert.equal(create.allowed, createAllowed);
+    assert.deepEqual(create, await baseline.authorize("Case", "create", proposed, U42, proposed));
+    const proposedDocument = { caseId: secret.id, title: "Proposed", content: "Proposed" };
+    const createDocument = await access.authorize("Document", "create", proposedDocument, U42, proposedDocument);
+    assert.equal(createDocument.allowed, secretRead);
+    assert.deepEqual(createDocument, await baseline.authorize("Document", "create", proposedDocument, U42, proposedDocument));
+    assert.equal((await access.authorize("Case", "update", open, U42, { title: "Changed" })).allowed, updateAllowed);
+    assert.equal((await access.authorize("Case", "delete", open, U42)).allowed, deleteAllowed);
+    assert.equal((await access.authorize("WorkspaceMember", "delete", membership, U42)).allowed, deleteAllowed);
+    assert.deepEqual(await access.roles("Workspace", workspace, U42), await baseline.roles("Workspace", workspace, U42));
+  }
+});
+
+test("owner lifecycle checks use the direct row and leave ordinary relation reads intact", async () => {
+  const store = member(world(), "W1", "ADMIN");
+  const projectOwner = { id: "U77" };
+  const workspace = { id: "W1", ownerId: projectOwner.id, name: "One", archived: false };
+  store.Workspace = [workspace];
+  const access = runtimeOf(ownerScope(DIRECT_OWNER_COMMANDS), store);
+  const reference = { id: "R1", workspaceId: workspace.id };
+  const bill = { id: "L1", billId: "B1" };
+  const newProject = { ownerId: projectOwner.id, name: "New" };
+  for (const [actor, root, direct, line] of [
+    [projectOwner, true, true, false], [U42, true, true, true],
+    [{ id: "outsider" }, false, false, false], [{}, false, false, false],
+  ] as const) {
+    assert.equal(await access.visible("Workspace", workspace, actor), root);
+    assert.equal(await access.visible("WorkspaceReference", reference, actor), direct);
+    assert.equal(await access.visible("BillingLine", bill, actor), line);
+    assert.equal(await access.readable("Workspace", "name", workspace, actor), root);
+    const ownsProject = actor === projectOwner;
+    assert.equal((await access.authorize("Workspace", "create", newProject, actor, { name: "New" }, "createOwnedProject")).allowed, ownsProject);
+    assert.equal((await access.authorize("Workspace", "update", workspace, actor, { archived: true }, "archiveOwnedProject")).allowed, ownsProject);
+    assert.equal((await access.authorize("Workspace", "delete", workspace, actor, {}, "deleteOwnedProject")).allowed, ownsProject);
+  }
+  assert.equal((await access.authorize("Workspace", "update", workspace, projectOwner, { ownerId: U42.id }, "archiveOwnedProject")).reason, "field");
+  assert.equal((await access.authorize("Workspace", "create", newProject, projectOwner, { ownerId: U42.id, name: "New" }, "createOwnedProject")).allowed, false);
+});
+
+test("role scopes still refuse wider mixes of explicit rules", () => {
+  for (const directives of [
+    "/// @access(read: authenticated)",
+    "/// @access(read(name): isMe(ownerId))",
+    "/// @access(read, update(name): isMe(ownerId))",
+    `${DIRECT_OWNER}\n/// @access(update(name): isMe(ownerId))`,
+    `${DIRECT_OWNER}\n/// @access(deny read: archived == true)`,
+  ]) {
+    assert.ok(compile(ownerScope(directives)).problems.length, directives);
+  }
+  const inherited = DIRECT_OWNER_SCOPE.replace("/// @access(from: workspace)\n", `/// @access(from: workspace)\n${DIRECT_OWNER}\n`);
+  assert.ok(codes(compile(inherited).problems).includes("AG-SCOPE-RULE"));
+  const oneDirective = DIRECT_OWNER_SCOPE.replace("roles: members[status=ACTIVE].role)", "roles: members[status=ACTIVE].role, read: isMe(ownerId))");
+  assert.ok(codes(compile(oneDirective).problems).includes("AG-BASE"));
+});

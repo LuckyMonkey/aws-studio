@@ -20,6 +20,7 @@ export const STUDIO_CONTRACT_CONTROL_FILES = [
   "client-app/server/graphql-chain/cli.ts",
   "client-app/server/graphql-chain/service.ts",
   "client-app/server/graphql-chain/sandbox.ts",
+  "client-app/server/graphql-chain/captured-framework.ts",
   "client-app/server/graphql-chain/inspection-host.ts",
   "client-app/server/graphql-chain/watch-inputs.ts",
   "client-app/server/graphql-chain/source-watcher.ts",

@@ -28,7 +28,7 @@ export interface CommandResult {
 }
 
 /** Runs a command to completion and captures its output. Injected in tests. */
-export type Runner = (spec: CommandSpec, options?: { timeoutMs?: number }) => Promise<CommandResult>;
+export type Runner = (spec: CommandSpec, options?: { timeoutMs?: number; inputLine?: string }) => Promise<CommandResult>;
 
 /** Credentials a request must never carry into a child: the selected profile decides. */
 const DROPPED = [
@@ -130,7 +130,7 @@ export const runCommand: Runner = (spec, options = {}) =>
     let stderr = "";
     let child: ChildProcess;
     try {
-      child = start(tethered(spec));
+      child = start(tethered(spec, { forwardInput: options.inputLine !== undefined }));
     } catch (error) {
       resolve({ code: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;
@@ -151,6 +151,12 @@ export const runCommand: Runner = (spec, options = {}) =>
       if (timedOut) stderr += `Command timed out after ${options.timeoutMs} ms; its supervised process tree was stopped.\n`;
       resolve({ code: timedOut ? null : code, stdout, stderr, ...(missing ? { missing } : {}) });
     });
+    if (options.inputLine !== undefined) {
+      // EOF tears down the owned process tree. The receiving command reads one
+      // framed line, writes its response, and exits while the pipe stays open.
+      child.stdin?.on("error", () => {});
+      child.stdin?.write(`${options.inputLine}\n`);
+    }
   });
 
 // eslint-disable-next-line no-control-regex

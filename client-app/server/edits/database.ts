@@ -3,6 +3,7 @@ import path from "node:path";
 import { locateConfigSource } from "aws-studio/source-index";
 import { databaseConsumers, databaseSettingInputResource, readDatabaseDraft, readDatabasePlacementDraft, type DatabaseEdit, type DatabasePlacementEdit, type ManagedDatabaseModel } from "../../shared/managed-database";
 import type { StudioState } from "../snapshot";
+import type { ModelResource } from "../../shared/model";
 import { SourceFiles } from "../source";
 import { locateManagedDatabase } from "../source/database";
 import { findProperty, hasComments, literalKey, literalValue, unwrap } from "../source/syntax";
@@ -49,7 +50,7 @@ function isCatalogInput(value: ts.Expression, source: ts.SourceFile, alias: stri
   return expression.getText(source) === alias;
 }
 
-function writeSettingInputs(root: string, state: StudioState, file: string, text: string, files: SourceFiles, known: readonly ManagedDatabaseModel[], desired: NonNullable<DatabaseEdit["settingsInputs"]>): string {
+function writeSettingInputs(root: string, state: StudioState, file: string, text: string, files: SourceFiles, known: readonly ManagedDatabaseModel[], desired: NonNullable<DatabaseEdit["settingsInputs"]>, createdInput?: ModelResource): string {
   const previous = known[0]?.settingsInputs;
   if (!previous || known.some(model => !model.settingsInputs || model.provisioning !== "framework")) {
     throw new EditError(422, "Review the framework upgrade and transition to provisioned RDS before mapping database settings to inputs.");
@@ -62,7 +63,8 @@ function writeSettingInputs(root: string, state: StudioState, file: string, text
   const { alias, imported } = resourceAlias(root, file, files.withText(file, text).get(file), text, "inputs", catalog);
   for (const key of keys) {
     const destination = after[key];
-    const resource = destination && state.snapshot.models.prod.resources.find(item => item.id === destination);
+    const resource = destination && (state.snapshot.models.prod.resources.find(item => item.id === destination)
+      ?? (createdInput?.id === destination ? createdInput : undefined));
     if (destination && (!resource || !databaseSettingInputResource(resource))) throw new EditError(422, `Database settingsInputs.${key} requires a public input declared for production.`);
     const location = locateManagedDatabase(root, files.withText(file, text));
     if (!location) throw new EditError(422, "The database declaration cannot be located after editing.");
@@ -99,7 +101,7 @@ function writeSettingInputs(root: string, state: StudioState, file: string, text
 }
 
 /** Write declared defaults only; native stack/construct identities stay untouched. */
-export function planDatabaseSettings(root: string, state: StudioState, id: string, settings: DatabaseEdit["settings"], files: SourceFiles, settingsInputs?: DatabaseEdit["settingsInputs"]): { file: string; after: string } {
+export function planDatabaseSettings(root: string, state: StudioState, id: string, settings: DatabaseEdit["settings"], files: SourceFiles, settingsInputs?: DatabaseEdit["settingsInputs"], createdInput?: ModelResource): { file: string; after: string } {
   const edit = readDatabaseDraft({ kind: "database", database: id, settings, settingsInputs });
   const models = Object.values(state.snapshot.models);
   const known = models.flatMap(model => model.managedDatabase?.id === id ? [model.managedDatabase] : []);
@@ -110,7 +112,7 @@ export function planDatabaseSettings(root: string, state: StudioState, id: strin
   let text = files.text(file);
   // Editing a binding must not rewrite existing fallback expressions.
   if (edit.settingsInputs !== undefined && known.every(model => sameSettings(model.authored, edit.settings))) {
-    return { file, after: writeSettingInputs(root, state, file, text, files, known, edit.settingsInputs) };
+    return { file, after: writeSettingInputs(root, state, file, text, files, known, edit.settingsInputs, createdInput) };
   }
   const settingProperty = findProperty(located.object, "settings");
   if (settingProperty.spread || (settingProperty.property && !ts.isPropertyAssignment(settingProperty.property))) throw new EditError(422, "Database settings are computed. Make them a literal object in source before editing them.");
@@ -142,7 +144,7 @@ export function planDatabaseSettings(root: string, state: StudioState, id: strin
       if (property) text = removeProperty(text, located.source, current, property);
     } else text = setProperty(file, text, current, located.source, key, JSON.stringify(desired[key]));
   }
-  return { file, after: edit.settingsInputs === undefined ? text : writeSettingInputs(root, state, file, text, files, known, edit.settingsInputs) };
+  return { file, after: edit.settingsInputs === undefined ? text : writeSettingInputs(root, state, file, text, files, known, edit.settingsInputs, createdInput) };
 }
 
 /** Coordinate declaration placement with every framework consumer. This never copies data or deploys. */

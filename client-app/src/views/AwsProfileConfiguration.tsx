@@ -568,7 +568,11 @@ export function AwsProfileConfiguration({ onClose }: { readonly onClose: () => v
                           <EnvironmentPills
                             availability={{ dev: modes.includes("dev"), prod: modes.includes("prod") }}
                             enabledOnly
-                            className="min-h-[calc(1.5em+4px)]"
+                            className={cx(
+                              "min-h-[calc(1.5em+4px)]",
+                              "group-hover/profile:[&>[data-environment]]:border-[light-dark(var(--badge-dot),transparent)]",
+                              "group-aria-[current=true]/profile:[&>[data-environment]]:border-[light-dark(var(--badge-dot),transparent)]",
+                            )}
                           />
                         </span>
                         <span

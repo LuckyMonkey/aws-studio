@@ -80,6 +80,9 @@ export function diffDatabaseAccess(before: CompiledAccess, after: CompiledAccess
     const eligibility = (access: CompiledAccess, model: GraphModel | undefined) => !access.rows.models[name] ? "No row policy" : model ? "Eligible under a scope" : "Eligible under rules";
     add(name, "row eligibility", eligibility(before, oldModel), eligibility(after, newModel));
     add(name, "scope", oldModel && scope(oldGraph, oldModel), newModel && scope(newGraph, newModel));
+    const directRead = (model: GraphModel | undefined) => model?.roles && model.identity
+      ? [...model.identity].sort().map((field) => `${field} = auth.id`).join(" or ") : undefined;
+    add(name, "direct owner read", directRead(oldModel), directRead(newModel));
     // Rules as written, normalized: reflowing a directive is no change, rewording one is.
     const oldRules = oldGraph.rules?.[name], newRules = newGraph.rules?.[name];
     add(name, "rules", oldRules?.model.join("\n") || undefined, newRules?.model.join("\n") || undefined);

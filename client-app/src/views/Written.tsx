@@ -111,12 +111,15 @@ export function SourceLines({
     <dl
       data-ui="written"
       className={cx(
-        "grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-0 text-meta text-graphite",
+        "grid items-center gap-y-0 text-graphite",
+        // Body and evidence source lines are facts: the header's 88 px label column and caption
+        // labels. A source line inside a list row stays compact.
         placement === "row"
-          ? "m-0"
-          : placement === "evidence"
-            ? "mt-0 mb-0.75"
-            : "mt-2 mb-3",
+          ? "m-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-2 text-meta"
+          : cx(
+              "grid-cols-[88px_minmax(0,1fr)] gap-x-3 text-caption",
+              placement === "evidence" ? "mt-0 mb-0.75" : "mt-2 mb-3 last:mb-0",
+            ),
         className,
       )}
     >

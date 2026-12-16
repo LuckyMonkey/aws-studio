@@ -62,7 +62,7 @@ export const workbenchSegmentGroupClasses =
 /** One segment; `aria-pressed` marks the current view. Icon segments are square, text ones pad. */
 export function workbenchSegmentClasses(content: "icon" | "text"): string {
   return cx(
-    "inline-flex h-[26px] min-h-[26px] cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-graphite hover:bg-wash hover:text-ink aria-pressed:border-selected-rule aria-pressed:bg-selected aria-pressed:text-selected-ink",
+    "inline-flex h-[26px] min-h-[26px] cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-graphite hover:bg-wash hover:text-ink aria-pressed:border-segment-thumb-rule aria-pressed:bg-segment-thumb aria-pressed:text-selected-ink theme-light:aria-pressed:shadow-thumb",
     content === "icon" ? "w-7 p-0" : "px-2.5 py-0 font-sans text-caption leading-[1.5] font-medium",
   );
 }
@@ -137,19 +137,19 @@ export function WorkbenchStatusHeading({
 }) {
   const Subject = live ? "p" : "h3";
   const State = live ? "h3" : "p";
+  const row = "flex items-center gap-2";
   return (
     <div className="grid min-w-0 gap-1">
       <Subject className={cx(documentSupportClasses, "font-medium")}>{subject}</Subject>
       <State
-        role={live ? "status" : undefined}
         className={cx(
           documentTitleClasses,
-          "flex items-center gap-2",
+          !live && row,
           tone === "accept" && "text-accept",
           tone === "caution" && "text-caution",
         )}
       >
-        {status}
+        {live ? <span className={row} role="status">{status}</span> : status}
       </State>
     </div>
   );

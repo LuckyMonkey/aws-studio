@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { studioContractControl } from "./contract-control";
+import { withCapturedFramework } from "../graphql-chain/captured-framework";
 import { sandboxedChainEvaluation } from "../graphql-chain/sandbox";
 import { createRequire } from "node:module";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
@@ -255,7 +256,7 @@ export async function validateContractCandidate(options: ContractValidationOptio
     const publication = chainPublicationVersion(root), before = await stableSourceIdentity(root, toolchain, signal, runtime.version), source = readSourceManifest(root).digest, dependencies = await dependencyMetadataAsync(root, signal);
     const previous = options.evaluationCache?.get(root);
     const reusable = previous?.identity === before && previous.source === source && previous.dependencies === dependencies && previous.publication === publication;
-    const result = reusable ? previous.result : await evaluateInput(root, { signal, toolchain, run: input => run({ ...input, command: { file: runtime.node, args: input.command.args }, toolchain: runtime, onExecution: options.onExecution }) });
+    const result = reusable ? previous.result : await evaluateInput(root, { signal, toolchain, run: input => withCapturedFramework(root, input, () => run({ ...input, command: { file: runtime.node, args: input.command.args }, toolchain: runtime, onExecution: options.onExecution })) });
     if (await stableSourceIdentity(root, toolchain, signal, runtime.version) !== before || readSourceManifest(root).digest !== source || await dependencyMetadataAsync(root, signal) !== dependencies || chainPublicationVersion(root) !== publication) throw new Error("Candidate inputs changed during independent contract validation. Recheck the retained source.");
     evaluatedDigest = source;
     evaluatedIdentity = before;

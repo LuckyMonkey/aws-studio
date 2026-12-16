@@ -1,5 +1,6 @@
 import { test, expect, assertAccessible } from "./support/test";
 import { writeFile } from "node:fs/promises";
+import type { JobView } from "../../shared/operations";
 
 const destinations = [
   { name: "Map", path: "/", ready: "Search isometric map" },
@@ -19,6 +20,9 @@ test("primary destinations preserve shared navigation and source context", async
     await expect(page).toHaveURL(new RegExp(`${pathname === "/" ? "/" : pathname}$`));
     await expect(page.getByRole("group", { name: "Source environment", exact: true })).toHaveCount(1);
     await expect(navigation.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    if (name === "Map" || name === "WebSockets") {
+      await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toHaveCount(1);
+    }
     if (name === "GraphQL") {
       await expect(page.getByRole("heading", { name: "GraphQL", exact: true, level: 1 })).toHaveCount(1);
       await expect(page.getByRole("region", { name: "Contract chain layers", exact: true })).toBeVisible();
@@ -27,6 +31,103 @@ test("primary destinations preserve shared navigation and source context", async
     expect(await page.evaluate(() => (window as unknown as { __studioBrowserEvents: { active(): number } }).__studioBrowserEvents.active())).toBe(1);
   }
   await assertAccessible(page);
+});
+
+test("legacy redirects preserve the shared inspector selection", async ({ page }) => {
+  const selection = "select=lambda%3Afixture-0";
+  const redirects = [
+    [`/isometric?${selection}`, "/"],
+    [`/database?${selection}`, "/database/schema"],
+    [`/database?${selection}#status`, "/database/status"],
+    [`/graphql?${selection}`, "/graphql/schema"],
+    [`/cognito?${selection}`, "/cognito/user-pools"],
+    [`/identity-pools?${selection}`, "/cognito/identity-pools"],
+    [`/identity?${selection}`, "/cognito/identity-pools"],
+  ] as const;
+  for (const [legacy, destination] of redirects) {
+    await page.goto(legacy);
+    await expect(page).toHaveURL(url => url.pathname === destination && url.searchParams.get("select") === "lambda:fixture-0");
+  }
+});
+
+test("document titles name each workspace and follow client-side history", async ({ page, studio }) => {
+  studio.reply("GET", "/api/database/sql", route => route.fulfill({ json: { directory: "packages/database/sql", commands: [], history: [], targets: [], issues: [] } }));
+  const titles = [
+    ["/", "Map"],
+    ["/database/schema", "Schema · Database"],
+    ["/database/history", "History & migrations · Database"],
+    ["/database/status", "Database status · Database"],
+    ["/database/sql", "Saved SQL · Database"],
+    ["/database/retention", "Data retention · Database"],
+    ["/deploy", "Deploy"],
+    ["/graphql/schema", "Schema · GraphQL"],
+    ["/graphql/explorer", "Explorer · GraphQL"],
+    ["/graphql/client", "Client · GraphQL"],
+    ["/cognito/user-pools", "User Pools · Cognito"],
+    ["/cognito/identity-pools", "Identity Pools · Cognito"],
+    ["/cognito/providers", "Providers · Cognito"],
+    ["/cognito/permissions", "Permissions & RBAC · Cognito"],
+    ["/domains", "Domains"],
+    ["/websockets", "WebSockets"],
+  ] as const;
+  const appTitle = `${studio.response.snapshot.application?.name} — AWS Studio`;
+  for (const [pathname, title] of titles) {
+    await page.goto(pathname);
+    await expect(page).toHaveTitle(`${title} · ${appTitle}`);
+  }
+  await page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "GraphQL", exact: true }).click();
+  await expect(page).toHaveTitle(`Schema · GraphQL · ${appTitle}`);
+  await page.goBack();
+  await expect(page).toHaveTitle(`WebSockets · ${appTitle}`);
+});
+
+test("a background job title keeps its status prefix after navigation", async ({ page, studio }) => {
+  const job: JobView = {
+    id: "fixture-check",
+    kind: "framework-check",
+    title: "Check configuration",
+    params: {},
+    status: "running",
+    startedAt: studio.response.snapshot.generatedAt,
+    lastSeq: 0,
+  };
+  studio.reply("GET", "/api/operations", route => route.fulfill({ json: { jobs: [job] } }));
+  await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, value: true }));
+  const appTitle = `${studio.response.snapshot.application?.name} — AWS Studio`;
+  await studio.goto("/deploy");
+  await expect(page).toHaveTitle(`(1) Running · Deploy · ${appTitle}`);
+  await page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "GraphQL", exact: true }).click();
+  await expect(page).toHaveTitle(`(1) Running · Schema · GraphQL · ${appTitle}`);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page).toHaveTitle(`Schema · GraphQL · ${appTitle}`);
+});
+
+test("unknown URLs and selections offer recovery inside the workspace", async ({ page, studio }) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  for (const [pathname, section] of [
+    ["/does-not-exist", "Deploy"], ["/database/nope", "Database"], ["/cognito/nope", "Cognito"],
+  ]) {
+    await studio.goto(pathname);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: "Page not found", level: 1 })).toBeVisible();
+    await expect(main).toContainText(pathname);
+    await expect(main.getByRole("link", { name: "Map", exact: true })).toBeVisible();
+    await expect(main.getByRole("link", { name: section, exact: true })).toBeVisible();
+    await expect(page).toHaveTitle(/^Page not found · /);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.getByRole("main").getByRole("link", { name: "Cognito", exact: true }).click();
+  await expect(page).toHaveURL(/\/cognito\/user-pools$/);
+  await studio.goto("/?select=lambda%3Aunknown");
+  await expect(page.getByText("This resource isn’t in the Development source.")).toBeVisible();
+  const clear = page.getByRole("button", { name: "Clear selection", exact: true });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(url => url.pathname === "/" && !url.searchParams.has("select"));
+  await expect(clear).toHaveCount(0);
 });
 
 for (const { name, path: pathname } of destinations) test(`baseline ${name} desktop`, async ({ page, studio }, testInfo) => {

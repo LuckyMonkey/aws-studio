@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { Check, ClipboardCheck, ExternalLink, History, Pause, Sparkles, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useId } from "react";
 import { editorLink } from "../lookup";
@@ -45,7 +46,7 @@ function Finding({ finding, repositoryRoot, onShowEntity }: { readonly finding: 
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule py-1 pr-1 pl-3">
           <span className="min-w-0 font-mono text-meta wrap-anywhere">{location.file}:{location.line}:{location.column}</span>
           <a className={buttonClasses({ variant: "quiet", size: "compact", className: "flex-none coarse:min-h-11" })} href={editorLink(repositoryRoot, location)}>
-            <ExternalLink size={13} aria-hidden /> Open in VS Code
+            <ExternalLink size={iconSize.label} aria-hidden /> Open in VS Code
           </a>
         </div>
       ) : null}
@@ -114,7 +115,7 @@ function ConditionSection({ condition, repositoryRoot, recovery }: { readonly co
         <div className="flex flex-wrap gap-2">
           {condition.askAgent ? (
             <button type="button" className={buttonClasses({ variant: "neutral", size: "compact", className: "coarse:min-h-11" })} onClick={() => recovery.onAskAgent(condition)}>
-              <Sparkles size={13} aria-hidden /> Ask in Conversation
+              <Sparkles size={iconSize.label} aria-hidden /> Ask in Conversation
             </button>
           ) : null}
           {condition.action === "reload-source" ? (

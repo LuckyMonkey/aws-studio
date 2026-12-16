@@ -124,12 +124,9 @@ export function resolveDeploymentInputs({ getContext, env, target, databaseSetti
 
   // Days of automated RDS backups. Production only; 0 turns backups off, which
   // is a deliberate choice for a disposable deployment and nothing else.
-  const database = resolveDatabaseSettings({
-    getContext,
-    env,
-    defaults: databaseSettings,
-    inputs: mode === "prod" ? databaseSettingInputs : undefined,
-  });
+  const database = resolveDatabaseSettings(mode === "prod"
+    ? { getContext, env, defaults: databaseSettings, inputs: databaseSettingInputs }
+    : { getContext: () => undefined, env: {}, defaults: databaseSettings });
   const databaseBackupRetentionDays = database.backupRetentionDays;
 
   // Guards deletion protection and the removal policy on the database and user

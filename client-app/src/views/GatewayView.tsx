@@ -110,7 +110,7 @@ function ApiGatewayView({ gateway }: { readonly gateway: Exclude<ModelGateway, {
                 trailing={editable && route.kind !== "service" ? (
                   <button
                     type="button"
-                    className={iconButtonClasses()}
+                    className={iconButtonClasses({ variant: "quiet", tone: pending ? "default" : "danger" })}
                     disabled={disabled}
                     aria-label={`${pending ? "Undo removal of" : "Remove route"} ${label}`}
                     title={pending ? "Undo removal" : "Remove route"}
@@ -122,7 +122,7 @@ function ApiGatewayView({ gateway }: { readonly gateway: Exclude<ModelGateway, {
               >
                 <span>
                   <button
-                    className={cx(buttonClasses({ variant: "link" }), "font-mono text-[.86em]")}
+                    className={cx(buttonClasses({ variant: "link" }), "font-mono text-meta")}
                     onClick={() => select(route.id)}
                   >
                     {label}

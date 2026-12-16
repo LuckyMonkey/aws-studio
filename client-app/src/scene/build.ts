@@ -4,7 +4,7 @@ import { APPLICATION_DATABASE_TITLE, managedDatabaseTopology } from "../../share
 import { drawnAs } from "../drawn-as";
 import type { Diagnostic, Lanes, Mode, ModeModel, ModelResource, ModelTarget, NetworkModel, TargetKind } from "../../shared/model";
 import { edgeCategory, ROLE_LABEL } from "../lookup";
-import { endpointServiceIcon, resourceIcon, targetIcon, type IconKey } from "../icons";
+import { endpointServiceIcon, resourceIcon, targetIcon, type IconBadges, type IconKey } from "../icons";
 import { CDK_APP_FILE, resourceIssues, targetIssues, type EntityIssue } from "../issues";
 import { endpointServiceDetails } from "../endpoint-services";
 import { availabilityBadge, deploymentBadge, developmentLocation, environments, type Availability, type DeploymentBadgeKind } from "../deployment";
@@ -51,6 +51,12 @@ export function cornerBadges(item: { readonly roleIcon?: IconKey; readonly frame
   const issue = item.issues?.find(issue => errors || issue.severity !== "error");
   if (issue) return { right: issue.badge, ...(item.roleIcon && item.roleIcon !== "managed" ? { left: item.roleIcon } : {}) };
   return { ...(item.roleIcon ? { right: item.roleIcon } : {}), ...(item.frameworkManaged && item.roleIcon !== "managed" ? { left: "managed" as const } : {}) };
+}
+
+/** The badges a map icon carries, with an endpoint's service artwork in its right corner, for DOM icons. */
+export function iconBadges(item: Parameters<typeof cornerBadges>[0] & { readonly serviceIcon?: string }, errors = true): IconBadges {
+  const corners = cornerBadges(item, errors);
+  return { ...corners, ...(item.serviceIcon && corners.right === item.roleIcon ? { artwork: item.serviceIcon } : {}) };
 }
 
 /** "Stack member, ITable" reads as "Stack member · ITable"; an empty qualifier, or one that repeats the name, is dropped. */
@@ -176,7 +182,8 @@ function targetItem(target: ModelTarget, mode: Mode, diagnostics?: readonly Diag
   return {
     ...base,
     roleIcon: target.role === "webSocket" || target.role === "webSocketAuthorizer" ? "webSocket"
-      : target.role === "event" ? "event" : target.role === "tool" ? "agent" : undefined,
+      : target.role === "event" ? "event" : target.role === "customResource" ? "customResource"
+        : target.role === "tool" ? "agent" : undefined,
   };
 }
 
@@ -206,6 +213,7 @@ function resourceItem(resource: ModelResource, mode: Mode, managed: boolean, ava
   const graph = mode === "dev" ? "development" : "production";
   const presenceText = resource.stackUsage?.status === "unreferenced" ? `Not created in ${CDK_APP_FILE}, so synthesis leaves it out.`
     : resource.frameworkManaged ? `${managed ? "Framework-managed " : "A "}${resource.frameworkManaged === "database" ? "database" : "stack exporting root .env values"}${resource.absent ? `; absent in the ${graph} graph` : ""}.`
+    : resource.frameworkStack ? "Discovered in CDK source. Check the synthesized assembly for deployment-mode availability."
     : resource.absent
       ? `Absent in the ${graph} graph: declared undefined here, so nothing that reads it sees a value.`
       : resource.kind === "member" && resource.memberSource === "class"
@@ -265,7 +273,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
 
   // Compute, by where it runs.
   // HTTP, WebSocket, event and AgentCore tool functions, a column group each.
-  const lambdaGroups: Item[][] = [[], [], [], []];
+  const lambdaGroups: Item[][] = [[], [], [], [], []];
   const byVpc = new Map((model.networks ?? []).map(network => [network.id, { public: [] as Item[], private: [] as Item[], isolated: [] as Item[] }]));
   const agents: Item[] = [];
   const workflows: Item[] = [];
@@ -317,6 +325,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
     else if (target.kind === "workflow") workflows.push(item);
     else if (target.kind === "agent") agents.push(item);
     else if (target.role === "tool") lambdaGroups[3]!.push(item);
+    else if (target.role === "customResource") lambdaGroups[4]!.push(item);
     else if (target.role === "event") lambdaGroups[2]!.push(item);
     else if (target.role === "webSocket" || target.role === "webSocketAuthorizer") lambdaGroups[1]!.push(item);
     else lambdaGroups[0]!.push(item);
@@ -324,7 +333,7 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
   const compute: IslandSpec[] = [
     {
       id: "island:lambda", title: "Serverless compute", region: "compute",
-      caption: ["HTTP, WebSocket, event and AgentCore tool functions. VPC-attached functions remain on their subnet terraces.", "A tool inherits the deployment lanes of the gateways that expose it."],
+      caption: ["HTTP, WebSocket, event, AgentCore tool and Custom Resource functions. VPC-attached functions remain on their subnet terraces.", "A tool inherits the deployment lanes of the gateways that expose it."],
       bands: [{ id: "band:lambda", title: "Serverless compute", caption: [], h: 3, groups: lambdaGroups.filter((group) => group.length > 0) }],
     },
     ...(model.networks ?? []).map((network): IslandSpec => {
@@ -377,7 +386,8 @@ function islandSpecs(model: ModeModel, options: SceneOptions): IslandSpec[] {
               icon: "endpoint" as const,
               roleIcon: endpointServiceIcon(endpoint),
               serviceIcon: endpointServiceDetails(endpoint).icon,
-              label: `${endpoint} endpoint`,
+              // The endpoint picker's service name ("S3", "Bedrock · FIPS"); unknown services keep their ID.
+              label: `${endpointServiceDetails(endpoint).label} endpoint`,
               kindLabel: `${network?.gatewayEndpoints.includes(endpoint) ? "Gateway" : "Interface"} endpoint, ${inVpc}`,
               caption: [
                 network?.gatewayEndpoints.includes(endpoint)
@@ -792,7 +802,8 @@ export function buildScene(model: ModeModel, options: SceneOptions = {}): Scene 
   };
   const routingLinks: LayoutLink[] = edges.map((edge) => ({ id: edge.id, category: edge.category, weight: edge.edge.provenance === "source" ? 1 : 2,
     from: routingAnchor(edge.from), to: routingAnchor(edge.to) }));
-  const obstacles = [...layoutObstacles(footprints, positions), ...layoutLabels(footprints, positions, options.layoutSettings?.aspect), ...nodes.flatMap((node) => {
+  // Gateways and endpoints carry names too, so wires keep clear of their plaques and captions.
+  const obstacles = [...layoutObstacles(footprints, positions), ...layoutLabels(footprints, positions, options.layoutSettings?.aspect), ...[...nodes, ...props].flatMap((node) => {
     const tile = project({ x: node.gx, y: node.gy, h: node.h });
     return [{ id: node.id, bounds: {
       minX: Math.min(...node.geometry.hull.filter((_, at) => at % 2 === 0)), maxX: Math.max(...node.geometry.hull.filter((_, at) => at % 2 === 0)),

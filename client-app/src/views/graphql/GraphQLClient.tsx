@@ -39,7 +39,7 @@ export function GraphQLClient({ client, repositoryRoot, onExplore }: { readonly 
       <section aria-label="Client documents" className={workbenchPanelClasses("grid content-start gap-2")}>
         <WorkbenchListHeading count={documents.length}>Documents</WorkbenchListHeading>
         <TextInput id="graphql-operation-search" type="search" aria-label="Find an operation or fragment" placeholder="Find an operation or fragment" value={search} onChange={event => setSearch(event.target.value)} />
-        {documents.length ? <div className={catalogListClasses}>{documents.map(item => <button key={item.id} type="button" aria-label={`${item.name} ${item.kind}`} aria-pressed={document?.id === item.id} className={workbenchCompactChoiceClasses} onClick={() => setSelected(item.id)}>
+        {documents.length ? <div className={catalogListClasses}>{documents.map(item => <button key={item.id} type="button" aria-pressed={document?.id === item.id} className={workbenchCompactChoiceClasses} onClick={() => setSelected(item.id)}>
           <CatalogChoice name={item.name} kind={item.kind} />
         </button>)}</div> : <p className="m-0 px-3 text-caption text-graphite">No documents match “{search}”.</p>}
         <p className="m-0 px-3 text-caption text-graphite">{count(operations, "operation", "operations")} · {count(fragments, "fragment", "fragments")}</p>

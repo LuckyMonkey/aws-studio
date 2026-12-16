@@ -30,6 +30,21 @@ Map, Database, Board and resource-inspector references were preserved.
 The November 20 light theme audit refreshed the 17 active Chromium light references
 after side-by-side visual review. It also compared the dark views with fresh captures
 from the unchanged source to account for earlier drift in the checked-in references.
+The December 1 light theme refinement (graphite neutrals, neutral selection, quieter field
+rules, neutral elevation) refreshed 11 Chromium light references after side-by-side review:
+the Database, Deploy, Cognito, Domains and WebSockets desktop shells, and the six
+operations references. Each had passed before the change and differed only in palette. No
+dark reference changed: dark captures were compared pixel for pixel with the unchanged
+source. Light references that were already failing before that change (map desktop, map
+320, shared controls and the map-editing inspectors) were left for their owning work.
+The December 1 second pass (deeper canvas, raised segmented thumbs, light-only control and
+field depth, the light switch knob, unified amber) refreshed the same 11 Chromium light
+references after reviewing each expected, actual and diff image: every change was palette
+or shadow, with identical geometry. Each had passed on `c43f9d2` before the change. No dark
+reference changed, and the suite's 30 failures on `c43f9d2` (stale dark shell and operations
+references after that commit's UI work, stale light map and gallery references, and
+behavioural document-style, inspector-styling and narrow-navigation checks) were identical
+before and after; none were regenerated.
 The browser configuration keeps the Chromium sandbox enabled.
 Map captures read the existing camera/viewport diagnostics until they remain stable
 for 250ms, covering the application's 180ms aspect-layout debounce. Inspector
@@ -54,16 +69,12 @@ The light theme's Development color meets normal-text contrast on paper.
 The gallery checks the **Modified** sample through the same axe rules as the other
 surfaces.
 
-`assets/fonts/` pins the four Latin faces the application requests from Google: two
-Barlow Semi Condensed display faces and two JetBrains Mono faces. The application
-serves its Barlow UI faces itself from `public/fonts/`, byte-identical to the
-`barlow-*.woff2` files here, so the reviewed references still render with the same
-unhinted outlines. The frozen original build asked Google for Barlow; only
-`STUDIO_BROWSER_BASELINE=1` appends `legacy-barlow.css` to the fixture stylesheet
-and permits those requests. `sources.json` records original URLs and SHA-256 values;
-upstream OFL licenses accompany the files. The font stylesheet and binaries are
-fulfilled locally, so Google availability, font cache state and fallback-font timing
-cannot change screenshot geometry.
+The application serves Barlow, Barlow Semi Condensed and JetBrains Mono from
+`public/fonts/`. `assets/fonts/` pins the same Latin font files and their upstream
+OFL licenses for frozen baseline comparisons. `STUDIO_BROWSER_BASELINE=1` appends
+`legacy-barlow.css` to the fixture stylesheet to fulfill the original app's
+Barlow requests. `sources.json` records original URLs and SHA-256 values.
+Both the current previews and the frozen baseline load their fonts locally.
 
 Original migration references were captured from commit `69dbe222` before the
 Tailwind source changes. The one-off `STUDIO_BROWSER_BASELINE=1` option previews

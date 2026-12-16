@@ -82,7 +82,7 @@ export function LambdaGatewayBindings({ target }: { readonly target: ModelTarget
       if (!attached && original < 0) return [];
       const next = attached ? tools.filter(tool => tool !== target.id) : [...tools.slice(0, original), target.id, ...tools.slice(original)];
       return [<InspectorResourceRow key={gateway.id} data-slot="lambda-gateway-binding" icon={icon} title={gatewayLink}
-        trailing={<button type="button" className={iconButtonClasses()} disabled={blocked || !canEditTools(gateway)}
+        trailing={<button type="button" className={iconButtonClasses({ variant: "quiet", tone: attached ? "danger" : "default" })} disabled={blocked || !canEditTools(gateway)}
           aria-label={attached ? `Remove gateway ${name}` : `Undo removal of gateway ${name}`}
           onClick={() => { draft.setGatewayTools(gateway.id, next); picker.current?.focus(); }}>
           {attached ? <Trash2 size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
@@ -106,12 +106,12 @@ export function LambdaGatewayBindings({ target }: { readonly target: ModelTarget
           const label = routeLabel(route);
           return <li key={route.id} className="flex min-w-0 items-center gap-2" data-slot="lambda-gateway-route">
             <div className="min-w-0 flex-1">
-              <button type="button" className={cx(buttonClasses({ variant: "link" }), "font-mono")} onClick={() => select(route.id)}>{label}</button>
+              <button type="button" className={cx(buttonClasses({ variant: "link" }), "font-mono text-meta")} onClick={() => select(route.id)}>{label}</button>
               {pending ? <span className="block" role="status">Removal staged</span> : null}
               {guarded ? <span className="block">Detach the other routes before the guarded $connect route.</span> : null}
             </div>
             {gatewayEditable(gateway) && isDeveloperOwned(model, route.id) ? (
-              <button type="button" className={iconButtonClasses()} disabled={blocked || guarded}
+              <button type="button" className={iconButtonClasses({ variant: "quiet", tone: pending ? "default" : "danger" })} disabled={blocked || guarded}
                 aria-label={`${pending ? "Undo removal of" : "Remove route"} ${label} on ${name}`}
                 onClick={() => removeOrRestore(gateway, route, pending)}>
                 {pending ? <RotateCcw size={14} aria-hidden /> : <Trash2 size={14} aria-hidden />}

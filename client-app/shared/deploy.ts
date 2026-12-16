@@ -1,4 +1,5 @@
 import type { OperationRequest, JobView } from "./operations";
+import type { StackHookRunView, StackHookView } from "./stack-hooks";
 
 /**
  * Deploy & Run, as the server and the page share it.
@@ -225,6 +226,8 @@ export interface ResourceChangeView {
   readonly details?: readonly string[];
 }
 
+export type PlanResultStatus = "succeeded" | "partial" | "unverified" | "export-failed" | "hook-failed" | "failed" | "interrupted";
+
 export interface PlanView {
   /** Whether this saved assembly still represents the current deployment sources and connection. */
   readonly synthesis?: { readonly current: boolean; readonly reason?: string };
@@ -256,9 +259,11 @@ export interface PlanView {
   readonly iamBroadening: boolean;
   readonly confirmation: { readonly level: "none" | "click" | "name"; readonly reasons: readonly string[] };
   readonly uncertainties: readonly string[];
+  readonly databaseConsequences?: readonly string[];
   readonly retainedStacks?: readonly { readonly name: string; readonly status: string }[];
   readonly reviewEvidence?: { readonly security: string; readonly templates: string; readonly problems: readonly string[] };
-  readonly result?: { readonly status: "succeeded" | "partial" | "unverified" | "export-failed" | "failed" | "interrupted"; readonly secretUpdates?: readonly string[]; readonly problem?: string; readonly deferred: readonly string[]; readonly verification: { readonly verified: boolean; readonly stacks: readonly { readonly name: string; readonly problem?: string }[] } };
+  readonly stackHooks?: readonly StackHookView[];
+  readonly result?: { readonly status: PlanResultStatus; readonly secretUpdates?: readonly string[]; readonly problem?: string; readonly deferred: readonly string[]; readonly verification: { readonly verified: boolean; readonly stacks: readonly { readonly name: string; readonly problem?: string }[] }; readonly stackHookRun?: StackHookRunView };
 }
 
 export interface TeardownPlanView {
@@ -278,6 +283,7 @@ export interface TeardownPlanView {
   readonly remains: readonly { readonly stack: string; readonly logicalId: string; readonly type: string; readonly policy: string }[];
   readonly secrets: readonly string[];
   readonly record: boolean;
+  readonly stackHooks?: readonly StackHookView[];
 }
 
 export interface DriftView {
@@ -323,7 +329,7 @@ export interface PlanSummaryView {
   readonly status: PlanView["status"] | "unfinished";
   readonly createdAt: string;
   readonly expired: boolean;
-  readonly applied?: "succeeded" | "partial" | "unverified" | "export-failed" | "failed" | "interrupted";
+  readonly applied?: PlanResultStatus;
   /** After a partial apply: the stacks to plan now that what they import exists. */
   readonly deferred?: readonly string[];
 }

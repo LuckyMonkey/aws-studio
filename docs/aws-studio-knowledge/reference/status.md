@@ -17,7 +17,7 @@ related:
 # Implementation status and direction
 
 This page explains implementation maturity. The
-[capability matrix](capabilities.md) lists the supported surfaces in detail.
+[capability matrix](capabilities.md) lists the source surfaces in detail.
 The [product overview](../../AWS-STUDIO.md) explains how the parts fit together.
 
 ## Interpreting evidence

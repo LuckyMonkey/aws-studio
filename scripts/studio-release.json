@@ -1,4 +1,8 @@
 {
   "frameworkVersion": "1.0.0",
-  "runtime": { "node": "26.13.0", "npm": "11.20.0" }
+  "runtime": {
+    "node": "26.13.0",
+    "npm": "11.20.0"
+  },
+  "frameworkIntegrity": "sha512-RkXL9iTWkalDWbcWcqk/0Jn1A4rySywBeHvA0KzGrp/qdiz6NZnwgaUdt2JrBIvAPj8WneksiqckV0TONFA43Q=="
 }

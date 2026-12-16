@@ -2,6 +2,7 @@ import { gatewayModels } from "../shared/gateways";
 import { frameworkManagedIds } from "../shared/framework-management";
 import assert from "./support/assert";
 import { createSnapshotFixture } from "./support/source-fixture";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Mode, ModeModel, ModelResource, Snapshot } from "../shared/model";
@@ -90,17 +91,26 @@ test("a route follows its target's lanes and names the front door it deploys beh
 
 test("containers, workflows and agents name their AWS service", () => {
   assert.equal(factsOf("task:invocation-test-task").places[1]?.where, "Amazon ECS · public subnet");
-  assert.equal(factsOf("workflow:invocation-test-workflow").places[1]?.where, "AWS Step Functions");
+  const workflow = "workflow:invocation-test-workflow";
+  const fromStarter = factsOf(workflow);
+  if (snapshot.models.prod.targets.find(target => target.ref === workflow)?.lanes.deploy === "local-only") {
+    assert.deepEqual(labels(fromStarter), ["dev: Your machine"], "the writer starter keeps the example workflow local");
+    const inProduction = (model: ModeModel): ModeModel => ({ ...model, targets: model.targets.map(target =>
+      target.ref === workflow ? { ...target, lanes: { ...target.lanes, cloud: true, prod: true } } : target) });
+    assert.equal(factsOf(workflow, "dev", { dev: inProduction(snapshot.models.dev), prod: inProduction(snapshot.models.prod) }).places.find(place => place.env === "prod")?.where, "AWS Step Functions");
+  } else assert.equal(fromStarter.places.find(place => place.env === "prod")?.where, "AWS Step Functions");
   assert.equal(factsOf("agent:example-agent").places[1]?.where, "AgentCore Runtime");
 });
 
 test("framework-managed resources are flagged and application declarations are not", () => {
   const database = factsOf("database:application");
   assert.deepEqual(labels(database), ["dev: Your machine · Docker Compose", "prod: Amazon RDS · isolated subnet"]);
-  assert.equal(database.frameworkManaged, true);
+  assert.equal(database.frameworkManaged, false);
   for (const id of ["resource:rds", "resource:rds.database", "local:postgres"]) assert.deepEqual(factsOf(id), database);
   assert.deepEqual(labels(factsOf("framework-stack:DevLambdaReplayStack")), ["dev: CloudFormation stack"]);
-  for (const id of ["framework-stack:DevLambdaReplayStack", "framework-stack:FrontendWebsiteS3Stack", "gateway:http", "gateway:websocket"]) assert.equal(factsOf(id).frameworkManaged, true, id);
+  for (const id of ["framework-stack:DevLambdaReplayStack", "framework-stack:FrontendWebsiteS3Stack"]) assert.equal(factsOf(id).frameworkManaged, true, id);
+  const declaresGateways = existsSync(path.join(fixture.root, "framework-config/workloads/api-gateways.ts"));
+  for (const id of ["gateway:http", "gateway:websocket"]) assert.equal(factsOf(id).frameworkManaged, !declaresGateways, id);
   assert.deepEqual(labels(factsOf("gateway:http")), ["dev: Your machine", "prod: API Gateway HTTP API"]);
   assert.equal(factsOf("resource:openaiApiKey").frameworkManaged, false);
   assert.deepEqual(labels(factsOf("resource:openaiApiKey")), ["dev: AWS Secrets Manager", "prod: AWS Secrets Manager"]);
@@ -284,8 +294,11 @@ test("every resource's pills follow the graphs that hold it, whatever its kind",
     seen.add(snapshot.models[mode].resources.find((candidate) => candidate.id === node.id)?.kind ?? "?");
   }
   for (const kind of ["stack", "secret", "input", "group", "envFile"]) assert.ok(seen.has(kind), `the sweep reaches a ${kind}`);
-  const writer = snapshot.models.prod.managedDatabase!.resource;
-  assert.deepEqual(labels(nodeHoverFacts({ id: writer, entity: "resource" }, indexes())), ["prod: Amazon RDS · isolated subnet"]);
+  const database = snapshot.models.prod.managedDatabase!;
+  const writer = database.resource;
+  const directWriter = database.provisioning === "framework" ? "prod: Amazon RDS" : "prod: Amazon RDS · isolated subnet";
+  assert.deepEqual(labels(nodeHoverFacts({ id: writer, entity: "resource" }, indexes())), [directWriter]);
+  assert.deepEqual(labels(factsOf(writer)), ["dev: Your machine · Docker Compose", "prod: Amazon RDS · isolated subnet"]);
 });
 
 test("a workload no environment deploys has no environment labels and no extra reason", () => {

@@ -6,11 +6,12 @@ export const ICONS = {
   lambda: ["aws/lambda", "AWS Lambda"],
   gateway: ["aws/api-gateway", "Amazon API Gateway"],
   webSocket: ["generic/cable", "WebSocket"],
-  /** The unplug glyph in the WebSocket blue, for the badge on a WebSocket Lambda's plaque. */
-  webSocketBadge: ["generic/unplug-blue", "WebSocket"],
+  /** White full-duplex arrows (⇄), for the WebSocket blue badge on a WebSocket Lambda's plaque. */
+  webSocketBadge: ["generic/duplex-white", "WebSocket"],
   event: ["generic/zap", "Event invocation"],
   /** The event glyph in dark ink, for the yellow badge on an event Lambda's plaque. */
   eventBadge: ["generic/zap-dark", "Event invocation"],
+  customResource: ["generic/stack-hooks-logo-final", "Custom Resource"],
   internetGateway: ["aws/internet-gateway", "VPC internet gateway"],
   natGateway: ["aws/nat-gateway", "VPC NAT gateway"],
   endpoint: ["aws/vpc-endpoint", "VPC endpoint"],
@@ -46,8 +47,20 @@ export const ICONS = {
 export type IconKey = keyof typeof ICONS;
 export const iconUrl = (key: IconKey): string => `${basePath()}icons/${ICONS[key][0]}.svg`;
 
-/** AWS service artwork is a full-bleed coloured tile already, so a badge lets it fill the badge instead of framing it in a plate. */
-export const carriesOwnTile = (key: IconKey): boolean => ICONS[key][0].startsWith("aws/");
+/**
+ * A resource icon's corner badges, as the map paints them (`iconBadges` in `scene/build.ts`):
+ * a role, issue or service badge at the lower right and, when that corner is taken, the role or
+ * ownership lock at the lower left. `EntityIcon` draws the same badges beside a name.
+ */
+export interface IconBadges {
+  readonly right?: IconKey;
+  readonly left?: IconKey;
+  /** Service artwork that fills the right badge: a VPC endpoint's service. */
+  readonly artwork?: string;
+}
+
+/** Full-bleed artwork fills the badge. Other icons are inset on a plate. */
+export const carriesOwnTile = (key: IconKey): boolean => key === "customResource" || ICONS[key][0].startsWith("aws/");
 
 /** Service badge on a VPC endpoint; reuse the same local service artwork as nodes. */
 export function endpointServiceIcon(service: string): IconKey {

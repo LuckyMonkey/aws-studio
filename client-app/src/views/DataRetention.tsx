@@ -1,6 +1,14 @@
-import { dialogPrimaryActionClasses } from "../inspector-ui";
+import {
+  dialogPrimaryActionClasses,
+  inspectorActionLinkClasses,
+  inspectorFieldClasses,
+  inspectorHelpClasses,
+  inspectorLabelClasses,
+  inspectorNoteClasses,
+  inspectorRowActionsClasses,
+} from "../inspector-ui";
 import { useDeploymentOverview } from "../deploy/observations";
-import { InspectorSummary } from "./InspectorUI";
+import { InspectorDisclosure, InspectorSummary } from "./InspectorUI";
 import { Select, TextInput } from "../ui/FormControls";
 import { buttonClasses } from "../ui/Button";
 import { cardClasses, noticeClasses } from "../ui/Surface";
@@ -15,7 +23,7 @@ import {
   pageTitleClasses,
 } from "./DocumentUI";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Database as DatabaseIcon } from "lucide-react";
 import type { Mode } from "../../shared/model";
@@ -31,6 +39,7 @@ import { call } from "../http";
 import { deployApi } from "../deploy/api";
 import { useStudio } from "../studio";
 import { AwsConnectionSummary } from "./AwsConnectionSummary";
+import { RetryNotice } from "./RetryNotice";
 import {
   WorkbenchDialog,
   WorkbenchPageHeader,
@@ -111,14 +120,18 @@ export function DataRetention({
   const wantedMode = productionInspector ? "prod" : suppliedSelection?.mode ?? requestedMode ?? selectedMode;
   const [mode, setMode] = useState<Mode>(wantedMode);
   const [source, setSource] = useState<StatefulSource>();
+  const [sourceReadError, setSourceReadError] = useState<string>();
+  const [readingSource, setReadingSource] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string>(),
     [message, setMessage] = useState<string>();
   const [plan, setPlan] = useState<StatefulPlan>();
+  const fieldId = useId();
   const connectionKey = JSON.stringify([selectedMode, awsProfile, live.awsConnectionRevision]);
   const currentConnection = useRef(connectionKey);
   currentConnection.current = connectionKey;
   const generation = useRef(0);
+  const sourceRead = useRef(0);
   const sourceBusy = draft.dirty || !!draftState.busy || live.evaluating || draft.conflict;
   const databasePage = kind === "database" && !suppliedSelection && appearance === "workbench";
   const localDatabase = databasePage && mode === "dev";
@@ -135,33 +148,44 @@ export function DataRetention({
     }
   };
   const load = async (selected: Mode, request: number) => {
-    const next = await call<StatefulSource>(`/stateful-resources/source?mode=${selected}`);
-    if (generation.current === request) setSource(next);
+    const read = ++sourceRead.current;
+    const current = () => generation.current === request && sourceRead.current === read;
+    setReadingSource(true);
+    try {
+      const next = await call<StatefulSource>(`/stateful-resources/source?mode=${selected}`);
+      if (current()) {
+        setSource(next);
+        setSourceReadError(undefined);
+      }
+    } catch (error) {
+      if (current()) setSourceReadError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (current()) setReadingSource(false);
+    }
   };
-  const reviewRetention = (kind: StatefulKind, retention: string) => {
+  const reviewPolicy = (kind: StatefulKind, change: { retention: string } | { deletionProtection: string }) => {
     if (!source) return;
     const request = generation.current;
     const connection = currentConnection.current;
     void run(async () => {
       const reviewed = await call<StatefulPlan>("/stateful-resources/retention/plan", {
-        mode, kind, retention, hash: source.hash, revision: snapshot.revision,
+        mode, kind, ...change, hash: source.hash, revision: snapshot.revision,
       });
       if (generation.current === request && currentConnection.current === connection) setPlan(reviewed);
     });
   };
+  const reviewRetention = (kind: StatefulKind, retention: string) => reviewPolicy(kind, { retention });
   useEffect(() => {
     setMode(wantedMode);
   }, [wantedMode]);
   useEffect(() => {
     const request = ++generation.current;
     setSource(undefined);
+    setSourceReadError(undefined);
     setPlan(undefined);
     setError(undefined);
     setMessage(undefined);
-    void load(mode, request).catch((error) => {
-      if (generation.current === request)
-        setError(error instanceof Error ? error.message : String(error));
-    });
+    void load(mode, request);
     return () => {
       generation.current++;
     };
@@ -170,18 +194,112 @@ export function DataRetention({
   const kinds: readonly StatefulKind[] = kind ? [kind] : ["database", "cognito"];
   const database = source?.resources.database;
   const retainsDatabase = (database?.retention ?? (source?.legacy.retain ? "retain" : "remove")) === "retain";
-  return (
-    <section
-      className={productionInspector ? "grid min-w-0 gap-2" : styles.content}
-      aria-label="Stateful retention and reuse"
-      data-slot="data-retention"
-    >
-      {productionInspector ? (
+  // The lifecycle review opens from either presentation of the retention controls.
+  const reviewDialog = plan ? (
+    <WorkbenchDialog
+      titleClassName={styles.heading}
+      title="Review lifecycle source"
+      busy={busy}
+      onClose={() => setPlan(undefined)}
+      footer={
         <>
-          <label className={styles.label}>
-            When the production stack is deleted
+          <button
+            className={buttonClasses({ variant: "quiet" })}
+            disabled={busy}
+            onClick={() => setPlan(undefined)}
+          >
+            Cancel
+          </button>
+          <button
+            className={cx(dialogPrimaryActionClasses, buttonClasses({ variant: "primary" }))}
+            disabled={busy || sourceBusy}
+            onClick={() =>
+              void run(async () => {
+                const request = generation.current;
+                const connection = currentConnection.current;
+                const result = await call<{ message: string }>("/stateful-resources/apply", {
+                  planId: plan.planId,
+                });
+                if (generation.current !== request || currentConnection.current !== connection) return;
+                setPlan(undefined);
+                setMessage(result.message);
+                await load(mode, request);
+              })
+            }
+            data-variant="primary"
+          >
+            Save lifecycle source
+          </button>
+        </>
+      }
+    >
+      {error ? (
+        <p
+          role="alert"
+          className={noticeClasses()}
+        >
+          {error}
+        </p>
+      ) : null}
+      <ul className="text-caption leading-[1.8]">
+        {plan.effects.map((effect) => (
+          <li key={effect}>{effect}</li>
+        ))}
+      </ul>
+      {(plan.inspection?.evidence?.checks ?? plan.inspection?.checks)?.length ? (
+        <details className={styles.details}>
+          <InspectorSummary className={styles.summary}>
+            Read-only compatibility evidence
+          </InspectorSummary>
+          <ul>
+            {(plan.inspection?.evidence?.checks ?? plan.inspection?.checks)?.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {plan.inspection?.warnings?.map((warning) => (
+        <p
+          key={warning}
+          className={noticeClasses()}
+        >
+          {warning}
+        </p>
+      ))}
+      {plan.changes.map((change) => (
+        <pre
+          key={change.file}
+          className={cx("min-w-0 max-w-full overflow-auto", retentionCodeClasses)}
+        >
+          {change.diff.unified}
+        </pre>
+      ))}
+    </WorkbenchDialog>
+  ) : null;
+  if (productionInspector) {
+    // One of Production RDS's groups, with the same ruled summary and field geometry as its
+    // siblings. It opens itself when the policy cannot be read, so the problem is never hidden.
+    const policyError = sourceReadError ?? error;
+    return (
+      <InspectorDisclosure
+        title="Retention and recovery"
+        embedded
+        className="border-t border-rule"
+        open={policyError || source?.problems.length ? true : undefined}
+        contentClassName="grid min-w-0 gap-3"
+        data-slot="data-retention"
+      >
+        <div data-slot="fields">
+          <div className={inspectorFieldClasses} data-slot="field">
+            <label className={inspectorLabelClasses} htmlFor={`${fieldId}-retention`} data-slot="field-label">
+              When the production stack is deleted
+            </label>
             <Select
+              id={`${fieldId}-retention`}
+              controlSize="panel"
+              className="w-full"
               aria-label="Production database retention"
+              aria-describedby={`${fieldId}-retention-help`}
               value={database?.retention ?? "inherit"}
               disabled={busy || sourceBusy || !source || !!source.problems.length || !!database?.reference}
               onChange={event => reviewRetention("database", event.target.value)}
@@ -190,18 +308,49 @@ export function DataRetention({
               <option value="retain">Keep database</option>
               <option value="remove">Take a final snapshot</option>
             </Select>
-          </label>
-          {error || source?.problems.length ? <p role="alert" className={noticeClasses()}>{error ?? "Resolve the retention policy in source."}</p> : null}
-          {message ? <p role="status" className={styles.support}>{message}</p> : null}
-          <p className={styles.support}>
-            {sourceBusy ? "Finish the current source draft before reviewing retention."
-              : database?.reference ? "This deployment reconnects an existing database."
-              : source && retainsDatabase ? "Deploy this policy before teardown. The retained database and network can continue billing."
-              : source ? "Review the deployed policy before teardown. A final snapshot can continue billing for storage." : "Loading retention policy…"}
-          </p>
-          <Link to="/database/retention" hash="production" className={cx("justify-self-start", buttonClasses({ variant: "link" }))}>Database recovery</Link>
-        </>
-      ) : <>
+            <span id={`${fieldId}-retention-help`} className={inspectorHelpClasses}>
+              {sourceBusy ? "Finish the current source draft before reviewing retention."
+                : database?.reference ? "This deployment reconnects an existing database."
+                : source && retainsDatabase ? "Deploy this policy before teardown. The retained database and network can continue billing."
+                : source ? "Review the deployed policy before teardown. A final snapshot can continue billing for storage." : "Loading retention policy…"}
+            </span>
+          </div>
+          {source?.editDatabaseDeletionProtection ? (
+            <div className={inspectorFieldClasses} data-slot="field">
+              <label className={inspectorLabelClasses} htmlFor={`${fieldId}-protection`} data-slot="field-label">
+                Deletion protection
+              </label>
+              <Select
+                id={`${fieldId}-protection`}
+                controlSize="panel"
+                className="w-full"
+                aria-label="Production database deletion protection"
+                value={database?.deletionProtection === undefined ? "inherit" : database.deletionProtection ? "on" : "off"}
+                disabled={busy || sourceBusy || !!source.problems.length || !!database?.reference}
+                onChange={event => reviewPolicy("database", { deletionProtection: event.target.value })}
+              >
+                <option value="inherit">Follow retention policy</option>
+                <option value="on">Protect the writer</option>
+                <option value="off">Disable protection</option>
+              </Select>
+            </div>
+          ) : null}
+        </div>
+        {policyError || source?.problems.length ? <p role="alert" className={noticeClasses()}>{policyError ?? "Resolve the retention policy in source."}</p> : null}
+        {message ? <p role="status" className={inspectorNoteClasses}>{message}</p> : null}
+        <div className={inspectorRowActionsClasses}>
+          <Link to="/database/retention" hash="production" className={inspectorActionLinkClasses}>Database recovery</Link>
+        </div>
+        {reviewDialog}
+      </InspectorDisclosure>
+    );
+  }
+  return (
+    <section
+      className={styles.content}
+      aria-label="Stateful retention and reuse"
+      data-slot="data-retention"
+    >
       {databasePage ? (
         <WorkbenchPageHeader
           icon={DatabaseIcon}
@@ -222,6 +371,14 @@ export function DataRetention({
           </p>
         </>
       )}
+      {sourceReadError !== undefined ? (
+        <RetryNotice
+          message={<>Couldn’t read the retention policy. {sourceReadError}</>}
+          retryLabel="Retry retention policy"
+          retrying={readingSource}
+          onRetry={() => void load(mode, generation.current)}
+        />
+      ) : null}
       {error ? (
         <p className={noticeClasses()} role="alert">
           {error}
@@ -296,7 +453,7 @@ export function DataRetention({
                       : value?.reference ? "Existing database · externally managed"
                       : `${effective === "retain" ? "Keep the database" : "Remove the database"}${value?.retention ? " · configured policy" : " · inherited default"}`
                     : `${effective === "retain" ? "Retain" : "Remove"}${value?.retention ? " · explicit TypeScript policy" : " · inherited legacy policy"}`
-                  : "Loading source…"}
+                  : sourceReadError !== undefined && !readingSource ? "Policy source unavailable" : "Loading source…"}
               </p>
               {databasePage && mode === "prod" ? <p className={styles.paragraph}>
                 {source?.problems.length
@@ -425,88 +582,7 @@ export function DataRetention({
           passwords cannot be recreated by referencing a new empty pool.
         </p>
       </details>
-      </>}
-      {plan ? (
-        <WorkbenchDialog
-          titleClassName={styles.heading}
-          title="Review lifecycle source"
-          busy={busy}
-          onClose={() => setPlan(undefined)}
-          footer={
-            <>
-              <button
-                className={buttonClasses({ variant: "quiet" })}
-                disabled={busy}
-                onClick={() => setPlan(undefined)}
-              >
-                Cancel
-              </button>
-              <button
-                className={cx(dialogPrimaryActionClasses, buttonClasses({ variant: "primary" }))}
-                disabled={busy || sourceBusy}
-                onClick={() =>
-                  void run(async () => {
-                    const request = generation.current;
-                    const connection = currentConnection.current;
-                    const result = await call<{ message: string }>("/stateful-resources/apply", {
-                      planId: plan.planId,
-                    });
-                    if (generation.current !== request || currentConnection.current !== connection) return;
-                    setPlan(undefined);
-                    setMessage(result.message);
-                    await load(mode, request);
-                  })
-                }
-                data-variant="primary"
-              >
-                Save lifecycle source
-              </button>
-            </>
-          }
-        >
-          {error ? (
-            <p
-              role="alert"
-              className={noticeClasses()}
-            >
-              {error}
-            </p>
-          ) : null}
-          <ul className="text-caption leading-[1.8]">
-            {plan.effects.map((effect) => (
-              <li key={effect}>{effect}</li>
-            ))}
-          </ul>
-          {(plan.inspection?.evidence?.checks ?? plan.inspection?.checks)?.length ? (
-            <details className={styles.details}>
-              <InspectorSummary className={styles.summary}>
-                Read-only compatibility evidence
-              </InspectorSummary>
-              <ul>
-                {(plan.inspection?.evidence?.checks ?? plan.inspection?.checks)?.map((check) => (
-                  <li key={check}>{check}</li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-          {plan.inspection?.warnings?.map((warning) => (
-            <p
-              key={warning}
-              className={noticeClasses()}
-            >
-              {warning}
-            </p>
-          ))}
-          {plan.changes.map((change) => (
-            <pre
-              key={change.file}
-              className={cx("min-w-0 max-w-full overflow-auto", retentionCodeClasses)}
-            >
-              {change.diff.unified}
-            </pre>
-          ))}
-        </WorkbenchDialog>
-      ) : null}
+      {reviewDialog}
     </section>
   );
 }

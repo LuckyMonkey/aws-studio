@@ -20,6 +20,7 @@ import { useSnapshot } from "./snapshot";
 import { StudioProvider } from "./studio";
 import { GlobalDeploymentObservations } from "./deploy/observations";
 import { Shell } from "./views/Shell";
+import { WorkspaceNotFound } from "./views/WorkspaceNotFound";
 import "./styles.css";
 import { preloadMapIcons } from "./icon-images";
 import { initializeStudioTheme } from "./theme";
@@ -108,6 +109,7 @@ export function Root() {
 
 const rootRoute = createRootRoute({
   component: Root,
+  staticData: { tabTitle: "Page not found" },
   validateSearch: (search: Record<string, unknown>): Search => ({
     ...(typeof search.select === "string" ? { select: search.select } : {}),
     ...(typeof search.lens === "string" ? { lens: search.lens } : {}),
@@ -117,6 +119,7 @@ const rootRoute = createRootRoute({
 const isometricRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  staticData: { tabTitle: "Map" },
   component: lazyRouteComponent(() => import("./views/Isometric"), "Isometric"),
 });
 const legacyIsometricRoute = createRoute({
@@ -129,6 +132,7 @@ const legacyIsometricRoute = createRoute({
 const databaseRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/database",
+  staticData: { tabTitle: "Database" },
   component: lazyRouteComponent(() => import("./views/Database"), "Database"),
 });
 const databaseIndexRoute = createRoute({
@@ -138,19 +142,21 @@ const databaseIndexRoute = createRoute({
     throw redirect({ to: location.hash === "status" ? "/database/status" : "/database/schema", search, replace: true });
   },
 });
-const databaseSchemaRoute = createRoute({ getParentRoute: () => databaseRoute, path: "schema", component: () => null });
-const databaseHistoryRoute = createRoute({ getParentRoute: () => databaseRoute, path: "history", component: () => null });
-const databaseStatusRoute = createRoute({ getParentRoute: () => databaseRoute, path: "status", component: () => null });
-const databaseSqlRoute = createRoute({ getParentRoute: () => databaseRoute, path: "sql", component: () => null });
-const databaseRetentionRoute = createRoute({ getParentRoute: () => databaseRoute, path: "retention", component: () => null });
+const databaseSchemaRoute = createRoute({ getParentRoute: () => databaseRoute, path: "schema", staticData: { tabTitle: "Schema" }, component: () => null });
+const databaseHistoryRoute = createRoute({ getParentRoute: () => databaseRoute, path: "history", staticData: { tabTitle: "History & migrations" }, component: () => null });
+const databaseStatusRoute = createRoute({ getParentRoute: () => databaseRoute, path: "status", staticData: { tabTitle: "Database status" }, component: () => null });
+const databaseSqlRoute = createRoute({ getParentRoute: () => databaseRoute, path: "sql", staticData: { tabTitle: "Saved SQL" }, component: () => null });
+const databaseRetentionRoute = createRoute({ getParentRoute: () => databaseRoute, path: "retention", staticData: { tabTitle: "Data retention" }, component: () => null });
 const deployRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/deploy",
+  staticData: { tabTitle: "Deploy" },
   component: lazyRouteComponent(() => import("./views/Deploy"), "Deploy"),
 });
 const graphqlRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/graphql",
+  staticData: { tabTitle: "GraphQL" },
   component: lazyRouteComponent(() => import("./views/GraphQL"), "GraphQL"),
   validateSearch: (search: Record<string, unknown>): { document?: string } => typeof search.document === "string" && search.document.length <= 1000 ? { document: search.document } : {},
 });
@@ -161,12 +167,13 @@ const graphqlIndexRoute = createRoute({
     throw redirect({ to: "/graphql/schema", search, replace: true });
   },
 });
-const graphqlSchemaRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "schema", component: () => null });
-const graphqlExplorerRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "explorer", component: () => null });
-const graphqlClientRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "client", component: () => null });
+const graphqlSchemaRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "schema", staticData: { tabTitle: "Schema" }, component: () => null });
+const graphqlExplorerRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "explorer", staticData: { tabTitle: "Explorer" }, component: () => null });
+const graphqlClientRoute = createRoute({ getParentRoute: () => graphqlRoute, path: "client", staticData: { tabTitle: "Client" }, component: () => null });
 const cognitoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/cognito",
+  staticData: { tabTitle: "Cognito" },
   component: lazyRouteComponent(
     () => import("./views/AuthenticationWorkspace"),
     "AuthenticationWorkspace",
@@ -182,40 +189,45 @@ const cognitoIndexRoute = createRoute({
 const userPoolsRoute = createRoute({
   getParentRoute: () => cognitoRoute,
   path: "user-pools",
+  staticData: { tabTitle: "User Pools" },
   component: () => null,
 });
 const identityPoolsRoute = createRoute({
   getParentRoute: () => cognitoRoute,
   path: "identity-pools",
+  staticData: { tabTitle: "Identity Pools" },
   component: () => null,
 });
 const providersRoute = createRoute({
   getParentRoute: () => cognitoRoute,
   path: "providers",
+  staticData: { tabTitle: "Providers" },
   component: () => null,
 });
 const permissionsRoute = createRoute({
   getParentRoute: () => cognitoRoute,
   path: "permissions",
+  staticData: { tabTitle: "Permissions & RBAC" },
   component: () => null,
 });
 const identityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/identity-pools",
-  beforeLoad: () => {
-    throw redirect({ to: "/cognito/identity-pools", replace: true });
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: "/cognito/identity-pools", search, replace: true });
   },
 });
 const legacyIdentityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/identity",
-  beforeLoad: () => {
-    throw redirect({ to: "/cognito/identity-pools", replace: true });
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: "/cognito/identity-pools", search, replace: true });
   },
 });
 const domainsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/domains",
+  staticData: { tabTitle: "Domains" },
   validateSearch: (search: Record<string, unknown>): { zone?: string; vpc?: string; newZone?: boolean } => ({
     ...(typeof search.zone === "string" ? { zone: search.zone } : {}),
     ...(typeof search.vpc === "string" ? { vpc: search.vpc } : {}),
@@ -226,6 +238,7 @@ const domainsRoute = createRoute({
 const webSocketsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/websockets",
+  staticData: { tabTitle: "WebSockets" },
   component: lazyRouteComponent(() => import("./views/websockets/WebSockets"), "WebSockets"),
 });
 const pluginPageRoute = createRoute({
@@ -249,8 +262,10 @@ const routeTree = rootRoute.addChildren([
   domainsRoute,
   webSocketsRoute,
 ]);
+// The fridge serves Studio under /aws-studio (vite base): the router shares that base path.
+const routerOptions = { routeTree, basepath: import.meta.env.BASE_URL.replace(/\/$/, "") || "/", notFoundMode: "root", defaultNotFoundComponent: WorkspaceNotFound } as const;
 function createStudioRouter() {
-  return createRouter({ routeTree, basepath: import.meta.env.BASE_URL.replace(/\/$/, "") || "/" });
+  return createRouter(routerOptions);
 }
 function isDirectDatabaseSchema(pathname: string) {
   return pathname === "/database/schema" || pathname === "/database/schema/";
@@ -262,11 +277,14 @@ interface Application {
 }
 const previous = import.meta.hot?.data.application as Application | undefined;
 const router = previous?.router ?? createStudioRouter();
-if (previous) router.update({ routeTree });
+if (previous) router.update(routerOptions);
 
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+  interface StaticDataRouteOption {
+    tabTitle?: string;
   }
 }
 

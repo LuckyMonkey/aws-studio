@@ -39,7 +39,9 @@ test("retained applied tasks withdraw saved-source confidence during a pending r
   await expect(page.getByRole("heading", { name: "Contract chain verified", exact: true })).toBeVisible();
   hold = true;
   await page.getByRole("button", { name: "Check again", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Contract update", exact: true })).toHaveCount(0);
+  const retained = page.getByRole("region", { name: "Contract update", exact: true });
+  await expect(retained.getByRole("heading", { name: "Contract run", exact: true })).toBeVisible();
+  await expect(retained.getByRole("heading", { name: "Check the saved contract", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Contract chain verified", exact: true })).toHaveCount(0);
   await expect(page.getByText("Current source needs checking", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Checking…", exact: true })).toBeDisabled();

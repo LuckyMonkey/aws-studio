@@ -74,6 +74,24 @@ test("repository template edits take effect immediately and fingerprint files, i
   assertScaffoldUnchanged(root, renderScaffold(root, "lambda/event", parameters).snapshot);
 });
 
+test("the bundled Custom Resource starter expires review when an app claims the template", () => {
+  const directory = copy();
+  const template = "lambda/custom-resource";
+  const base = path.join(directory, "framework-config/templates", template);
+  const bundled = renderScaffold(directory, template, parameters);
+  assert.match(bundled.files.get("index.ts")!, /case "delete"/);
+  mkdirSync(path.join(base, "files"), { recursive: true });
+  assert.throws(() => renderScaffold(directory, template, parameters), /template\.json/);
+  assert.throws(() => assertScaffoldUnchanged(directory, bundled.snapshot), /changed after review/);
+  writeFileSync(path.join(base, "template.json"), JSON.stringify({ schemaVersion: 1, id: template, kind: "lambda", localReplay: false }));
+  writeFileSync(path.join(base, "files/index.ts.template"), "export const {{handler}} = async () => ({ owner: 'application' });\n");
+  const app = renderScaffold(directory, template, parameters);
+  assert.match(app.files.get("index.ts")!, /owner: 'application'/);
+  assertScaffoldUnchanged(directory, app.snapshot);
+  rmSync(base, { recursive: true });
+  assert.throws(() => assertScaffoldUnchanged(directory, app.snapshot), /changed after review/);
+});
+
 test("templates reject invalid manifests, unknown tokens, missing entries and linked inputs", () => {
   const directory = copy(), base = path.join(directory, "framework-config/templates/lambda/event");
   const manifest = path.join(base, "template.json"), source = readFileSync(manifest, "utf8");

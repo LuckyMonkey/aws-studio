@@ -26,3 +26,19 @@ export function databaseStartupProblem(output) {
   }
   return undefined;
 }
+
+/** Convert build failures to a fixed summary for Studio Activity. */
+export function composeStartupProblem(output, prepareDatabase) {
+  const step = prepareDatabase ? "Prepare local database" : "Start local application containers";
+  const storageAction = "Check Docker Desktop storage with docker system df and free unused Docker build cache with docker builder prune.";
+  if (/no space left on device/i.test(output)) {
+    return `Docker storage ran out during ${step}. ${storageAction}`;
+  }
+  if (/GPG error|At least one invalid signature was encountered/i.test(output)) {
+    return `Debian package signature verification failed during ${step}. ${storageAction} If Docker has free space, check its clock before retrying.`;
+  }
+  if (/failed to (?:solve|build)/i.test(output)) {
+    return `Docker could not build an image during ${step}. Review the failed build step in Activity before retrying.`;
+  }
+  return undefined;
+}

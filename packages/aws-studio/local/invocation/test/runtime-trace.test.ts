@@ -54,7 +54,7 @@ test("container transport keeps the intended invocation while internal calls cre
   });
 });
 
-function fixture(beforeSpawn?: (directory: string) => void) {
+function fixture(beforeSpawn?: (directory: string) => void, probeTimeoutSeconds = 5) {
   const repositoryRoot = testProjectScratchRoot;
   mkdirSync(path.join(repositoryRoot, ".cache"), { recursive: true });
   const directory = mkdtempSync(
@@ -82,7 +82,7 @@ export async function lambdaHandler(input) {
     webSocket: [],
     services: [],
     events: [
-      { probe: { directory: "compute/.cache/test-fixtures/probe", timeoutSeconds: 1 } },
+      { probe: { directory: "compute/.cache/test-fixtures/probe", timeoutSeconds: probeTimeoutSeconds } },
     ],
     workflows: [
       {
@@ -263,7 +263,9 @@ test("real workflow Lambda children retain concurrent traces, execution parents,
 });
 
 test("workflow timeout and cancellation preserve their single terminal cause instead of reporting a second worker failure", async () => {
-  const f = fixture(),
+  // Only this deliberate hang needs a one-second worker deadline. Trace tests
+  // start several real child processes concurrently on shared runners.
+  const f = fixture(undefined, 1),
     events: DevelopmentObservation[] = [];
   const restore = setDevelopmentObservationSink((event) => events.push(event));
   try {

@@ -76,18 +76,24 @@ Grouping islands carry no owner record; a grouping does not own its entries' inf
 status and hover cards use the same rule. Managed map resources carry the mini lock, and
 endpoint service artwork keeps its own badge with the lock in the other lower corner. An
 issue (`src/issues.ts`) replaces the map lock: the problem's badge takes the right corner
-alone, while hover cards and inspector headers still state ownership. Picking and layout
+alone, while hover cards and inspector headers still state ownership. An inspector's identity
+icon (`EntityName`) carries the same corner badges as its map icon. The map view provides them
+from its scene through `MapIconBadges`. Like Resources rows, which show only the right corner,
+the identity icon keeps issue badges whatever the map's Errors filter, because the inspector
+states every issue. Picking and layout
 geometry include exactly the painted badges. Absence from the selected mode
 dims the whole icon, including its ownership context, without changing ownership.
 
 Every island inspector ends with one **Island entries** disclosure, after its controls
-and supporting sections. Environment-file islands use the same entry navigation;
+and supporting sections. A removable island (a VPC) follows it only with **Remove resource**,
+which is the last section of every removable resource. Environment-file islands use the same entry navigation;
 do not add a separate Files list. Below the header, every island section is an
 `InspectorDisclosure` that starts collapsed. An island's configuration is one
 **Settings** disclosure, as on workloads and gateways: shared defaults on Lambda and
 agent islands, network settings on a VPC, and a note on islands without defaults. It
-shows **Modified** or **Needs attention** while it holds a pending change. Islands carry
-no creation shortcuts; **Add to application** creates every resource type.
+shows **Modified** or **Needs attention** while it holds a pending change. Open
+**Add to application** for the Map's supported creators. The **Stacks** island
+shows stack classes discovered in native CDK.
 
 Workload headers list **Declared in** and **Implementation** as facts in the header's shared
 label column, with compact editor links. Healthy implementations add no separate section or
@@ -314,19 +320,54 @@ never scoped by which network is selected. Select an individual entry to change 
 deployment scope. Client mapping Dev/Prod pills
 continue to control file generation rather than workload deployment.
 
-The **Application database** node opens one inspector for both environments. Two plain
-implementation rows name local PostgreSQL and production RDS. **View schema** opens the
-shared schema, and **Local storage** identifies the Compose service and its volumes.
-**Production RDS** holds placement, data retention, capacity, availability, Proxy
-and maintenance. Connection paths appear with Proxy controls. Show optional fields as
-their prerequisites are enabled, with a reset action for existing overrides. Caller
-pool defaults and connected workloads sit below production settings. Application
-ownership needs no separate disclosure. An explicit framework owner keeps the standard
-ownership controls. A database backed by a project stack links to it under
-**Infrastructure → Inspect database stack**.
-**Database parameters** opens the production parameter inspector. The settings editor
-keeps its inline values editable as fallbacks. Links on each affected setting open
-its mapped public parameter or the exact production CDK variable.
+The **Application database** node, and each of its aliases (the RDS stack member and local
+PostgreSQL), opens one inspector for both environments in the same composition as every other
+declaration inspector:
+
+- **Header facts:**
+  - **Development:** local PostgreSQL, its image and volume.
+  - **Production:** Amazon RDS.
+  - **Schema:** the shared table count, linking to the schema.
+  - **Stack:** the owning stack, for a database backed by a project stack.
+  - Source lines for the declaration and its Compose service.
+- **Description**, **Tags**, **Ownership** and **Logs**.
+- **Settings:**
+  - An introduction stating that it applies to production RDS, with a **Database parameters**
+    link.
+  - Six collapsed groups in one ruled list: **Placement**, **Retention and recovery**,
+    **Capacity and storage**, **Availability and backups**, **Proxy and connections** and
+    **Maintenance and logs**.
+- **Connection pool defaults**.
+- **Access to this resource**: workloads that declare `database: true`, in the shared resource
+  rows with their role and pool size.
+- **Remove resource**.
+
+Settings starts closed. It shows **Modified** or **Needs attention** for staged database or
+placement changes, and opens itself on a settings or preview error. Nothing sits loose between
+its groups. The retention select, deletion protection, the retention note and **Database
+recovery** live in **Retention and recovery**, which opens itself when the policy cannot be read.
+Connection paths appear with Proxy controls. **Log exports** is one composite field
+(`inspectorWideFieldClasses`): a switch per log, with the setting's mapping and actions as its
+support row. Show optional fields as their prerequisites are enabled, with a reset action for
+existing overrides. A setting's facts (availability, resolution, mapping) precede its actions.
+Actions such as **Create and map input** and **Remove inline fallback** share one wrapping
+caption row.
+The database follows the declaration ownership rule: **Ownership** is always present, and the
+server decides which transitions it offers.
+
+**Database parameters** opens the production parameter inspector, a framework input group with
+the same header grammar as the others:
+
+- the **Framework input group** type label;
+- the Dev | Prod pair, read in production only;
+- ownership, then a **Database** fact linking back.
+
+Description and Ownership follow. **Public parameters** names the input file once in its
+description, and each row names only its variable. **Input mappings** is a ruled field list.
+**Deployment overrides** offers the file as an action, the setting chooser as a stacked field,
+and the configured overrides as a row of actions. The settings editor keeps its inline values
+editable as fallbacks. Links on each affected setting open its mapped public parameter or the
+exact production CDK variable.
 Placement stages one review for the database and its consumers. Existing RDS moves
 require cutover planning and a separate deployment.
 
@@ -343,8 +384,9 @@ inherited default visible after an override and offer a direct way to restore it
 Default, reset and collapsed provenance share one wrapping support row; expanding
 provenance uses the full width below it.
 Triggers, connections, environment bindings and permissions keep their own sections.
-Route inspectors group their owner's API authorizer under Settings and preview its
-draft access state. Path editing remains with the owning Lambda's Settings.
+Route inspectors open with a titled **Routing** section: **Served by** and **Methods** as
+facts, then the access and public-path notes. They group their owner's API authorizer under
+Settings and preview its draft access state. Path editing remains with the owning Lambda's Settings.
 
 Application-owned gateways share a **Settings** disclosure for Deploy and authorization.
 HTTP shows the Cognito authorizer switch and its user pool. Protected HTTP routes become
@@ -411,8 +453,11 @@ API versus WebSocket) so identically named routes and handlers remain distinguis
 
 ## Presentation details
 
-Every inspector follows these rules, so that generated content never repeats or crowds itself
-(audited across all 135 map inspectors in both modes on 2026-10-28):
+Every inspector follows these rules, so that generated content never repeats or crowds itself.
+They were audited across all 135 map inspectors in both modes on 2026-10-28. A second audit on
+2026-11-30 covered all 272 map and model inspectors per mode, closed and fully expanded. It
+measured each block's trailing space, text-to-rule clearance, type and control inventories.
+The rhythm, action and control rules below come from that audit.
 
 - Identity headers read in three steps: the type label, the identity block, then facts.
   - **Type label.** Every eyebrow is `InspectorKind`, islands and schema entities included. The
@@ -451,6 +496,71 @@ Every inspector follows these rules, so that generated content never repeats or 
 - Every section title sits the same distance below its rule. A 32 px heading action (the
   Description row, a leading switch or boolean field) keeps its target but overhangs the title
   line; a described section with an action moves its description clear of the overhang.
+- A navigational heading action (**Edit**, **View schema**, **Database parameters**) has one
+  treatment, `inspectorHeadingActionClasses`: caption size and weight 500, graphite at rest, ink
+  on hover or focus, no underline or icon. A command that adds something (**Add input**, **Add
+  parameter**) stays a quiet button.
+- Disclosures end the way they open. A closed summary has 8 px to the next rule and open content
+  has 16 px. An `embedded` disclosure is a row of its parent's ruled list. When it is the last
+  thing in an `InspectorSection` or `InspectorDisclosure`, the parent yields its bottom padding
+  to it. The two paddings never stack. Content between embedded groups is never loose. Give it a
+  group of its own, as **Retention and recovery** does, so every rule has a summary on each side.
+- A field row directly under its group's `<legend>` (or the legend's description) adds no top
+  padding. The heading's 12 px already separates them.
+- Block spacing uses gap containers, never trailing margins. A gap container's absent block
+  renders nothing (or is `empty:hidden`), so it leaves no gap or margin behind. Connection
+  details, bundle members and **Configuration and inputs** follow this: 12 px between blocks,
+  4 px between a heading and its explanation, 8 px from actions to their note, and 16 px
+  between Development and Production blocks.
+- Standalone action links (open a file, inspect, recover, create) use
+  `inspectorActionLinkClasses`: caption size in the ink colour wherever they sit. Row action
+  groups (`inspectorRowActionsClasses`) are ink too, so the same action never changes colour
+  between inspectors. A link inside a sentence keeps the sentence's size and colour. Adjacent
+  actions always share a wrapping row with a gap; they never run together inline.
+- Inspector actions are 32 px (`size: "regular"`), matching the 32 px fields beside them. Compact
+  28 px actions do not appear in the inspector. Row icon actions are quiet. Removal is quiet and
+  danger: graphite at rest, wash and refuse colour on hover or focus. Change, move and undo are
+  quiet. Neither draws a border.
+- Field text reads at the 14 px body size and monospace never falls below 11 px. Both floors come
+  from `inspectorContextClasses`, so a caption label wrapping its control cannot shrink the
+  control's text, and `code` inside a caption cannot compound below legibility. An explicit size
+  on the element still wins.
+- A switch has no trailing padding, so its track ends on the line the inputs, selects and pills
+  end on while the control stays inside its row. Its On/Off state reads at the 13 px label size.
+- Read-only facts anywhere in an inspector use `InspectorFacts` or its geometry: the 88 px label
+  column and 24 px pitch. This covers header facts, connection **From** and **To**, a route's
+  **Routing** facts, a Lambda's build facts, and body and evidence source lines (`Written`).
+  Only a source line inside a list row stays compact. Source-line labels use the header
+  vocabulary: **Declared in**, **Cataloged in**, **Field in**, **Assigned in**, **Linked in** and
+  **Derived from**, never a raw role name.
+- Declaration inspectors share one order:
+  1. Identity header and its facts.
+  2. **Description**, **Tags**, **Ownership** and **Logs**, where each applies.
+  3. The kind's own content, such as **Settings**, **Routes**, **Tools**, **Entries** or
+     **Declaration details**.
+  4. Relationships: **Permissions**, **Access to this resource**, **Triggers** and
+     **Connections**.
+  5. **Remove resource**, last.
+
+  Newer resources take this order rather than inventing their own. Relationships to other
+  inspectors that identify the resource are header facts, such as a member's **Stack**, an
+  entry's **Input group**, a database's **Schema** and a parameter group's **Database**. They
+  are not loose links.
+- Every section below the header has a title. A block of context (a route's **Routing**, a
+  network fixture's **Network**) is an `InspectorSection`, never an untitled `<section>`. A
+  secret's source block keeps the input's **Link to .env file** heading row and states
+  **Always on** where other inputs show the switch.
+- A count of zero is omitted. An empty disclosure says so when opened.
+- Every row removal is the quiet danger icon action, including tag rows. Tags have no
+  empty-state sentence, because **Add tag** already says it.
+- A switch inside a gap container uses `inspectorStackedSwitchFieldClasses`, its counterpart to
+  `inspectorStackedFieldClasses`. The ruled row recipe there would add its padding to the gap.
+  Supporting text recipes own no margins on any element.
+- An authorization badge appears once. A row that shows it passes `badge={false}` to
+  `AuthorizationDetails`. A grant's **Generated by** value is code only when it is a call or a
+  `helper: actions` expression, and prose otherwise.
+- Logs offers **Load older logs** only while older history exists. The framed entries region
+  waits for its first entry, so an empty run shows its sentence without an empty frame.
 - Counts use the shared `InspectorCount` chip beside a heading or supporting summary (right-aligned in
   `InspectorDisclosure`), never parentheses or bare numbers.
 - One disclosure marker: section disclosures draw the lucide chevron; every other summary
@@ -497,7 +607,7 @@ secondary actions; the next/commit action sits at the end of the action row.
 
 Review dialogs share panel typography and controls. Validation, pending changes and file
 diffs have separate visual groups, with actions outside the scrolling body. Staging,
-navigation guards, source conflicts, review/apply, undo/redo, masking and deployment
+navigation guards, source conflicts, reviewed apply, interrupted-write recovery, masking and deployment
 authorization continue through the existing services. UI refinement never writes a value
 merely because a control or inspector was opened.
 

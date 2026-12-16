@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { releaseVersion } from "./release-compatibility.ts";
 import { generatedPeerName, generatedPeerPath, platformRoot, publicStarterPath, readStarterFiles, readStarterSelection, writeStarterFiles } from "./test-project-source.mjs";
 
 const hash = (algorithm, bytes, encoding) => createHash(algorithm).update(bytes).digest(encoding);
@@ -135,7 +136,7 @@ export async function prepareTestProject(root = platformRoot, env = process.env)
     }
   }
   const { version } = json(root, "packages/aws-studio/package.json");
-  if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) throw new Error("Expected the exact development release version.");
+  if (typeof version !== "string" || !releaseVersion.test(version)) throw new Error("Expected the exact development release version.");
   const base = path.join(realpathSync(tmpdir()), "aws-studio-test-projects");
   mkdirSync(base, { recursive: true });
   if (realpathSync(base) !== base) throw new Error("The test project cache must be a physical directory.");
@@ -175,7 +176,7 @@ export async function prepareTestProject(root = platformRoot, env = process.env)
       const spec = "file:vendor/" + name;
       const manifest = json(project, "package.json");
       const starterSpec = manifest.dependencies?.["aws-studio"];
-      if (!/^file:vendor\/aws-studio-\d+\.\d+\.\d+\.tgz$/.test(starterSpec ?? "") || manifest.devDependencies?.["aws-studio"] !== undefined) {
+      if (!/^file:vendor\/aws-studio-\d+\.\d+\.\d+(?:-mvp\.\d+)?\.tgz$/.test(starterSpec ?? "") || manifest.devDependencies?.["aws-studio"] !== undefined) {
         throw new Error("The recorded starter must pin a vendored aws-studio archive once in dependencies.");
       }
       const starterArchive = path.join(project, starterSpec.slice("file:".length));

@@ -1,6 +1,9 @@
+import { iconSize } from "../../ui/iconSizes";
 import { cx } from "../../ui/classes";
 import { buttonClasses } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
+import { wrapPopoverTab } from "../../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../../ui/Surface";
 import { AlertTriangle, Check, ChevronDown, CircleDashed, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { OperationRequest, PrerequisiteView } from "../../../shared/deploy";
@@ -16,6 +19,7 @@ export function AccountBar(props: {
   const titleId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState({ top: 0, left: 12, width: 340 });
   const ready = props.prerequisites.filter((item) => item.status === "ok");
   const attention = props.prerequisites.filter((item) => item.status !== "ok");
@@ -60,18 +64,18 @@ export function AccountBar(props: {
                     item.status === "fail"
                       ? "text-refuse"
                       : item.status === "warn"
-                        ? "text-[color-mix(in_srgb,var(--local)_70%,var(--ink))]"
+                        ? "text-[light-dark(var(--caution),color-mix(in_srgb,var(--local)_70%,var(--ink)))]"
                         : "text-graphite",
                   )}
                   aria-label={`${item.label}: ${item.summary}`}
                   title={item.detail ?? item.summary}
                 >
                   {item.status === "fail" ? (
-                    <X size={13} className="flex-none" aria-hidden />
+                    <X size={iconSize.caption} className="flex-none" aria-hidden />
                   ) : item.status === "warn" ? (
-                    <AlertTriangle size={13} className="flex-none" aria-hidden />
+                    <AlertTriangle size={iconSize.caption} className="flex-none" aria-hidden />
                   ) : (
-                    <CircleDashed size={13} className="flex-none" aria-hidden />
+                    <CircleDashed size={iconSize.caption} className="flex-none" aria-hidden />
                   )}
                   <span className="text-inherit">{item.summary}</span>
                   {item.remedy ? (
@@ -105,12 +109,12 @@ export function AccountBar(props: {
               aria-controls={readyId}
               onClick={positionPanel}
             >
-              <Check size={13} className="text-accept" aria-hidden />
+              <Check size={iconSize.label} className="text-accept" aria-hidden />
               <span>
                 This machine · {ready.length} {ready.length === 1 ? "check" : "checks"} passed
               </span>
               <ChevronDown
-                size={13}
+                size={iconSize.label}
                 className="group-aria-expanded/machine:rotate-180"
                 aria-hidden
               />
@@ -122,22 +126,29 @@ export function AccountBar(props: {
             popover="auto"
             role="dialog"
             aria-labelledby={titleId}
-            onToggle={(event) => setShowReady(event.newState === "open")}
+            onToggle={(event) => {
+              if (event.target !== event.currentTarget) return;
+              const opened = event.newState === "open";
+              setShowReady(opened);
+              if (opened) close.current?.focus({ preventScroll: true });
+            }}
+            onKeyDown={wrapPopoverTab}
             style={{ ...position, maxHeight: `calc(100dvh - ${position.top + 12}px)` }}
-            className="fixed right-auto bottom-auto z-30 m-0 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-lg border border-rule-strong bg-sheet p-0 text-ink shadow-popover"
+            className={`${overlayRadiusClass} fixed right-auto bottom-auto z-30 m-0 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-rule-strong bg-sheet p-0 text-ink shadow-popover`}
           >
-            <header className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
-              <h2 id={titleId} className="m-0 text-body font-semibold">
+            <div className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
+              <h2 id={titleId} className={popoverTitleClasses}>
                 This machine
               </h2>
               <IconButton
+                ref={close}
                 variant="quiet"
                 aria-label="Close machine checks"
                 onClick={() => panel.current?.hidePopover?.()}
               >
-                <X size={15} aria-hidden />
+                <X size={iconSize.control} aria-hidden />
               </IconButton>
-            </header>
+            </div>
             <ul className="m-0 grid list-none gap-4 p-4 text-caption" aria-label="Passed machine checks">
               {ready.map((item) => (
                 <li

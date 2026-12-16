@@ -86,9 +86,10 @@ export function runAwsSync(args: readonly string[], target: AwsTarget = {}): any
   }
 }
 
-export function runAws(args: readonly string[], target: AwsTarget = {}): Promise<any> {
+export function runAws(args: readonly string[], target: AwsTarget = {}, options: { readonly singleAttempt?: boolean; readonly signal?: AbortSignal } = {}): Promise<any> {
+  const env = target.profile ? connectionEnvironment(process.env, target.profile, { region: target.region, validate: false }) : process.env;
   return new Promise((accept, reject) => {
-    execFile(command().file, argv(args, target), { env: target.profile ? connectionEnvironment(process.env, target.profile, { region: target.region, validate: false }) : process.env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(command().file, argv(args, target), { env: options.singleAttempt ? { ...env, AWS_MAX_ATTEMPTS: "1" } : env, signal: options.signal, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) reject(failure(Object.assign(error, { stderr })));
       else {
         try { accept(parse(stdout)); } catch (parseError) { reject(failure(parseError)); }

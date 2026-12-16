@@ -40,6 +40,12 @@ let localEnvironment: NodeJS.ProcessEnv;
 
 before(async () => {
   root = copyStudioTestProject("source with spaces-Δ-");
+  const cdkPath = path.join(root, "cdk-app/cdk.json");
+  const cdk = JSON.parse(readFileSync(cdkPath, "utf8"));
+  const { dev, ...otherTargets } = cdk.context["framework:targets"] ?? {};
+  cdk.context["framework:targets"] = { dev: { ...dev, account: "222233334444", region: REGION }, ...otherTargets };
+  writeFileSync(cdkPath, JSON.stringify(cdk, null, 2));
+
   applicationServer = express().get("/", (_request, response) => response.send("fixture client ready")).listen(0, "127.0.0.1");
   await new Promise<void>(resolve => applicationServer.once("listening", resolve));
   const applicationPort = (applicationServer.address() as AddressInfo).port;
@@ -121,7 +127,7 @@ function logOf(job: JobView): string {
 test("the overview names this repository's targets, this machine's tools and the profiles, never a credential", async () => {
   const { status, body } = await get<DeployOverview>("/overview");
   assert.equal(status, 200);
-  assert.deepEqual(body.targets.map((entry) => [entry.name, entry.mode, entry.origin]), [[DEV_DEPLOYMENT, "dev", "implicit"], [PROD_DEPLOYMENT, "prod", "declared"]]);
+  assert.deepEqual(body.targets.map((entry) => [entry.name, entry.mode, entry.origin]), [[DEV_DEPLOYMENT, "dev", "declared"], [PROD_DEPLOYMENT, "prod", "declared"]]);
   assert.deepEqual(body.profiles.map((profile) => profile.name).sort(), ["default", "dev"]);
   assert.equal(body.prerequisites.find((item) => item.id === "docker")?.status, "warn");
   assert.equal(body.local.docker.engine, "stopped");
@@ -216,7 +222,7 @@ test("operations are validated before anything runs", async () => {
   assert.equal((await post("/operations", { kind: "deploy-plan", params: { deployment: DEV_DEPLOYMENT, profile: "nobody" } })).status, 400);
   assert.match((await post<{ error: string }>("/operations", { kind: "deploy-plan", params: { deployment: "alex-dev", profile: "dev" } })).body.error, /not a deployment this repository declares/);
   assert.match((await post<{ error: string }>("/operations", { kind: "deploy-plan", params: { deployment: PROD_DEPLOYMENT, profile: "dev", autoApply: true } })).body.error, /applied only after its review/);
-  assert.equal((await post("/operations", { kind: "destroy", params: { deployment: "alex-dev", mode: "dev", profile: "dev", confirm: "alex" } })).status, 428);
+  assert.equal((await post("/operations", { kind: "destroy", params: { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", confirm: "alex" } })).status, 428);
   assert.equal((await post("/operations", { kind: "rm -rf", params: {} })).status, 404);
   for (const kind of ["constructor", "toString", "__proto__"]) assert.equal((await post("/operations", { kind, params: {} })).status, 404, kind);
   assert.equal((await post("/operations", { kind: "local-start", params: { deployment: PROD_DEPLOYMENT, profile: "dev" } })).status, 400);
@@ -366,13 +372,13 @@ test("starting development needs Docker, starts the stack detached, then watches
 
   const synthesized = await operate("deploy-plan", { deployment: DEV_DEPLOYMENT, profile: "dev", review: "template" });
   assert.equal(synthesized.status, "succeeded", logOf(synthesized));
-  const teardown = await get<{ ok: boolean; value: TeardownPlanView }>(`/teardown?profile=dev&deployment=${DEV_DEPLOYMENT}&mode=dev`);
+  const teardown = await get<{ ok: boolean; value: TeardownPlanView }>(`/teardown?profile=dev&deployment=${DEV_DEPLOYMENT}&mode=dev&region=${REGION}`);
   assert.equal(teardown.body.ok, true, "read-only deletion review remains available");
   const writesBefore = account.calls().filter(call => !READ_VERB.test(call.key)).length;
   for (const request of [
     { kind: "deploy-apply", params: { plan: synthesized.planId, profile: "dev" } },
     { kind: "export", params: { deployment: DEV_DEPLOYMENT, profile: "dev" } },
-    { kind: "destroy", params: { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", confirm: DEV_DEPLOYMENT, review: teardown.body.value.key } },
+    { kind: "destroy", params: { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", region: REGION, confirm: DEV_DEPLOYMENT, review: teardown.body.value.key } },
   ]) {
     const refused = await post<{ error: string }>("/operations", request);
     assert.equal(refused.status, 409); assert.match(refused.body.error, /Stop local runtime/);
@@ -388,12 +394,20 @@ test("starting development needs Docker, starts the stack detached, then watches
 
 test("deleting needs the typed name; the teardown plan reads only, and the deletion follows it", async () => {
   const writesBefore = account.calls().filter((call) => !READ_VERB.test(call.key)).length;
-  const teardown = await get<{ ok: boolean; value: TeardownPlanView }>(`/teardown?profile=dev&deployment=${DEV_DEPLOYMENT}&mode=dev`);
+  const teardown = await get<{ ok: boolean; value: TeardownPlanView }>(`/teardown?profile=dev&deployment=${DEV_DEPLOYMENT}&mode=dev&region=${REGION}`);
   assert.equal(teardown.body.ok, true);
   assert.ok(teardown.body.value.stacks.length >= 3);
   assert.equal(account.calls().filter((call) => !READ_VERB.test(call.key)).length, writesBefore, "the teardown plan wrote nothing");
 
-  const job = await operate("destroy", { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", confirm: DEV_DEPLOYMENT, review: teardown.body.value.key });
+  const callCount = account.calls().length;
+  const refused = await post<{ error: string }>("/operations", { kind: "destroy", params: {
+    deployment: DEV_DEPLOYMENT, mode: "dev", profile: "different-fixture", region: REGION, confirm: DEV_DEPLOYMENT, review: teardown.body.value.key,
+  } });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /exact profile, account, region, and target/);
+  assert.equal(account.calls().length, callCount, "a mismatched profile does not start AWS calls");
+
+  const job = await operate("destroy", { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", region: REGION, confirm: DEV_DEPLOYMENT, review: teardown.body.value.key });
   assert.equal(job.status, "succeeded", logOf(job));
   const remaining = account.read().regions[REGION].stacks.filter((stack: any) => stack.StackStatus !== "DELETE_COMPLETE").map((stack: any) => stack.StackName);
   assert.deepEqual(remaining.filter((name: string) => name.startsWith(`${DEV_DEPLOYMENT}-`)), [], "no development stack remains");

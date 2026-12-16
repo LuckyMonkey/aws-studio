@@ -70,7 +70,8 @@ export function Ownership({ entity, title = "Ownership" }: { readonly entity: st
           <div>
             <dt className="text-graphite">Framework integrations</dt>
             <dd className="m-0" data-slot="ownership-integrations">
-              <ul className="m-0 grid gap-1 pl-4">
+              {/* Each integration is its own sentence; a lone item never takes a bullet. */}
+              <ul className="m-0 grid list-none gap-1 p-0">
                 {facts.integrations.map((note) => <li key={note}>{note}</li>)}
               </ul>
             </dd>
@@ -82,7 +83,7 @@ export function Ownership({ entity, title = "Ownership" }: { readonly entity: st
           <span className="grow">
             Staged for its own review: {OWNER_LABELS[facts.managedBy]} → {OWNER_LABELS[stagedValue]}.
           </span>
-          <button type="button" className={buttonClasses({ variant: "quiet", size: "compact" })} disabled={!!draftState.busy} onClick={() => draft.stageOwnership(entity, undefined)}>
+          <button type="button" className={buttonClasses({ variant: "quiet" })} disabled={!!draftState.busy} onClick={() => draft.stageOwnership(entity, undefined)}>
             Withdraw
           </button>
         </div>
@@ -101,10 +102,10 @@ export function Ownership({ entity, title = "Ownership" }: { readonly entity: st
               </p>
             ) : null}
             <div className="flex gap-2">
-              <button type="button" className={buttonClasses({ variant: "primary", size: "compact" })} disabled={disabled} onClick={() => { draft.stageOwnership(entity, confirming); setConfirming(undefined); }}>
+              <button type="button" className={buttonClasses({ variant: "primary" })} disabled={disabled} onClick={() => { draft.stageOwnership(entity, confirming); setConfirming(undefined); }}>
                 Stage for review
               </button>
-              <button type="button" className={buttonClasses({ variant: "quiet", size: "compact" })} onClick={() => setConfirming(undefined)}>
+              <button type="button" className={buttonClasses({ variant: "quiet" })} onClick={() => setConfirming(undefined)}>
                 Cancel
               </button>
             </div>
@@ -112,7 +113,7 @@ export function Ownership({ entity, title = "Ownership" }: { readonly entity: st
         ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2" data-slot="ownership-actions">
             {options.map((value) => (
-              <button key={value} type="button" className={buttonClasses({ size: "compact" })} disabled={disabled} onClick={() => setConfirming(value)}>
+              <button key={value} type="button" className={buttonClasses()} disabled={disabled} onClick={() => setConfirming(value)}>
                 {facts.basis === "conflict" ? `Record ${OWNER_LABELS[value].toLowerCase()} as owner…` : `${ACTION[value]}…`}
               </button>
             ))}

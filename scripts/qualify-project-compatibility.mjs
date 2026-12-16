@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, constants, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { withInstalledStudio } from "./distribution-qualification.mjs";
 import { hash, protectedTree } from "./qualification-evidence.mjs";
 
 const [oldInput, newInput, node24Input, node26Input, evidenceInput, option] = process.argv.slice(2);
@@ -95,66 +94,11 @@ function model(name, studio, executable, project) {
   return snapshot;
 }
 
-function requestJson(address, headers, value) {
-  return new Promise((resolve, reject) => {
-    const body = value === undefined ? undefined : JSON.stringify(value);
-    const request = httpRequest(address, {
-      method: body === undefined ? "GET" : "POST", agent: false,
-      headers: { ...headers, ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body), "content-type": "application/json" }) },
-      signal: AbortSignal.timeout(30 * 60_000),
-    }, response => {
-      const chunks = [];
-      response.on("error", reject);
-      response.on("data", chunk => chunks.push(chunk));
-      response.on("end", () => {
-        try { resolve({ status: response.statusCode, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); }
-        catch (error) { reject(error); }
-      });
-    });
-    request.on("error", reject);
-    request.end(body);
-  });
-}
-
-async function interactive(studio, project, use, extraEnv = {}) {
-  const socket = createServer();
-  socket.listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const { port } = socket.address();
-  await new Promise((resolve) => socket.close(resolve));
-  const origin = `http://127.0.0.1:${port}`;
-  const args = [launcher(studio), "--project", project, "--port", String(port)];
-  const executable = studio === old ? node24 : node26;
-  const child = spawn(executable, args, { cwd: evidence, env: { ...projectEnv(project), ...extraEnv }, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
-  const stopped = once(child, "close");
-  let stderr = "";
-  child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-10000); });
-  try {
-    let html = "";
-    for (let i = 0; i < 480 && child.exitCode === null; i++) {
-      const response = await fetch(origin, { headers: { connection: "close" }, signal: AbortSignal.timeout(5000) }).catch(() => null);
-      if (response?.ok) { html = await response.text(); break; }
-      await delay(250);
-    }
-    const token = /name="studio-token" content="([^"]+)"/.exec(html)?.[1];
-    const protocol = /name="studio-protocol" content="([^"]+)"/.exec(html)?.[1];
-    assert.ok(token && protocol, stderr);
-    const api = (pathname, body) => requestJson(origin + "/api" + pathname,
-      { origin, "x-studio-token": token, "x-studio-protocol": protocol }, body);
-    await use(api);
-  } finally {
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      if (systemDirectory) {
-        spawnSync(path.join(systemDirectory, "taskkill.exe"), ["/pid", String(child.pid), "/t", "/f"], {
-          env, timeout: 15_000, windowsHide: true,
-        });
-      } else child.kill("SIGTERM");
-    }
-    const closed = await Promise.race([stopped, delay(30_000, undefined, { ref: false })]);
-    assert.ok(closed, "The qualifier could not stop its Studio process tree.");
-    const [exit, signal] = closed;
-    record("interactive", { executable, args, exit, signal, stderr });
-  }
+function interactive(studio, project, use, extraEnv = {}) {
+  return withInstalledStudio({
+    executable: studio === old ? node24 : node26,
+    launcher: launcher(studio), project, cwd: evidence, env: { ...projectEnv(project), ...extraEnv }, record,
+  }, use);
 }
 
 const oldMetadata = manifest(old, "scripts/studio-release.json");

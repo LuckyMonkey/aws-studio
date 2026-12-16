@@ -127,14 +127,29 @@ function literal(node: ts.Expression | undefined): string | null {
 const parseProblems = (file: ts.SourceFile) =>
   (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics;
 
-/** An empty model entry is meaningful only when every generated table type was accounted for. */
+/** undefined is absent; null means the value could be supplied or overridden by dynamic source. */
+function objectOption(expression: ts.Expression | undefined, key: string): ts.Expression | null | undefined {
+  if (!expression) return undefined;
+  const object = unwrap(expression);
+  if (!ts.isObjectLiteralExpression(object)) return null;
+  let value: ts.Expression | null | undefined;
+  for (const property of object.properties) {
+    if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) value = null;
+    else if (property.name.text === key) value = ts.isPropertyAssignment(property) ? property.initializer : null;
+  }
+  return value;
+}
+
+/** Report authored model registrations only when the corresponding object exists in saved SDL. */
 function tableTypeInventory(schema: GraphQLSchemaInventory, files: readonly string[], read: (name: string) => string | null) {
   if (schema.status !== "available" || !files.includes(SERVER_ENTRY)) return undefined;
   const source = read(SERVER_ENTRY);
   if (!source) return undefined;
   const entry = ts.createSourceFile(SERVER_ENTRY, source, ts.ScriptTarget.Latest, true);
   if (parseProblems(entry).length) return undefined;
-  const published = new Set(schema.types.filter(type => type.kind === "object" && type.fields.some(field => field.name === "_access")).map(type => type.name));
+  const objects = schema.types.filter(type => type.kind === "object");
+  const published = new Set(objects.map(type => type.name));
+  const legacyTables = new Set(objects.filter(type => type.fields.some(field => field.name === "_access")).map(type => type.name));
   const mappings = new Map<string, string>();
   for (const statement of entry.statements) {
     if (!ts.isImportDeclaration(statement) || statement.importClause) continue;
@@ -146,12 +161,17 @@ function tableTypeInventory(schema: GraphQLSchemaInventory, files: readonly stri
     if (!text) return undefined;
     const feature = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     if (parseProblems(feature).length) return undefined;
-    const helpers = new Set<string>();
+    const helpers = new Set<string>(), builders = new Set<string>();
     for (const item of feature.statements) {
-      if (!ts.isImportDeclaration(item) || literal(item.moduleSpecifier) !== "../lib/table-access") continue;
+      if (!ts.isImportDeclaration(item)) continue;
+      const moduleName = literal(item.moduleSpecifier);
       const bindings = item.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
-        for (const binding of bindings.elements) if ((binding.propertyName ?? binding.name).text === "tableObject") helpers.add(binding.name.text);
+        for (const binding of bindings.elements) {
+          const exported = (binding.propertyName ?? binding.name).text;
+          if (moduleName === "../lib/table-access" && exported === "tableObject") helpers.add(binding.name.text);
+          if (moduleName === "./builder" && exported === "builder") builders.add(binding.name.text);
+        }
       }
     }
     let unsupported = false;
@@ -160,15 +180,26 @@ function tableTypeInventory(schema: GraphQLSchemaInventory, files: readonly stri
         const model = literal(node.arguments[0]), ref = node.arguments[1];
         const type = ref && ts.isCallExpression(ref) && ts.isPropertyAccessExpression(ref.expression) &&
           ref.expression.name.text === "objectRef" && literal(ref.arguments[0]);
-        if (!model || !type || !published.has(type) || mappings.has(type)) unsupported = true;
+        if (!model || !type || !legacyTables.has(type) || mappings.has(type)) unsupported = true;
         else mappings.set(type, model);
+      } else if (builders.size && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "implement") {
+        const access = objectOption(node.arguments[0], "access");
+        if (access !== undefined) {
+          const ref = node.expression.expression;
+          const type = ts.isCallExpression(ref) && ts.isPropertyAccessExpression(ref.expression) &&
+            ref.expression.name.text === "objectRef" && ts.isIdentifier(ref.expression.expression) &&
+            builders.has(ref.expression.expression.text) && literal(ref.arguments[0]);
+          const model = access && literal(objectOption(access, "model") ?? undefined);
+          if (!model || !type || !published.has(type) || mappings.has(type)) unsupported = true;
+          else mappings.set(type, model);
+        }
       }
       ts.forEachChild(node, inspect);
     };
     inspect(feature);
     if (unsupported) return undefined;
   }
-  if (mappings.size !== published.size) return undefined;
+  if ([...legacyTables].some(type => !mappings.has(type))) return undefined;
   const models = new Map<string, string[]>();
   for (const [type, model] of mappings) {
     const types = models.get(model) ?? [];

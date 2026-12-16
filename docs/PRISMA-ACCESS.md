@@ -4,16 +4,31 @@ AWS Studio includes the Access Graph compiler, policy interpreter and schema edi
 tools. They describe row visibility, scoped roles, field readers and writers, named
 permissions and commands in Prisma doc comments.
 
-The GraphQL API keeps Project's owner-scoped authorization and does not consult Access
-Graph directives. The demo board is the one enforced example: `ProjectRole`,
-`ProjectMember` and `Task` in `contract.prisma` declare role grants, a
-`seeConfidential` permission, a deny rule and readonly/serverOnly fields, and the
-`/demo/board` and `/demo/tasks` Lambdas evaluate them through
-`database.access.forRequest()` (`packages/database/src/demo-board.ts`) before every
-read and write. `packages/database/test/demo-board-access.test.ts` checks each role.
-Adding a declaration alone does not bind the policy to a GraphQL resolver, database
-query or write transaction. An application that adopts policy enforcement must wire
-those boundaries and test them explicitly.
+The demo-board Lambdas evaluate Access Graph through the request runtime from
+`database.access.forRequest()`. The framework supplies the same interpreter to
+Pothos through `aws-studio/graphql/access`. Register `accessGraphPlugin` in
+the builder and pass the compiled `{ policy, rows, settings }` in `accessGraph`.
+Create the GraphQL context after session verification. Pass the request snapshot from `database.access.forRequest()`. Resolve the application
+viewer from that session with `createGraphQLAccessContext`.
+
+Bind an exposed model's Pothos object with `access: { model: "Task" }`.
+The plugin filters hidden rows on bound outputs and checks every scalar against
+the matching column. Use `access: { field: "columnName" }` for a field alias
+and set conditionally readable fields nullable. A server-only column fails
+schema build. Use `access: { permission: "permissionName" }` for a gated field.
+
+Pass unpaginated candidate rows to list fields with `access.page`. The
+plugin filters before the page is sliced. Use `visibleGraphQLRows` to count
+the same visible rows. Mutations declare `access: { model, verb, command? }`
+and call `withGraphQLAccessMutation` inside the repository transaction before
+applying the authorized assignments. Pass the stored row, proposed client
+assignments and the transaction-bound access runtime. Existing repository
+ownership predicates still apply.
+
+Contract Chain checks the executed schema against the authored contract.
+A GraphQL type exposing a governed model must have the plugin binding.
+For a renamed GraphQL object backed by a model, declare its actual model
+explicitly. Verify the same public read and write paths with executed tests.
 
 ## Authoring
 
@@ -56,6 +71,13 @@ compares a principal key or principal foreign key with verified identity. Explic
 comparisons such as `email == auth.email` use the principal's corresponding unique
 field. Relation rules such as `parent.read` follow that relation's own readers.
 Unsupported or ambiguous expressions produce a diagnostic at their source span.
+
+A root model with `roles:` can add a separate `read: isMe(ownerId)` directive
+when the root has no deny rule. It compares an actual foreign key to the verified
+principal. This gives the owner direct row access. Models using `from:` still
+require the inherited membership and obey their own guards. Use named owner
+commands for owner create, update or delete, and continue scoping the repository
+statements by owner. Set the owner from the verified session.
 
 A permission matrix can list action and permission holders above an enum, or place
 grants on enum values. Do not declare the same action in both forms. Role spreads

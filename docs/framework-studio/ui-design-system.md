@@ -24,13 +24,11 @@ runtime theme. Ordinary feature stylesheets and `@apply` facades are not support
 CodeMirror's narrowly scoped adapter remains unlayered to cooperate with injected
 editor styles. Its controls explicitly own appearance that React primitives cannot reach.
 
-In light mode, `paper` is the cool workspace canvas and `sheet` carries documents,
-toolbars and panels. `wash` groups related content and supplies hover feedback.
-`field` and `field-rule` make editable controls recognizable in both canvas and
-sheet contexts. Use `selected`, `selected-ink` and `selected-rule` for a persistent
-selection. Structural rules stay quieter than field boundaries, and elevated surfaces
-use the corresponding card, popover or dialog shadow. Use theme-resolved colors
-for hand-authored artwork and third-party styles so a saved preference takes effect
+Colour is a role, never a value in a component: `paper`, `sheet`, `wash`, `field`,
+`selected`, `ink`, `graphite` and the status and environment families resolve per theme in
+`theme.css`. [Theme and colour system](#theme-and-colour-system) defines each role, what the
+light and dark themes are each responsible for, and how to add a colour. Use theme-resolved
+colours for hand-authored artwork and third-party styles so a saved preference takes effect
 independently of the operating system setting.
 
 `Button`/`buttonClasses` share primary, neutral, quiet and link variants; compact,
@@ -112,6 +110,8 @@ the footer no longer finds them through `data-variant`. `Button` still emits tha
 attribute for inspection and integrations. Attributes identify UI, state, focus targets
 and test fixtures; ordinary layout must not depend on a distant selector finding them.
 Native dialogs explicitly restore pointer events when rendered inside map overlays.
+Deployment plan and deletion reviews use the shared dialog border. Their header badges
+identify the environment, and deletion risk is called out in the review body.
 Boolean field help and inheritance details span both grid columns, leaving the
 switch column sized by the switch itself; never place long support copy in that
 auto-sized column.
@@ -121,9 +121,13 @@ readable column widths inside named, keyboard-focusable horizontal scroll region
 Database review transitions reset the modal body scroll when the review title changes.
 
 `src/inspector-ui.ts` contains explicit recipes for inspector headers, section gutters,
-field rows, labels, relationship rows and native dialogs. Import the recipe at the element
+field rows, labels, relationship rows, actions and native dialogs. Import the recipe at the element
 it styles: `inspectorHeaderClasses` belongs on a header, `inspectorRelationRowClasses`
-on each list item, and `inspectorFieldLabelClasses` on the label. Choose switch/stacked
+on each list item, and `inspectorFieldLabelClasses` on the label. `inspectorHeadingActionClasses`
+styles a section heading's navigational action. `inspectorActionLinkClasses` styles a standalone
+action link, and `inspectorRowActionsClasses` styles the wrapping row that holds several.
+`inspectorContextClasses` also sets two legibility floors at zero specificity. Panel fields read
+at 14 px, and `code` never compounds below 11 px. Choose switch/stacked
 field geometry and modified-label treatment from component state instead of inferring
 them through descendant roles or `data-slot`. `InspectorSection` and
 `InspectorDisclosure` accept `contentClassName` for their content layout, so callers can
@@ -154,7 +158,16 @@ previews. Changing the managed badge's margin starts in that component; neither
 `data-resource-status` nor the inspector scroll area supplies it. `Written` owns its
 source-line layout and header placement. `EntityIcon` accepts a literal pixel `size`
 (20, 22, 24, 26 or 32) and optional badge size; consumers no longer resize its private
-image through an attribute selector.
+image through an attribute selector. Its `badges` (`IconBadges` in `icons.ts`: right, left
+and an endpoint's service artwork) draw as the map's `drawRoleIconGraphite` paints them:
+- a role's own backdrop and artwork (`ROLE_BADGE`: the event bolt on yellow, WebSocket's ⇄ on
+  blue);
+- AWS artwork filling the badge;
+- otherwise the glyph on the `glyph-badge` plate.
+
+Each is framed in its icon's `ICON_TINT`. `badge` is the one-corner shorthand.
+`iconBadges` (`scene/build.ts`) derives them from a scene item with the canvas's own
+`cornerBadges` rule.
 
 `DocumentUI` and `WorkbenchUI` keep shared document recipes near their composition
 components. Feature forms own their labels, control widths, supporting copy, table cells
@@ -190,14 +203,214 @@ attributes, never presentation classes or assertions about utility strings.
 | Concern | Shared convention |
 | --- | --- |
 | Spacing | `--space-1` through `--space-8`: 4–32px in 4px steps; workspace gutters: 16px; document page column: `pageWidthClasses`; inspector gutters: 20px |
-| Type | Barlow for UI text, Barlow Semi Condensed for display, JetBrains Mono for code. Barlow is self-hosted from `public/fonts/` as Google's unhinted build: the hinted build Google sends Windows merges the i/j dot into the stem at 12–13px. Document pages: 18px page titles, 15px card/subsection titles, 13px nested titles and labels, 14px body, 12px supporting text; sans headings at 600 weight. The faces stop at 600, so `base.css` maps native bold (`strong`, `b`, `th`, headings) to 600 instead of letting the browser synthesize 700; native controls inherit their context |
+| Type | Barlow for UI text, Barlow Semi Condensed for display, JetBrains Mono for code. Studio serves the licensed faces from `public/fonts/` with `font-display: swap` and preloads Barlow Semi Condensed 600 for the wordmark. The local Barlow UI files use unhinted outlines to preserve the i/j dot at 12–13px on Windows. Document pages use 18px page titles, 15px card and subsection titles, 13px nested titles and labels, 14px body, and 12px supporting text. Sans headings use weight 600. `base.css` maps native bold (`strong`, `b`, `th`, headings) to 600 to match the available faces. Native controls inherit their context |
 | Controls | 32px regular, 28px compact, 36px prominent; icon actions are square |
-| Surfaces | Studio theme colors; `rounded-sm` is 4px, `rounded-md` is the regular 6px, `rounded-lg` is 8px |
+| Inline icons | Use the shared `iconSize` roles. Caption glyphs use 12px, label glyphs 14px, standalone control glyphs 16px and title glyphs 18px |
+| Surfaces | Studio theme colors. `rounded-sm` is 4px and `rounded-md` is the regular 6px. Dialogs and popovers share `overlayRadiusClass` at 8px |
 | Selects | Native keyboard interaction; 14px chevron inset 12px with a 10px text gap |
 | Actions | `Button`, `IconButton` and their recipes; destructive actions use `tone="danger"` |
 | Feedback | Stable outline focus, shared disabled and invalid states, reduced-motion support, native select arrows in forced colors; entity problems through `IssueNotice`, `IssueChips` and `HoverIssues` |
 | Motion | State changes are instant except explicit spatial transitions. The bottom Activity/Agent drawer uses an interruptible 280ms `cubic-bezier(.22,1,.36,1)` slide, disabled under reduced motion. The Configuration health panel opens and closes through a 160ms fade with a 4px lift, because it stands in for what was an in-page banner and needs to read as arriving from its indicator; it is off under reduced motion. Loading and busy indicators may pulse with `animate-deploy-pulse`, off under reduced motion. While a contract-chain check runs, one highlight crosses the chain's rail (`animate-chain-scan`), off under reduced motion; nothing else on the chain moves. The map's Local runtime switch (`views/map/ComposePreview.tsx`) uses interruptible transitions on the `--spring` and `--spring-bounce` curves plus its `compose-*` keyframes in `styles/theme.css`; its starting loop re-targets those transitions on a timer, so readiness settles the cargo from wherever it is. All of it is off under reduced motion and the map's Motion toggle |
 | Density | 4px within a group (label, control, support; identifier and source), 8px action-to-note, 12px heading-to-content, 16px sections; use container gaps rather than stacked paragraph margins |
+
+Dialogs use the 18 px step-1 title. Popovers use a 14 px semibold title. Both
+roles share the overlay radius.
+
+Use `text-title-inspector` for 20 px resource titles. The role provides 1.3 line
+height and tight tracking. Use `text-code` at 12 px for activity output, logs and
+source diffs, and `text-code-sm` at 11 px for compact inspector facts. Both code
+roles use 1.5 line height with the existing monospace face.
+The style inventory also includes `text-[CanvasText]`, `text-[ButtonText]` and
+theme color expressions in its arbitrary text utility list. These set foreground
+colors.
+
+## Theme and colour system
+
+Studio has one design system and two themes. A component names a role (`bg-sheet`,
+`text-graphite`, `border-field-rule`) and `src/styles/theme.css` resolves the role per theme
+with `light-dark()`. The saved preference (`aws-studio-theme`, from the sun/moon toggle) sets
+the root `color-scheme`; without one, Studio follows the OS. The dark theme is the reference
+identity: monochrome graphite chrome, with colour reserved for meaning (environments, status,
+access categories and AWS service artwork). The light theme expresses that identity on paper.
+It is not an inversion of dark and it has no accent palette of its own. Where dark draws depth
+and emphasis with value (a lighter surface is nearer), light draws them with shadow and with
+what recedes, since nothing is lighter than a white sheet.
+
+| Layer | Owns | Never |
+| --- | --- | --- |
+| `styles/theme.css` | Every UI colour per theme, including elevation shadows and the dialog scrim, and the `--map-*` tokens for DOM drawn over the map | Component state or geometry |
+| `src/ui/` recipes, `inspector-ui.ts`, `views/*UI.tsx` | Which role each state takes: hover is `wash`, persistent selection is `selected`, focus is `focus` | Hex values, or branching on the theme |
+| `scene/look.ts` (`MAP_LOOK`) | Every colour the canvas paints, plus per-theme fade and shadow softening | Geometry: `GRAPHITE`, `DECK` and `slabs.ts` are shared |
+| `styles/codemirror.css`, `PrismaEditor.tsx` | Editor syntax and CodeMirror chrome | Application surfaces |
+| `deployment.ts` | The Dev, Prod and Off badge palettes, for DOM and canvas alike | |
+
+### Surfaces and text
+
+Light neutrals share dark's graphite family: OKLCH hue about 258 with chroma below 0.02.
+That keeps light reading as Studio rather than as a blue-gray product.
+
+| Role | Tokens | Light | Dark |
+| --- | --- | --- | --- |
+| Canvas | `paper` | Neutral, the tone of the map's ground; sheets stand about 1.15:1 forward of it, so cards and toolbars read as intentional | The darkest surface |
+| Content | `sheet` | White documents, cards, toolbars, panels and popovers | Graphite one step above paper |
+| Grouping and hover | `wash` | A neutral step off the sheet | A lighter graphite |
+| Persistent selection | `selected`, `selected-ink`, `selected-rule` | The wash one step deeper, ink text and a hairline | Wash, ink and the strong rule |
+| Segmented control | `segment-thumb`, `segment-thumb-rule`, `--elevation-thumb` | A white thumb with a hairline and a soft shadow, raised from a `paper` track | The selection wash, lighter than its track |
+| Spotlight | `spotlight`, `spotlight-rest` | The subject stays white and the rest of its sheet recedes one step (about 1.08:1) | The selection wash lifts the subject; the rest is unchanged |
+| Editable control | `field`, `field-rule`, `field-flush` | Inset a step off the sheet; a quiet rule of about 2:1 that turns graphite on hover. `field-flush` is the field on light and the sheet on dark, for inputs that sit flush with a dark panel | Recessed to paper |
+| Structure | `rule`, `rule-strong` | Hairlines; the strong rule frames controls and is used sparingly | The same |
+| Text | `ink`, `graphite`, `faint`, `quiet` | Ink for content, graphite for supporting text, faint for metadata and placeholders, quiet for secondary status. `faint` and `quiet` hold 4.5:1 at 11 px on `wash` and `selected` | The same roles |
+
+Depth comes from these value steps and soft neutral shadows (`--elevation-card`,
+`--elevation-popover`, `--elevation-dialog`, `--dialog-scrim`), not from tinted fills or
+borders. Light shadows are a near-black at low alpha, never blue. Light also gives controls a
+physical reading that dark gets from value: a neutral button sits on `--elevation-control`, a
+filled action has `--elevation-filled` (a soft drop and a lit top edge), a field sits into its
+sheet with `--field-inset`, and the switch knob is white on `--switch-knob-shadow`. Recipes apply
+these through the `theme-light` variant, so dark never receives a shadow declaration: even a
+transparent shadow changes how Chromium rasterizes a control's border. Glyph-only artwork (Lucide
+icons, in the style of AWS's General icons) sits on `glyph-tile`, which matches the map's glyph
+plaque. Light's tile is a mid slate (OKLCH lightness about 0.52), as heavy as AWS's own service
+tiles, so a neutral resource never outweighs a coloured one. AWS service artwork brings its own tile.
+
+### Interaction, selection and focus
+
+Each job has one emphasis. These treatments are the same in both themes:
+
+- **Primary action.** An ink fill (`Button variant="primary"`). A disabled filled action fades
+  in dark. In light a faded fill becomes a grey or pink slab, so `filledDisabledClasses` draws
+  a wash, a faint label and a rule through the `theme-light` variant. An `aria-busy` action
+  keeps its fill.
+- **Selection** (navigation, section tabs, catalog choices and the Agent tabs). A neutral fill
+  and a hairline with ink text: the current place is pressed in. It never takes a hue, and never
+  stacks a coloured fill, a coloured outline and coloured text.
+  In the light theme, Dev and Prod pills in the AWS profile list use their signal-colour
+  outline on selected and hovered rows so each pill stays legible against the neutral fill.
+- **Segmented controls** (`workbenchSegmentClasses`, the Source environment, Fields/SDL,
+  Interactive/Comments and the editor layouts). The current view is raised from a recessed
+  track. Dark raises it with the selection wash. Light raises a white thumb, because the
+  selection grey on a light track reads as sunken, the opposite of dark's meaning.
+- **Spotlight.** When one part of a sheet is the subject of an open section, such as the Contract
+  Chain's stage pair beside an open gate, dark lifts it with the selection wash. Light keeps it
+  white and lets the rest of the sheet recede.
+- **Switches.** Off is a white knob ringed in graphite (3:1 against the track and sheet) in light,
+  and dark's faint knob in dark. On is the accept track with a white knob in both.
+- **Hover.** `wash`, except on an option that creates a resource (below).
+- **Resource identity.** An option that creates a resource, such as each option in the map's Add
+  to application menu, is neutral at rest and lights in that resource's map colour on hover and
+  keyboard focus. This is the one place chrome takes a hue, because the hue names what will be
+  created. The option sets `--resource` to `accentCss(...)` of the map's own colour (its
+  `ICON_TINT`, or the island it founds or joins), and the `resource-rule`, `resource-wash`,
+  `resource-ink` and `resource-press` colours and `shadow-resource` apply it per theme. Dark lights
+  the edge and adds a soft glow in the colour, as its trims glow. Light draws a crisp edge on an
+  airy wash with a faint bounce of the colour beneath, as its islands colour the table. The label
+  stays ink, a press deepens the wash and drops the lift, and keyboard focus adds the `--focus`
+  ring. Only colour, border colour and shadow change, over 120 ms (none with reduced motion), so
+  nothing moves.
+- **Keyboard focus.** The 2 px `--focus` ring from `base.css`, or `outline-focus` where a
+  component draws its own. `--focus` is indigo on light and keeps dark's value; it is never an
+  environment colour. Controls inside the schema editor keep its Development-teal focus, and
+  the map canvas uses `--map-focus`.
+- **Links.** Ink or graphite text with a rule-coloured underline that darkens on hover.
+
+### Semantic and environment colour
+
+Status has four families, each with a foreground for text and glyphs, a wash, and a border
+mixed from the foreground: `accept`, `refuse`, `caution` (with `local`) and `info-wash`.
+Notices keep their 3 px leading bar and glyph, so colour is never the only cue.
+`statusTone`, `src/issues.ts` and `ChainStatusIcon` remain the owners of which status shows.
+
+In light, amber text is one orange-leaning ochre (`local`, OKLCH 0.53 0.12 66, the access
+directives' own value): it holds 4.5:1 as caption text on sheet, paper, wash and the caution wash.
+`caution` names a deeper ochre for status text: mixing amber toward ink,
+as dark does, turns it olive brown on paper. A light warning surface is `caution-wash`, never amber
+mixed into white, which turns a dusty tan. Development is teal and Production is indigo in both themes, and their
+chips come from `DEPLOYMENT_BADGES`. Keep `--dev` at 4.5:1 on paper.
+
+Signals are marks that show a state beside or instead of words: status dots (`StatusDot`, the
+Source environment's deployment dots, profile and local-value status), environment dots (the
+Dev and Prod pills and labels), the Agent tab's unread dot and the theme toggle's sun. They use
+each family's `-signal` token (`accept-signal`, `refuse-signal`, `local-signal`, `dev-signal`,
+`prod-signal`). Text-strength ink turns a 6–8 px dot into a dark bead on a light ground, so light
+gives each family a clean signal at OKLCH lightness 0.58–0.62 with fuller chroma, holding 3:1 on
+sheet, paper, wash and the environment pills. Dark's signal is the family's own value. A glyph that
+sits beside its own words, such as a notice's warning triangle, keeps the text colour.
+
+The role matrix's since-saved marks (`changeMarkClasses` in `RolePermissionMatrix.tsx`) reuse
+these families. Each changed cell's ✓ or ↳ sits in a 20 px box with a 4 px radius.
+
+- **Added:** `accept` glyph and `accept-signal` border.
+- **Removed:** `refuse` glyph and `refuse-signal` border. A 1.5 px `currentColor` diagonal crosses the
+  box, so the lost mark stays legible.
+- **Held differently** (direct ↔ inherited): `ink` glyph and `graphite` border.
+
+The border's line style carries the cause without colour. Solid with the family's wash is the edited cell.
+Dashed with no wash is a consequence through an included role. Dotted is a change in how the access is
+held. Each cell's accessible name states the change. Glyphs hold 4.5:1 and borders 3:1 in both themes.
+With nothing changed, the matrix renders exactly as before, with no boxes and no legend.
+
+AWS service hues (`ICON_TINT`, `ISLAND_TRIM` and `BAND_TRIM` in `scene/look.ts`) are identities
+and never change per theme. Light changes how they are applied: wires deepen to 3.5:1 on the
+ground, and captions hold 4.5:1. Trims are drawn as the hue's accent (`accent` in `scene/look.ts`:
+OKLCH lightness 0.62–0.68 and chroma at most 0.19, hue kept), which brings every family to one
+weight and keeps at least 2.4:1 on island tops. The same accent is the resource colour of
+interactive chrome (`accentCss`). `landscape.test.ts` checks all three floors.
+
+### Visualizations
+
+- **Map.** Dark is a graphite model in a navy void, lit by its emissive trims. Light is an
+  architectural model in daylight: porcelain tops over graphite walls on a table under a lamp,
+  the workspace canvas's own tone. Depth comes from value and shadow rather than emission:
+  walls step from a bright left face to a dark right face, trims are painted bands, and each
+  island's soft shadow keeps a neutral contact core inside a halo of its trim's own colour
+  (`shadow.bounce`), as a lit coloured edge colours the table beside it. Receding buildings
+  (dimmed outside a selection, or ghosted outside this environment) become quiet graphite
+  ghosts (`fade.saturate`), because a low alpha alone turns service colours pastel on white.
+  A dimmed plaque is drawn as one flat layer, so a neutral slate plaque, which has no colour to
+  mute, recedes as far as a service tile and as far as dark's dimmed plaques.
+  Selection is ink, as dark selects in white, and islands answer in focus indigo. The
+  connection filter chips sit nearly into the ground when off and stand forward in white when
+  on (`--map-chip`, `--map-chip-on`). The [isometric view](isometric-view.md) has the full look.
+- **Diagrams and the Contract Chain.** Built from page surfaces: `paper` grounds, `wash`
+  groups, `sheet` cards, and the spotlight for the stages beside an open gate. A status colour
+  only appears where there is a status.
+- **Code.** Both themes share the syntax families: violet keywords, teal types, warm strings,
+  neutral comments and Development-teal numbers. Light chooses its own values for each family.
+  The gutter is a near-white step off the sheet on light and the sheet on dark.
+  The dark Prisma line numbers use `--graphite` on both the regular and active rows.
+  The light line numbers use `--faint` in regular rows and `--quiet` in the active row.
+
+### Adding a colour or a component
+
+1. Use an existing role. Most surfaces, states and statuses already have one.
+2. If a role is genuinely missing, add a token to `theme.css` with deliberate light and dark
+   values and an `@theme inline` alias, then document it in this section. Prefer a token
+   whenever the same conditional would otherwise repeat, or when it names a real role.
+3. Do not write hex, `rgb()` or `light-dark()` in a component. Use the `theme-light` variant
+   only for a non-colour difference, such as opacity, or a light-only shadow.
+4. For the canvas, add the field to `MapLook` with both looks. `DARK_LOOK` keeps its existing
+   values.
+5. Check new text against its surfaces: 4.5:1 for text, 3:1 for focus rings and glyphs that
+   carry meaning. Then look at the real screens in both themes. A palette that only works on
+   one screen is not finished.
+
+Avoid:
+
+- inverting or brightness-shifting a dark value to get a light one;
+- blue-gray neutrals, or a new accent hue for chrome;
+- coloured selection outlines, or fill, outline and coloured text together;
+- opacity on filled buttons in light;
+- alpha dimming or additive glow on a light ground;
+- environment colours used for focus or chrome;
+- dark borders used to reach a contrast target;
+- a resting state that is brighter or heavier than the active one (an off chip in white beside
+  an on chip in grey, a pressed segment beside a raised track);
+- a status colour mixed into white for a surface (use its wash);
+- a shadow declaration in dark for a light-only treatment, even a transparent one;
+- a status colour's text value on a small dot or glyph that signals a state (use its `-signal`).
+
+The workspace's release-readiness evidence (`light-theme-audit/`) has the audit, before and
+after captures, and the read-only capture, palette and dark-preservation tooling.
 
 ## Navigation and workspace rhythm
 
@@ -205,7 +418,9 @@ The application bar owns the app's name (renamed in place from its pencil), seve
 workspace navigation links and the **Source** Development/Production selector, which
 sits at the right on every route. The navbar
 uses a 52px row on desktop, 89px with two rows at 760px and below, and 129px with
-three rows at 560px and below. Route changes never add or remove source controls.
+three rows at 560px and below. Route changes never add or remove source controls. Source
+uses `workbenchSegmentGroupClasses` and the 26px text segments from
+`workbenchSegmentClasses("text")`, with a deployment status dot beside each label.
 While a condition is unresolved, a health indicator sits between navigation and Source
 and opens Configuration health. Its slot is reserved in every state. Status text,
 including the hold note, only uses the space navigation leaves free.
@@ -244,10 +459,12 @@ with `aria-expanded`. Sections open with `WorkbenchPageHeader` and use the workb
 The open link's review is the first card beneath the chain, where its stem lands. The
 saved-source **Contract update** card follows it and is absent while saved-source evidence is
 historical, or while a source change or **Check again** is being read; an ordinary background
-read only pauses its actions, so it never blinks out. Nothing is inserted between the chain's
-header and plate: unavailable task history offers **Retry task history** among the header's
-actions, and a background inspection is announced to assistive technology while the rail and
-gates show it.
+read only pauses its actions, so it never blinks out. Late status uses space already reserved
+in the header or the card it describes. The chain header reserves **Retry task history** and
+uses its caption for task-history and check status. The first chain read shows a placeholder
+where the stage detail will appear. Explorer reserves two lines for the runtime message and
+a line for the endpoint during the connection check. The message uses the taller existing
+slot at phone widths.
 
 The chain's layers are one faceplate (`GraphQLChainBand`), built from the page's own surfaces
 and never from the map's scene palette. Do not turn it back into four cards joined by arrows.
@@ -314,6 +531,7 @@ the rhythm below a toolbar: 16px above at every width, matching Database's and G
 toolbar use the 18px `pageTitleClasses`; Deploy's deployment name is its page title.
 Every page title except Deploy's leads with `PageTitleIcon`: an 18px graphite glyph 8px before
 the words, `aria-hidden`, so the heading's accessible name is the title alone.
+When a control shows a label, its accessible name starts with the visible words.
 Page chrome stays outside the column: the navbar and global Activity tray span the window.
 Activity occupies the final shell row on every route; its memoized owner stays mounted
 through navigation. Opening the bounded tray reduces workspace height instead of covering
@@ -388,8 +606,10 @@ named inputs is a fact grid (name over value), not a run-on sentence. Layers or 
 explained side by side (Cognito's Scoped AWS access and Permission layers) use the same
 label-over-value columns.
 `documentTitleClasses`, `documentSubheadingClasses`, `documentProseClasses` and
-`documentSupportClasses` name the document type roles. Heading level follows the content
-hierarchy independently of visual size: cards below a subsection heading use `h3`.
+`documentSupportClasses` name the document type roles. Keep prose and support lines within
+the recipes' `min(80ch, 27rem)` measure. The 27rem limit accounts for the narrower glyphs
+in the document fonts. Heading level follows the content hierarchy independently of visual
+size: cards below a subsection heading use `h3`.
 `documentSummaryClasses` gives native disclosures a 32px minimum target, 13px semibold
 sans text and immediate state changes; whole-card disclosure titles use the 15px title role.
 Deploy and Cognito select the document appearance of retention controls; Database selects
@@ -410,10 +630,15 @@ diagnostics and earlier observations remain available.
 
 Load failures use a contained `Notice` in the same content column, with
 wrapping details and a nearby retry action. Keep independent source and deployment
-context failures independently recoverable, and show progress during retry. Alerts
+context failures independently recoverable, and show progress during retry. The WebSocket
+tester uses the shared primary `Button` for Connect and its danger tone for Disconnect.
+The tester reports connection state alongside the connection URL and in the message log. Alerts
 must remain visible without widening the document or separating them from their controls.
+Domains keeps the Production intent controls mounted and disabled during the first source read.
+That card and deployment inspection show load status in the space reserved for their support text.
 Deploy keeps its plain title header and column through loading, missing profiles, missing targets
-and read failures; background read failures retain the deployment and contextual retry.
+and read failures. The title is vertically centered in a 32px row starting 16px below the chrome.
+Background read failures retain the deployment and contextual retry.
 
 Database workspace choices use a restrained selected treatment: wash surface, rule
 border, regular radius and readable foreground. The map retains its compact floating
@@ -428,7 +653,7 @@ what documents lack:
 | Page | `workbenchPageClasses`: 16px below the tabs and between header, notices, cards and sections |
 | Header | `WorkbenchPageHeader`: the 18px page title on a 32px row (level with its actions), one 12px support line 4px below, actions at the right (refresh first, the primary action last). `titleId` names a region it labels; GraphQL's chain and sections and Cognito's sections use it too, and `titleRef` makes the title the focus target after section navigation. `icon` repeats the icon of the tab that opened the section (Database, GraphQL and Cognito tabs); the contract chain uses a chain link, and WebSockets uses a laptop for Local and a cloud for AWS |
 | Cards | `workbenchCardClasses` (= `documentCardClasses`) with 15px titles and 13px nested headings; `workbenchPanelClasses` when the caller lays out rows or columns |
-| Status cards | `WorkbenchStatusHeading`: the subject in support text, then the state in the card-title role. Readiness cards keep the state as their heading and their single `status` region, and their actions sit inside the card. History's migration status uses the same heading (not live; Database status owns the live region), with its link centred beside it; GraphQL's saved-source and candidate cards draw the same subject role |
+| Status cards | `WorkbenchStatusHeading` puts the subject in support text and the state in the card-title role. Readiness cards place changing text in one `status` region inside the heading, with related actions inside the card. History shows its migration heading with a centred link beside it. Database status provides the live announcement. GraphQL's saved-source and candidate cards share the subject role |
 | Disclosures | Whole-card: `workbenchCardSummaryClasses` (15px). A section within a card: `documentSummaryClasses` (13px). Evidence and metadata: `workbenchDetailSummaryClasses` (12px graphite). All have a 32px target |
 | Catalogs | `workbenchMasterDetailClasses` (a 288px list beside the selection, stacked at 850px), `WorkbenchListHeading` and `workbenchChoiceClasses` for migrations and saved commands; `workbenchCompactChoiceClasses` gives long one-line catalogs (GraphQL types and documents) the same treatment in 32px rows |
 | Views | `workbenchSegmentGroupClasses` and `workbenchSegmentClasses("icon" \| "text")`: a few mutually exclusive views of one subject, such as Database's editing layout or GraphQL's Fields/SDL |
@@ -438,10 +663,23 @@ what documents lack:
 Schema keeps its editor chrome: pane headers, the 32px footers and the split frame are
 fixed geometry that its reference screenshots cover.
 
+Inline access controls on a source line share one centreline: the middle of the code
+font's capital letters. This covers the scope chip, rule pills, the caret-end **+ Access**
+hint, **Role permissions** and the **Inline matrix** switch. `codemirror.css` sets
+`--access-line-lift` on each `.cm-line` from the code font's own `ex` and `cap`. Each
+control uses `vertical-align: middle` and is lifted by that amount, so no single model or
+control needs special-casing. A chip's dots sit inside its label and centre on the label's
+x-height. Value annotations are excluded: they are baseline-aligned text, not controls. Add
+a new inline control to that selector rather than giving it its own `vertical-align`.
+Controls shorter than the line add no height. The 24 px hint and switch still grow their row
+by 2.4 px, which keeps their pointer target.
+
 Isometric search, tag filters and camera controls occupy a normal-flow toolbar outside
 the measured canvas. Wrapping controls must reduce the canvas viewport rather than cover
-resources. The scene remains dark in both themes; its toolbar follows the application
-theme. Use the existing scene container for pointer coordinates, resize and camera fit.
+resources. The scene follows the application theme: the canvas paints `MAP_LOOK[theme]`
+and the toolbar, cards and docks use the `--map-*` tokens (see
+[Theme and colour system](#theme-and-colour-system)). Use the existing scene container for
+pointer coordinates, resize and camera fit.
 The circular sun/moon toggle immediately left of Add to application selects the
 application theme. `src/theme.ts` saves the preference under `aws-studio-theme`,
 restores it before React mounts and shares it with the WebSocket JSON viewer.
@@ -479,6 +717,18 @@ belong in contextual disclosures; failed reads, missing prerequisites and stale
 evidence remain visible and actionable. Subsection navigation preserves mounted
 forms and must not invoke the leave-workspace discard flow.
 
+### Drafts in Domains and Cognito
+
+The sticky draft footer reserves its measured height as bottom scroll padding in
+the document scroller. This keeps keyboard focus visible as it advances through
+the form. The scroller releases that space when the draft footer closes.
+In Domains, the private zone DNS name starts with help below the field. Leaving
+an invalid name or pressing Review Changes shows the associated error in that
+same space. Review moves focus to the invalid name before any source review.
+
+Document footers are named **Pending changes**. Their primary action sizes to
+its label up to 240px and aligns to the trailing edge.
+
 ## Inspector density and disclosure
 
 Keep identity and source first, then a compact **Tags** disclosure with its effective
@@ -514,6 +764,9 @@ Keyboard users can operate map and deployment menus with arrow keys and Escape. 
 reset, tag deletion, and drawer dismissal retain a useful focus destination. The map's
 accessible resource list becomes a bounded visible navigator while it contains focus;
 Escape returns to the canvas. Native dialogs keep their browser focus containment.
+Popover dialogs place focus on a heading or their first control when they open.
+Tab and Shift+Tab cycle through their controls while the dialog is open. Escape
+dismisses the dialog and restores focus to its entry point.
 Deployment cards adapt to available width; review tables scroll within their own region
 and confirmation actions wrap without leaving the dialog. Log updates follow the bottom
 only while the reader remains there.
@@ -535,6 +788,25 @@ Boards mistaken for load failures, empty map mount/recovery crashes, invisible k
 focus, incomplete creation conflict gating, background refresh errors discarding drafts,
 and log refreshes losing the reader's place. Initial connection failures offer retry;
 background failures preserve the current map and draft with a persistent retry notice.
+
+A second inspector audit on 2026-11-30 crawled every inspector the map's entity list and the
+model expose: 272 per source mode, closed and with every native disclosure opened recursively.
+It measured each block's trailing space against its kind's norm, text-to-rule clearance,
+double rules, overflow, and type and control inventories. Before the fixes, 528 of 6,700 measured
+blocks (7.9%) were off-rhythm. The causes were shared, not local:
+
+- embedded disclosures stacking their bottom padding on their parent's
+- loose controls between ruled groups
+- trailing margins outside gap containers
+- labels leaking caption type into their fields
+- links inheriting colour from their wrapper
+- 28 px actions beside 32 px fields
+- bordered row icons
+
+The [inspector conventions](inspector-design.md#presentation-details) record the resulting rules.
+The crawler is read-only: it refuses every non-GET API request. Its scripts and representative
+captures live with the workspace's release-readiness evidence. Disposable output goes to
+`output/playwright/inspector-ux-audit/`.
 
 `inspector-styling.spec.ts` exercises ownership badges, missing-source headers, grouped
 inputs and environment-file inspectors at desktop and phone widths. It records measured
@@ -577,10 +849,10 @@ has a separate HTML entry/output and explicit test sources, and never enters the
 routes or production scan. Install the pinned browser binaries with
 `npm exec --workspace framework-studio -- playwright install chromium firefox webkit`.
 
-Fixtures intercept APIs and designated WebSocket URLs and simulate EventSource events;
-unexpected network requests fail. They inject the protocol/token before modules execute,
-fix time/locale, and fulfill the four Google-hosted production font faces from licensed
-local test copies; the application serves its own Barlow faces. Source writes and
+Fixtures intercept APIs and designated WebSocket URLs and simulate EventSource events.
+Unexpected network requests fail. They inject the protocol/token before modules execute
+and fix time and locale. The application serves its fonts locally. For frozen baseline
+comparisons, fixtures fulfill legacy Google font URLs from licensed local copies. Source writes and
 cloud/database operations are represented only by explicit fixture responses. This suite verifies UI response to events; the real middleware and
 transport need their own smoke checks.
 

@@ -131,7 +131,7 @@ export function ResourceView(props: { readonly resource: ModelResource }) {
               : undefined
           }
         />
-        <ResourceStatus resource={resource} issues={resource.kind === "stack"} />
+        <ResourceStatus resource={resource} issues={false} />
         {/* A member's type and an entry's group are facts beside its source lines, in their column. */}
         {resource.typeText || owningGroup || owningStack?.kind === "stack" ? (
           <InspectorFacts>
@@ -192,6 +192,9 @@ export function ResourceView(props: { readonly resource: ModelResource }) {
                   <code>framework-config/stacks/</code> and link it in the CDK application.
                 </p>
               ) : null}
+              {resource.frameworkStack && !resource.frameworkManaged && resource.stackUsage?.sites.length ? (
+                <SourceLines lines={resource.stackUsage.sites.map(location => ({ location, label: "Constructed in" }))} />
+              ) : null}
               {resource.frameworkManaged === "database" ? (
                 <p className={inspectorNoteClasses}>
                   Its database declaration owns PostgreSQL policy and placement; the framework
@@ -235,7 +238,7 @@ export function ResourceView(props: { readonly resource: ModelResource }) {
       ) : null}
       {owningStack?.frameworkStack ? (
         <InspectorSection title="Native resource">
-          <p className={inspectorNoteClasses}>Expose this stack through <code>stack&lt;{owningStack.stackClass}&gt;()</code> and <code>linkResources</code> to author additional workload permissions. Existing framework connections are shown below.</p>
+          <p className={inspectorNoteClasses}>Expose this stack through <code>stack&lt;{owningStack.stackClass}&gt;()</code> and <code>linkResources</code> to author workload permissions.</p>
         </InspectorSection>
       ) : null}
       <ResourceLogs selected={resource.id} />
@@ -254,12 +257,9 @@ export function ResourceView(props: { readonly resource: ModelResource }) {
       ) : null}
       {resource.kind === "stack" ? <StackExports stack={resource} /> : null}
       {database ? (
-        <section className={inspectorSectionClasses}>
-          <SchemaLink />
-          <p className="mt-0 mb-2 text-caption text-graphite">
-            The application contract is shared with local PostgreSQL.
-          </p>
-        </section>
+        <InspectorSection title="Schema" actions={<SchemaLink />} data-slot="database-schema">
+          <p className={inspectorNoteClasses}>The application contract is shared with local PostgreSQL.</p>
+        </InspectorSection>
       ) : null}
       {resource.absent ||
       (resource.kind === "member" && resource.memberSource === "class") ||
@@ -370,12 +370,9 @@ export function LocalDatabaseView({ database }: { readonly database: LocalDataba
       </header>
       <Description entity={database.id} />
       <ResourceLogs selected={database.id} />
-      <section className={inspectorSectionClasses}>
-        <SchemaLink />
-        <p className="mt-0 mb-2 text-caption text-graphite">
-          Shares the application contract with production RDS.
-        </p>
-      </section>
+      <InspectorSection title="Schema" actions={<SchemaLink />} data-slot="database-schema">
+        <p className={inspectorNoteClasses}>Shares the application contract with production RDS.</p>
+      </InspectorSection>
       {database.volumes.length ? (
         <section className={inspectorSectionClasses}>
           <h3 className="mt-0 mb-3 text-label font-semibold text-balance">Persistent storage</h3>
@@ -429,13 +426,14 @@ export function NetworkFixtureView({ id }: { readonly id: string }) {
         />
       </header>
       <Description entity={id} />
-      <section className={inspectorSectionClasses}>
+      {/* What the fixture does in its network, under a title like every other section. */}
+      <InspectorSection title="Network" contentClassName="grid min-w-0 gap-2" data-slot="network-fixture-role">
         {fixture.caption.map((line) => (
-          <p className="mt-0 mb-2" key={line}>
+          <p className="m-0 text-caption" key={line}>
             {line}
           </p>
         ))}
-      </section>
+      </InspectorSection>
     </>
   );
 }

@@ -1,3 +1,6 @@
+import { isUnauthenticatedSocketUrl } from "../../websockets/launch";
+import { iconSize } from "../../ui/iconSizes";
+import { Button } from "../../ui/Button";
 import { usePublishSightline } from "../../sightline/bridge";
 import { cx } from "../../ui/classes";
 import { WorkbenchPageHeader } from "../WorkbenchUI";
@@ -29,15 +32,6 @@ const isValidJson = (str: string): boolean => {
   }
 };
 
-function isValidURL(str: string) {
-  try {
-    new URL(str); // Throws if the URL is invalid
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 type LifecycleMessage = {
   connectionEvent?: boolean;
   disconnectionEvent?: boolean;
@@ -68,15 +62,9 @@ export interface WebSocketTesterProps {
   readonly initialConnectionURL: string;
 }
 
-const connectionUrlClasses = "h-full min-h-0 min-w-0 flex-1 rounded-md border bg-[light-dark(var(--field),var(--sheet))] px-3 py-0 font-mono text-caption leading-none placeholder:text-faint placeholder:opacity-100";
+const connectionUrlClasses = "h-full min-h-0 min-w-0 flex-1 rounded-md border bg-field-flush px-3 py-0 font-mono text-caption leading-none placeholder:text-faint placeholder:opacity-100";
 /** The document field label role (Cognito and Domains inspection fields), flush with its control. */
 const fieldLabelClasses = "m-0 text-label leading-[1.5]";
-const connectionButtonClasses = {
-  connect: "bg-accept text-paper enabled:hover:bg-[color-mix(in_srgb,var(--accept)_85%,var(--ink))] border-transparent",
-  disconnect: "bg-refuse text-paper enabled:hover:bg-[color-mix(in_srgb,var(--refuse)_85%,var(--ink))] border-transparent",
-  unavailable: "border-rule-strong bg-wash text-faint",
-} as const;
-
 // Messages are append-only. Payload edits need not render every retained JSON tree;
 // the theme remains an explicit prop so existing rows still follow scheme changes.
 const WebSocketMessage = memo(function WebSocketMessage({ msg, dark }: { msg: unknown; dark: boolean }) {
@@ -109,8 +97,9 @@ const WebSocketMessage = memo(function WebSocketMessage({ msg, dark }: { msg: un
 
 export function WebSocketTester({ icon, title, description, initialConnectionURL }: WebSocketTesterProps) {
   const [mounted, setMounted] = useState(false);
-  const [wsUrl, setWsUrl] = useState(initialConnectionURL);
-  const urlIsValid = useMemo(() => isValidURL(wsUrl), [wsUrl]);
+  const [enteredUrl, setEnteredUrl] = useState<string>();
+  const wsUrl = enteredUrl ?? initialConnectionURL;
+  const urlIsValid = useMemo(() => isUnauthenticatedSocketUrl(wsUrl), [wsUrl]);
   const [payload, setPayload] = useState("");
   const validPayload = useMemo(() => isValidJson(payload), [payload]);
   const [hasScrollbar, setHasScrollbar] = useState(false);
@@ -210,7 +199,7 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
 
   // connect to WebSocket on component on button click
   const connectWebSocket = useCallback(() => {
-    if (loadingConnection) return;
+    if (loadingConnection || !isUnauthenticatedSocketUrl(wsUrl)) return;
 
     setLoadingConnection(true);
 
@@ -276,12 +265,6 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
     };
   }, [wsUrl, disconnectWebSocket, loadingConnection]);
 
-  const buttonState = !mounted && initialConnectionURL !== ""
-    ? "connect"
-    : loadingConnection || !wsUrl || !urlIsValid
-      ? "unavailable"
-      : !ws ? "connect" : "disconnect";
-
   return (
     // Groups sit 16px apart; each label is 4px above the control it names.
     <section className="flex min-h-0 min-w-0 flex-[1_1_0] flex-col gap-4 vp-760:min-h-130 vp-760:flex-none" aria-labelledby={`${id}-title`}>
@@ -296,7 +279,7 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
             id={`${id}-url`}
             type="text"
             value={wsUrl}
-            onChange={(e) => setWsUrl(e.target.value)}
+            onChange={(e) => setEnteredUrl(e.target.value)}
             // When enter is pressed in the URL input, connect to the WebSocket.
             onKeyDown={(event) => {
               if (event.key === "Enter" && urlIsValid) connectWebSocket();
@@ -312,14 +295,16 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
             <span className="overflow-hidden text-ellipsis whitespace-nowrap">{wsUrl}</span>
           </div>
         )}
-        <button
+        <Button
           type="button"
-          className={cx("h-full flex-none cursor-pointer rounded-md border px-5 py-0 font-sans text-caption font-semibold leading-none transition-[background-color,color] duration-75 ease-in", connectionButtonClasses[buttonState])}
+          variant="primary"
+          tone={ws ? "danger" : "default"}
+          className="h-full flex-none"
           onClick={() => (!ws ? connectWebSocket() : disconnectWebSocket())}
           disabled={loadingConnection || !wsUrl || !urlIsValid}
         >
           {!ws ? "Connect" : "Disconnect"}
-        </button>
+        </Button>
       </div>
       </div>
 
@@ -328,7 +313,7 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
       <label className={fieldLabelClasses} htmlFor={`${id}-payload`}>Send payload</label>
       <div className="relative min-h-24 flex-1">
         <textarea
-          className="h-full min-h-8 w-full min-w-0 max-w-none resize-none rounded-md border border-field-rule bg-[light-dark(var(--field),var(--sheet))] p-3 font-mono text-caption leading-[1.5] text-ink transition-[border-color,background-color] duration-120 placeholder:text-faint placeholder:opacity-100 enabled:hover:not-focus:border-graphite disabled:cursor-not-allowed disabled:opacity-55"
+          className="h-full min-h-8 w-full min-w-0 max-w-none resize-none rounded-md border border-field-rule bg-field-flush p-3 font-mono text-caption leading-[1.5] text-ink transition-[border-color,background-color] duration-120 placeholder:text-faint placeholder:opacity-100 enabled:hover:not-focus:border-graphite disabled:cursor-not-allowed disabled:opacity-55"
           id={`${id}-payload`}
           ref={textareaRef}
           value={loadingConnection || !ws ? "" : payload}
@@ -350,7 +335,7 @@ export function WebSocketTester({ icon, title, description, initialConnectionURL
         />
         <div className="pointer-events-none absolute bottom-[6px] opacity-0 transition-[opacity,right] duration-[200ms,100ms] ease-out data-[visible=true]:pointer-events-auto data-[visible=true]:opacity-100 data-[visible=true]:duration-100 data-[visible=true]:ease-in" data-visible={validPayload} style={{ right: hasScrollbar ? "23px" : "10px" }}>
           <button type="button" className="inline-flex size-8 min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-faint transition-[background-color,border-color,color] duration-120 enabled:hover:text-prod disabled:cursor-not-allowed disabled:opacity-45" onClick={handleIconClick} disabled={!validPayload} tabIndex={validPayload ? 0 : -1} aria-label={`Send payload to ${title}`} title="Send payload">
-            <Send size={15} aria-hidden />
+            <Send size={iconSize.control} aria-hidden />
           </button>
         </div>
       </div>

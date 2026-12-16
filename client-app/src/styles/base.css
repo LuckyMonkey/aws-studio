@@ -10,7 +10,7 @@ code { font-family: var(--mono); font-size: 0.86em; }
 /* Studio's faces stop at 600. Native bold would ask for 700 and get a browser-synthesized
  * smear of the 600 outline, so emphasis, table headers and headings use the real face. */
 :where(b, strong, th, h1, h2, h3, h4, h5, h6) { font-weight: 600; }
-:focus-visible { outline: 2px solid var(--prod); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Utilities must never reveal mounted inactive panels or a closed native dialog. */
 [hidden]:not([hidden="until-found"]) { display: none !important; }
 dialog:not([open]) { display: none; }

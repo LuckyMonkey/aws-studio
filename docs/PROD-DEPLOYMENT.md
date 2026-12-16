@@ -1,7 +1,7 @@
 # Production
 
 This guide owns first deployment, subsequent releases, custom domains/Google setup,
-and teardown. Commands run from the repository root. Replace placeholders and use the
+and teardown. Run these commands from the independent application root with its pinned framework. Replace placeholders and use the
 intended account/profile/region. [Framework](FRAMEWORK.md) explains configuration semantics;
 [Database](DATABASE.md) owns migration commands.
 Read [the operational lifecycle](aws-studio-knowledge/deployment/lifecycle.md) for
@@ -96,6 +96,10 @@ Choose **Keep database** in Studio or set `prod.database.retention` to `"retain"
 `framework-config/deployment/stateful-resources.ts` to keep the writer after stack removal.
 Deploy that policy before teardown. The reference starter selects a final snapshot by default.
 `RETAIN_STATEFUL_RESOURCES` supplies the fallback when the source has no explicit policy.
+Set `prod.database.deletionProtection: true` to protect the managed writer while retaining
+the final-snapshot teardown policy. Leaving deletion protection unset follows the historical
+retention behavior. A final-snapshot teardown requires separately reviewing and deploying
+disabled deletion protection. The teardown guard checks the live writer before deleting stacks.
 Multi-AZ provides a standby for failover. Add `DATABASE_READ_REPLICA_COUNT` (0–15) to scale
 explicit replica reads; backup retention must be positive. Replicas inherit writer storage
 and encryption and can override class and Multi-AZ independently. Initial allocation inherits
@@ -108,18 +112,24 @@ and keep replica deletion protection enabled when removal must be prevented. See
 
 `DATABASE_STORAGE_TYPE` accepts gp2, gp3 or io2. gp3 is a useful choice for new deployments;
 custom PostgreSQL gp3 IOPS/throughput starts at 400 GiB. io2 requires explicit IOPS and at
-least 100 GiB. Autoscaling can be disabled with `DATABASE_MAX_ALLOCATED_STORAGE_GIB=0`;
-otherwise its ceiling must be at least 10% above allocated storage. Storage cannot shrink.
-Validation enforces documented combinations; AWS determines engine/class/region availability
-and instance performance ceilings. Consult the
+least 100 GiB. `DATABASE_MAX_ALLOCATED_STORAGE_GIB=0` leaves autoscaling off on a new instance.
+For an existing writer with autoscaling, disable it through a separately reviewed RDS change
+using its live allocated storage before removing the ceiling in source. An enabled ceiling
+must be at least 10% above allocated storage. Storage cannot shrink. Deploy planning and
+apply check changed managed database settings using RDS orderability in the selected region.
+The deployment role needs `rds:DescribeOrderableDBInstanceOptions`; storage changes need
+physical stack resource and live DB inspection. Regional orderability is one check and live
+topology qualification is separate. Consult the
 [AWS storage rules](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Storage.html).
 
 `DATABASE_ENGINE_VERSION` accepts major or major.minor versions. Major upgrades require
 `DATABASE_ALLOW_MAJOR_VERSION_UPGRADE=true` and a reviewed compatibility plan.
 `DATABASE_AUTO_MINOR_VERSION_UPGRADE=true` retains current behavior. Optional UTC backup
 and weekly maintenance windows must last at least 30 minutes and not overlap. When
-`DATABASE_APPLY_IMMEDIATELY` is omitted, CDK behavior is preserved; explicitly setting it
-may change when supported updates take effect. Maintenance, scaling and failover can
+`DATABASE_APPLY_IMMEDIATELY` is omitted, CloudFormation defaults it to true. Set it explicitly
+to false when supported updates should wait for the maintenance window. Some changes take
+effect immediately. The deployment review calls out the scheduling policy for changed writer
+settings. Maintenance, scaling and failover can
 interrupt connections, including with Multi-AZ and Proxy. Review replacements and pending
 modifications in the deployment diff and RDS console before a release.
 
@@ -128,7 +138,7 @@ service with end-to-end IAM and TLS. Bootstrap and migrations remain direct; rep
 remain direct. Its default limits are 90% of database connections, 15 seconds borrowing
 timeout, and 1800 seconds client idle timeout. Reserve database headroom for direct clients
 and monitor pinning before relying on multiplexing. No database password reaches workloads.
-`DATABASE_CLOUDWATCH_LOGS_EXPORTS=postgresql,upgrade` enables optional logs with configurable
+`DATABASE_CLOUDWATCH_LOGS_EXPORTS=postgresql,upgrade,iam-db-auth-error` enables optional logs with configurable
 retention (30 days by default). Development ignores these provisioning options and creates
 no RDS, replicas or Proxy.
 
@@ -138,6 +148,47 @@ I/O latency and storage headroom; replicas' `ReplicaLag`; and Proxy
 `ClientConnections` and `DatabaseConnections`. Alert thresholds depend on measured workload,
 instance capacity and freshness requirements. Include all warm environments and both pools
 when setting application connection limits.
+
+### Starting settings for a new production target
+
+Choose an orderable instance class and storage size based on load and recovery requirements.
+For a new workload that needs Multi-AZ failover, import `DATABASE_PRODUCTION_SETTINGS_V1`
+from `aws-studio/config` and pass it as `settings` in `defineDatabase`. Review sizing for the
+selected target before deployment. The preset resolves to the following source values. Use
+the literal form when you want Studio to edit individual fields in reviewed source.
+
+```ts
+settings: {
+  engineVersion: "16",
+  instanceClass: "db.m7g.large",
+  storageType: "gp3",
+  allocatedStorage: 100,
+  maxAllocatedStorage: 500,
+  multiAz: true,
+  backupRetentionDays: 14,
+  applyImmediately: false,
+  logExports: ["postgresql", "upgrade", "iam-db-auth-error"],
+  logRetentionDays: 30,
+}
+```
+
+Set `prod.database` lifecycle policy to `{ retention: "remove", deletionProtection: true }`
+for ongoing protection with a separately authorized final-snapshot teardown. Choose `retain`
+if the plan is to reconnect the original writer. These choices are explicit source changes.
+Existing source and deployment overrides can continue to select the prior settings.
+
+To create writer CPU and free-storage alarms, set `monitoring: { alarmTopicArn }` in the
+managed declaration with your team's existing standard SNS topic in the target account
+and region. Optional `lowStorageGiB`, `lowMemoryMiB`, `maxConnections` and
+`replicaLagSeconds` thresholds reflect measured workload needs. A replica lag threshold
+adds an alarm per configured replica. Configure delivery and database event notifications
+with the topic owner and verify a test notification. Use
+[CloudWatch Database Insights](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Database-Insights.html)
+for performance diagnostics where supported. Track acquisition, query and timeout rates
+at the application. Put master-secret rotation under a named owner.
+Generated bootstrap credentials have no rotation schedule in the factory. AWS-managed
+master credentials have topology limits for PostgreSQL replicas and Blue/Green Deployments.
+[AWS credential management limitations](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html#rds-secrets-manager-limitations)
 
 Offline tests and synth verify the graph, not live connectivity or failover. After a separately
 authorized deployment to the intended environment, validate:
@@ -155,8 +206,8 @@ authorized deployment to the intended environment, validate:
    Transactions can fail; this framework adds no query or transaction retries.
 
 Aurora, named databases, cross-region replication and automatic read routing are later
-extensions. This release keeps one logical PostgreSQL database and the `app_user` ownership
-model. Database names and custom parameter groups belong in application CDK source.
+extensions. The managed factory provisions one logical PostgreSQL database. Database names
+and custom parameter groups belong in application CDK source.
 
 ## Custom domains and sign-in providers
 
@@ -323,38 +374,69 @@ Resolve-DnsName auth.example.com
 aws cognito-idp describe-user-pool-domain --domain auth.example.com --region <REGION> --profile <PROFILE>
 ```
 
+### Production stack hooks
+
+Production deployment reviews list the enabled post-create and post-modify hooks.
+Studio and `deploy:resources --all` invoke the matching Custom Resource Lambdas
+after verifying a changed deployment. Continue any deferred stages from the same
+checkout to preserve the initial create operation ID. If a hook fails, inspect its
+recorded result and CloudWatch logs. Infrastructure remains applied and verified.
+
+The teardown review lists the deployed pre-delete hooks. They run before any
+stack is deleted or termination protection changes. If a hook fails, inspect
+the result before retrying the reviewed teardown. The operator's AWS principal
+needs `lambda:InvokeFunction` on the configured functions or aliases.
+
 ## Database release
+
+**Check the installed command and deployed task before using these examples.** Historical pre-release archives, including a different build labeled 1.0.0, dispatch `db:migrate:cloud` to a generic task runner. The older starter task can apply migrations without reviewed input. Keep production DB commands disabled on those combinations. Before deployment verify that its installed CLI dispatches to the reviewed production migration command, its framework declares `production-database-review`, and the deployed task image is the expected writer-capable revision that refuses a missing review request. The current Studio host needs the matching production migration export as well. Record the candidate's digests and use its qualified procedure. A package version string or `--print` result alone provides insufficient evidence.
 
 Review the planned migration and compatibility with both old and new application versions.
 For changes requiring staged rollout or backfill, choose that order before deployment;
 a universal deploy-then-migrate sequence is not safe for every schema change. On first
 installation, the schema must exist before sign-up/sign-in provisions an application user.
 
-Plan and review the migration offline first, following
-[Database](DATABASE.md#changing-storage). Then apply it with the `db-migrate` task, which
-runs inside the network:
+Plan and review committed migration source offline first. In Studio, use the
+production Database status workflow. In a terminal or CI, use the same reviewed
+VPC task through the named production deployment. The first command reads schema
+metadata and writes a private plan for review. It starts one billed Fargate task.
+Review its SQL, migration source, and immutable RDS writer before the second
+command authorizes application. [Database](DATABASE.md#changing-storage)
 
 ```sh
-npm run db:migrate:cloud -- --profile <PROFILE>
+npm run db:migrate:cloud -- plan --deployment <DEPLOYMENT> --profile <PROFILE> --out <PLAN_FILE> --confirm "Inspect <DEPLOYMENT>"
+npm run db:migrate:cloud -- apply --profile <PROFILE> --plan <PLAN_FILE> --confirm "Apply <DEPLOYMENT>"
 ```
 
-With multiple production deployments, select the same target for resolution and execution:
+Use `Initialize <DEPLOYMENT>` when the plan confirms empty database initialization.
+CLI plans expire after 30 minutes and must be handled as private artifacts. Use the named, verified operator profile for deployment. Any separately approved CI role must have its account, role and region verified for that target before invoking the command. The apply command resolves the
+deployment from the plan and rechecks the account, source, deployed task revision,
+networking and exact live writer before submitting. It records the submission
+under `.cache/aws-studio/production-database` before launch. To inspect a submitted
+task after interruption, use the same checkout and plan:
 
 ```sh
-npm run db:migrate:cloud -- --deployment <DEPLOYMENT> -c deployment=<DEPLOYMENT> --profile <PROFILE> --region <REGION>
+npm run db:migrate:cloud -- status --profile <PROFILE> --plan <PLAN_FILE>
 ```
 
 Studio's Database status offers the reviewed VPC-task path: select the named production
 deployment/profile and check the destination using read-only AWS metadata. The exact
 stack-owned task definition, account, region, cluster, subnets/security groups, public-IP assignment and billed Fargate effects appear before a typed
 `Inspect <deployment>` approval launches read-only inspection. This requires deploying the
-task's reviewed protocol v1 source first; Studio refuses older write-only task revisions
-without starting them. Inspection returns the canonical path and SQL. A second typed
+task with reviewed protocol v1 and its writer-identity capability. Update the
+project's framework and deploy the new task independently when either is missing.
+Studio and the reviewed CLI refuse older tasks before launch. The task itself
+requires a reviewed input. Inspection returns the canonical path and SQL. A second typed
 `Apply <deployment>` approval launches a separate task bound to the exact review digest,
-authored source/image inputs, full marker/ledger state and destination. That task rechecks
+authored source/image inputs, full marker/ledger state, immutable RDS writer and database name. That task rechecks
 historical physical storage on the same transaction under canonical advisory locks before
 DDL. Task placement uses the declared VPC networking and may assign a public IP; the database remains private/IAM authenticated. Preparation and application bind the full launch/log descriptor, so changed networking/cluster/logs require a new review. Inspecting, source application, infrastructure deployment and database application are
 separate actions. Review application compatibility and data consequences before approval.
+For a private migration task, set `cloud.subnet` to `"private"` in its workload
+declaration. Provide NAT IPv4 egress or the `ecr.api`, `ecr.dkr`, and `logs`
+interface endpoints and the S3 gateway endpoint. Confirm the task launches with
+public IP assignment disabled, pulls its image, and publishes the reviewed result.
+Changing task networking is an explicit deployment review for an existing target.
 For the first release's genuinely empty database, inspection instead offers reviewed
 initialization with all native SQL/parameters and control-table DDL. Type `Initialize
 <deployment>` separately to launch it. The writer rechecks exact additive operations and
@@ -366,10 +448,16 @@ Task submission is not database success. Studio records the exact task ARN/reque
 CloudWatch destination and confirmed outcome; unknown transport/output leaves writes
 unconfirmed, and tasks can continue if Studio closes. Inspect that task and database ledger
 before retrying. No cloud task, database write or cancellation happens automatically.
+The task allows up to ten seconds for database locks and thirty seconds idle in a
+transaction. Individual read statements have a sixty-second limit, and write
+statements have a two-minute limit. A task that reaches twelve minutes exits and
+requires outcome reconciliation through the recorded task and ledger. Plan longer
+data backfills as separately reviewed work.
 
-It launches the task through the descriptor the deployment published, waits for it, and
-exits with Prisma's exit code; the task's log is in CloudWatch under the `db-migrate` stream
-prefix. The task declares `database: { connection: "direct" }`, bypasses Proxy, and logs in with IAM, so no
+The reviewed operator needs `rds:DescribeDBInstances` in addition to the existing
+task metadata, launch and log permissions. The `db-migrate` CloudWatch stream and
+request identifier record the original task outcome. The task uses the direct writer
+and logs in with IAM, so no
 credential reaches your machine. The deployment creates the `app_user` login it uses, so on a
 first installation deploy before migrating. `npm run task:cloud -- <task-id>` launches any
 other cloud-enabled task the same way.
@@ -380,32 +468,20 @@ for reviewing a production migration.
 
 ## Publish the client
 
-Studio's Deploy view also offers a reviewed static frontend release: target-bound
-public env generation, local project build, exact artifact/destination manifest,
-separate S3 publication and CloudFront invalidation, and durable partial outcomes.
-Settings in `framework-config/deployment/frontend-release.json` support other static frontend
-projects. See [frontend release](framework-studio/frontend-release.md) for approval,
-retry and rollback limits. Infrastructure deployment never implicitly publishes it.
+The private workflow uses the app CLI and an authorized operator. The Studio source includes a static release service and component, but the current Deploy view does not mount its publication panel. Infrastructure apply and client publication each require their own target and approval.
 
-Export, then build: `vite build` reads `client-app/.env.production.local`, which export
-wrote. It holds the production Cognito region, pool, client and domain; the CloudFront
-URL as VITE_API_GATEWAY_URL, which only the Vite dev server's proxy reads; the deployed
-WebSocket endpoint as VITE_API_GATEWAY_WS_URL when at least one WebSocket route handler is enabled; and empty
-VITE_LOCAL_WS_URL and tester URLs, since neither Compose service runs. Empty values
-clear local defaults that do not apply. A browser always calls same-origin /api; no
-deployed cross-origin API URL is needed.
+1. Verify the operator identity, account, region, named production deployment and website stack. Run `npm run export:cdk-outputs -- --deployment <NAME> --profile <PROFILE> --region <REGION> --expected-mode prod`. Match the exported bucket, distribution and URL in `.framework/prod/outputs.json` to the stack's physical resources, expected bucket owner and CloudFront origin. Stop on a mismatch.
+2. In an application build context without production credentials, run `npm --workspace client-app run build`. Vite uses the exported public settings. In a fresh directory stage the reviewed public regular files from `client-app/dist/`. Exclude environment files, source maps, symlinks and private inputs. Record the staged keys and digests and retain the last accepted assets.
+3. With the scoped operator credentials, preview the two copies below. Set `PUBLIC_STAGE` to that directory and `S3_URI` to the approved website bucket and prefix. Confirm both key lists, destination, build identity and intended invalidation paths. Obtain publication approval for that release.
 
-```powershell
-npm run export:cdk-outputs -- --deployment <NAME> --profile <PROFILE>
-npm --workspace client-app run build
-aws s3 sync client-app/dist s3://<FRONTEND_WEBSITE_BUCKET_NAME> --delete --profile <PROFILE>
-aws cloudfront create-invalidation --distribution-id <CLOUDFRONT_ID> --paths "/*" --profile <PROFILE>
+```sh
+aws s3 cp "$PUBLIC_STAGE/" "$S3_URI" --recursive --exclude '*.html' --no-follow-symlinks --profile "$PROFILE" --region "$REGION" --dryrun
+aws s3 cp "$PUBLIC_STAGE/" "$S3_URI" --recursive --exclude '*' --include '*.html' --no-follow-symlinks --profile "$PROFILE" --region "$REGION" --dryrun
 ```
 
-The sync deletes remote files absent from this build. Use only the intended frontend bucket.
-Ship coupled auth changes (cookies, PKCE, refresh rotation, /api behavior) with the matching
-frontend in one release window. Build release assets before infrastructure changes when
-possible; on initial setup, first obtain the public outputs needed by the build.
+4. Recheck the hashes. Run the reviewed copies in the same order with `--dryrun` removed. Check the uploaded bytes against the staged manifest before submitting the separately approved CloudFront invalidation. Wait for its completion and verify the deployed application below. This procedure preserves previous assets. If interrupted, inspect the published keys and HTML before retrying. A return to the previous client uses the retained assets and a new target-specific publication decision. [AWS CLI copy options](https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html)
+
+Ship coupled auth changes (cookies, PKCE, refresh rotation, /api behavior) with the matching frontend in one release window. On the first deployment obtain the public outputs before building. The browser uses same-origin `/api`. Verify the actual signed-in request, cross-user denial and deployed revision.
 
 ## Verify the release
 

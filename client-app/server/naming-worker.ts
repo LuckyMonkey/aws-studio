@@ -15,7 +15,7 @@ process.once("message", (request: NamingWorkerRequest) => {
   try {
     const built = request.operation.kind === "move"
       ? buildSourceIndex(request.root, request.snapshot.models.dev, new SourceFiles(overrides))
-      : { index: request.snapshot.source, catalog: new Map(), exportStacks: [] } satisfies BuiltSourceIndex;
+      : { index: request.snapshot.source, catalog: new Map(), stackSources: [] } satisfies BuiltSourceIndex;
     const state = { snapshot: request.snapshot, built } as StudioState;
     let result: ResourceRenameResult;
     if (request.operation.kind === "rename") result = planResourceRename(request.root, state, request.operation.entity, request.operation.name, overrides);

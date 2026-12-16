@@ -121,6 +121,15 @@ switch (key) {
     if (identifier && !instances.length) fail("not-found", "An error occurred (DBInstanceNotFound) when calling the DescribeDBInstances operation.");
     reply({ DBInstances: instances });
   }
+  case "rds describe-orderable-db-instance-options": {
+    const fixture = {
+      Engine: "postgres", EngineVersion: "16.4", DBInstanceClass: "db.t3.micro", StorageType: "gp2", Vpc: true,
+      MinStorageSize: 20, MaxStorageSize: 65536, SupportsStorageAutoscaling: true,
+      SupportsIAMDatabaseAuthentication: true, SupportsStorageEncryption: true, MultiAZCapable: true,
+    };
+    const supported = options.engine === fixture.Engine && options["db-instance-class"] === fixture.DBInstanceClass;
+    reply({ OrderableDBInstanceOptions: supported ? [fixture] : [] });
+  }
   case "rds list-tags-for-resource": {
     const instance = (account.databases ?? []).find(instance => instance.DBInstanceArn === options["resource-name"]);
     if (!instance) fail("not-found", "An error occurred (DBInstanceNotFound) when calling the ListTagsForResource operation.");
@@ -129,6 +138,11 @@ switch (key) {
   case "ssm get-parameters-by-path": {
     const path = options.path ?? "/";
     reply({ Parameters: (account.parameters ?? []).filter((parameter) => parameter.Name.startsWith(path)) });
+  }
+  case "lambda invoke": {
+    const arn = options["function-name"];
+    if (account.failedHooks?.includes(arn)) reply({ StatusCode: 200, FunctionError: "Unhandled" });
+    reply({ StatusCode: 200 });
   }
   case "secretsmanager list-secrets": {
     // --filters Key=tag-key,Values=... Key=tag-value,Values=...: every filter must match, as in AWS.

@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import {
   dialogPrimaryActionClasses,
   dialogClasses,
@@ -22,6 +23,7 @@ import { deployApi } from "../../deploy/api";
 import { DeploymentBadge } from "../DeploymentBadge";
 import { shortStack } from "./format";
 import { RuntimeMutationNotice, type RuntimeMutationGate } from "./RuntimeMutationNotice";
+import { StackHookResults, StackHooks } from "./StackHooks";
 
 function counts(changes: readonly ResourceChangeView[]): string {
   const of = (action: string) => changes.filter((change) => change.action === action).length;
@@ -171,14 +173,7 @@ export function PlanReview(props: {
     <dialog
       ref={dialog}
       data-ui="plan-review"
-      className={cx(
-        dialogClasses(),
-        plan?.identity.mode === "prod"
-          ? "border-t-4 border-t-prod"
-          : plan?.identity.mode === "dev"
-            ? "border-t-4 border-t-dev"
-            : undefined,
-      )}
+      className={dialogClasses()}
       aria-labelledby="plan-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -224,9 +219,9 @@ export function PlanReview(props: {
             {plan.result ? (
               <p className={planBannerClasses(plan.result.status === "succeeded" ? "ok" : "warn")}>
                 {plan.result.status === "succeeded" ? (
-                  <Check size={15} aria-hidden />
+                  <Check size={iconSize.label} aria-hidden />
                 ) : (
-                  <AlertTriangle size={15} aria-hidden />
+                  <AlertTriangle size={iconSize.label} aria-hidden />
                 )}
                 {plan.result.status === "succeeded"
                   ? "Infrastructure applied and verified in AWS. Application health is a separate check."
@@ -234,11 +229,13 @@ export function PlanReview(props: {
                     ? `Applied. Still to plan now that their dependencies exist: ${plan.result.deferred.map((stack) => shortStack(stack, name)).join(", ")}.`
                     : plan.result.status === "export-failed"
                       ? "Infrastructure verified; exporting local settings failed. Retry the export separately."
-                      : `Deployment outcome: ${plan.result.status}. Inspect completed and remaining work before planning again.`}
+                      : plan.result.status === "hook-failed"
+                        ? "Infrastructure applied and verified in AWS. A production stack hook failed."
+                        : `Deployment outcome: ${plan.result.status}. Inspect completed and remaining work before planning again.`}
               </p>
             ) : plan.status === "no-changes" ? (
               <p className={planBannerClasses("ok")}>
-                <Check size={15} aria-hidden /> Current assembly stacks have no template changes.
+                <Check size={iconSize.label} aria-hidden /> Current assembly stacks have no template changes.
                 Nothing to apply
                 {plan.retainedStacks?.length ? "; other deployed stacks listed below are kept" : ""}
                 . Drift and application health are separate checks.
@@ -250,7 +247,7 @@ export function PlanReview(props: {
               </p>
             ) : plan.status === "needs-secrets" ? (
               <div className={planBannerClasses("warn")}>
-                <AlertTriangle size={15} aria-hidden />
+                <AlertTriangle size={iconSize.label} aria-hidden />
                 <span>
                   A change set can only reference a secret that exists. Create{" "}
                   {secretsChanging
@@ -269,18 +266,18 @@ export function PlanReview(props: {
               </div>
             ) : plan.expired ? (
               <p className={planBannerClasses("warn")}>
-                <AlertTriangle size={15} aria-hidden /> This plan expired. Plan again: AWS may have
+                <AlertTriangle size={iconSize.label} aria-hidden /> This plan expired. Plan again: AWS may have
                 changed since.
               </p>
             ) : null}
             {sourceChanged && !plan.result && !plan.expired ? (
               <p className={planBannerClasses("warn")} role="alert">
-                <AlertTriangle size={15} aria-hidden /> {plan.synthesis?.reason ?? "Source changed since synthesis. Synthesize again before deploying."}
+                <AlertTriangle size={iconSize.label} aria-hidden /> {plan.synthesis?.reason ?? "Source changed since synthesis. Synthesize again before deploying."}
               </p>
             ) : null}
             {!props.currentSource && plan.synthesis?.current !== true && !plan.result ? (
               <p className={planBannerClasses("warn")}>
-                <AlertTriangle size={15} aria-hidden /> This review deploys previously saved templates and assets; newer source is not included.
+                <AlertTriangle size={iconSize.label} aria-hidden /> This review deploys previously saved templates and assets; newer source is not included.
               </p>
             ) : null}
             {plan.result?.problem ? (
@@ -322,9 +319,20 @@ export function PlanReview(props: {
             ) : null}
             <section className="grid gap-2" aria-label="Deployment summary">
               <p className="m-0 text-body font-semibold">{counts(changes)} across {plan.stacks.filter(stack => !stack.noChanges).length} stack{plan.stacks.filter(stack => !stack.noChanges).length === 1 ? "" : "s"}.</p>
-              {replacing.length || removing.length || stateful.length ? <p className={planBannerClasses("warn")}><AlertTriangle size={15} aria-hidden /> {[replacing.length ? `${replacing.length} resource replacement${replacing.length === 1 ? "" : "s"} possible` : "", removing.length ? `${removing.length} resource${removing.length === 1 ? "" : "s"} removed` : "", stateful.length ? `${stateful.length} resource${stateful.length === 1 ? "" : "s"} holding data changed` : ""].filter(Boolean).join("; ")}.</p> : null}
-              {exportsInUse.length ? <p className={planBannerClasses("warn")}><AlertTriangle size={15} aria-hidden /> {exportsInUse.map(entry => `${entry.exportName} is ${entry.change} but imported by ${entry.importers.join(", ")}`).join("; ")}.</p> : null}
+              {replacing.length || removing.length || stateful.length ? <p className={planBannerClasses("warn")}><AlertTriangle size={iconSize.label} aria-hidden /> {[replacing.length ? `${replacing.length} resource replacement${replacing.length === 1 ? "" : "s"} possible` : "", removing.length ? `${removing.length} resource${removing.length === 1 ? "" : "s"} removed` : "", stateful.length ? `${stateful.length} resource${stateful.length === 1 ? "" : "s"} holding data changed` : ""].filter(Boolean).join("; ")}.</p> : null}
+              {exportsInUse.length ? <p className={planBannerClasses("warn")}><AlertTriangle size={iconSize.label} aria-hidden /> {exportsInUse.map(entry => `${entry.exportName} is ${entry.change} but imported by ${entry.importers.join(", ")}`).join("; ")}.</p> : null}
             </section>
+
+            {plan.result?.stackHookRun ? <StackHookResults run={plan.result.stackHookRun} /> : <StackHooks hooks={plan.stackHooks} />}
+
+            {plan.databaseConsequences?.length ? (
+              <section aria-label="Database maintenance">
+                <h3 className={sectionTitleClasses}>Database maintenance</h3>
+                {plan.databaseConsequences.map(message => (
+                  <p className={planBannerClasses("warn")} key={message}><AlertTriangle size={iconSize.label} aria-hidden /> {message}</p>
+                ))}
+              </section>
+            ) : null}
 
             {plan.reviewEvidence?.problems.map((message) => (
               <p

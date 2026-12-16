@@ -154,13 +154,14 @@ for (const width of [1440, 320])
     await expect(page.getByText("Add a deployment stage", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Compare AWS templates/ })).toHaveCount(0);
     const popup = page.getByRole("dialog", { name: "This machine", exact: true });
+    const close = popup.getByRole("button", { name: "Close machine checks", exact: true });
     await toolbar.getByRole("button", { name: "Start", exact: true }).focus();
     await page.keyboard.press("Tab");
     await expect(passed).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(popup.getByRole("list", { name: "Passed machine checks", exact: true })).toBeVisible();
     await expect(passed).toHaveAttribute("aria-expanded", "true");
-    await expect(passed).toBeFocused();
+    await expect(close).toBeFocused();
     expect(await toolbar.boundingBox()).toEqual(before);
     expect(await heading.boundingBox()).toEqual(headingBefore);
     const bounds = await popup.boundingBox();
@@ -169,7 +170,7 @@ for (const width of [1440, 320])
     await assertAccessible(page);
     await page.screenshot({ path: testInfo.outputPath("deploy-machine-popover.png"), fullPage: true });
     await page.keyboard.press("Tab");
-    await expect(popup.getByRole("button", { name: "Close machine checks" })).toBeFocused();
+    await expect(close).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(popup).toBeHidden();
     await expect(passed).toBeFocused();

@@ -379,8 +379,16 @@ export class DeployService {
   }
 
   async teardown(profile: string, deployment: string, mode: "dev" | "prod", region: string | undefined, retainFailed = false, disableProtection = false) {
+    const target = this.targets().find(item => item.name === deployment);
+    if (!target?.appId || !target.stage || !target.account || !region || region !== target.region || target.mode !== mode) {
+      throw new OperationError(409, "Choose a declared app target with its explicit account, mode, and region before reviewing teardown.");
+    }
     const observation = await this.observer.teardown(profile, deployment, mode, region, retainFailed, disableProtection);
-    return observation.ok ? { ok: true as const, value: this.teardowns.save(observation.value) } : observation;
+    if (!observation.ok) return observation;
+    if (observation.value.account !== target.account || observation.value.region !== region) {
+      throw new OperationError(409, "Teardown review resolved a different account or region from the declared target.");
+    }
+    return { ok: true as const, value: this.teardowns.save(observation.value, { root: this.root, profile, appId: target.appId, stage: target.stage }) };
   }
 
   /** Plans, with any a running job is still writing kept out of the clean-up. */

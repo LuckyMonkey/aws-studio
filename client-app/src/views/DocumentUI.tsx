@@ -25,8 +25,8 @@ export const documentTitleClasses = "m-0 font-sans text-step0 font-semibold lead
  */
 export const documentCardTitleClasses = cx(documentTitleClasses, "min-h-8 content-center");
 export const documentSubheadingClasses = "m-0 font-sans text-label font-semibold leading-[1.5]";
-export const documentProseClasses = "m-0 text-body leading-[1.5]";
-export const documentSupportClasses = "m-0 text-caption leading-[1.5] text-graphite";
+export const documentProseClasses = "m-0 max-w-[min(80ch,27rem)] text-body leading-[1.5]";
+export const documentSupportClasses = "m-0 max-w-[min(80ch,27rem)] text-caption leading-[1.5] text-graphite";
 /** Native markers and keyboard activation stay with summary; its target is at least 32px. */
 export const documentSummaryClasses =
   "min-h-8 cursor-pointer py-1 font-sans text-label font-semibold leading-6";

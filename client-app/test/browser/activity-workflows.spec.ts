@@ -326,19 +326,20 @@ test("An unseen failure neither marks the tab nor selects it or fills the bar", 
 
 test("A hidden tab reports running work and what finished while it was away", async ({ page, studio }) => {
   await tray(page, studio, [running]);
+  const title = `Schema · GraphQL · ${studio.response.snapshot.application?.name} — AWS Studio`;
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => (window as unknown as { __hidden: boolean }).__hidden });
     (window as unknown as { __hidden: boolean }).__hidden = true;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page).toHaveTitle("(1) Running · AWS Studio");
+  await expect(page).toHaveTitle(`(1) Running · ${title}`);
   await studio.emit("operation-job", { ...running, status: "failed", endedAt: NOW });
-  await expect(page).toHaveTitle("✕ Synthesize browser-dev · AWS Studio");
+  await expect(page).toHaveTitle(`✕ Synthesize browser-dev · ${title}`);
   await page.evaluate(() => {
     (window as unknown as { __hidden: boolean }).__hidden = false;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page).toHaveTitle("AWS Studio");
+  await expect(page).toHaveTitle(title);
 });
 
 test("A finished job is announced to anyone not looking at the tray", async ({ page, studio }) => {

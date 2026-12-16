@@ -585,7 +585,7 @@ their own inspection, review and approval paths.
 [src/](../../client-app/src)
 
 - **Routing.** [main.tsx](../../client-app/src/main.tsx) declares seven core
-  workspaces, including the GraphQL placeholder, and compatible redirects listed in
+  workspaces, including the GraphQL schema, explorer and client routes, and compatible redirects listed in
   the [interface guide](../aws-studio-knowledge/studio/interface.md). Selection is the
   `?select=<id>` search parameter shared by every view.
 - **State.** [studio.tsx](../../client-app/src/studio.tsx) is the context every view

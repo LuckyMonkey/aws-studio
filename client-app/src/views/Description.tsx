@@ -1,4 +1,4 @@
-import { inspectorSectionClasses } from "../inspector-ui";
+import { inspectorActionLinkClasses, inspectorSectionClasses } from "../inspector-ui";
 import { Textarea } from "../ui/FormControls";
 import { cx } from "../ui/classes";
 import { useId } from "react";
@@ -33,10 +33,11 @@ export function Description({
         Description
       </label>
       <Textarea
-        className={cx("w-full", inline ? "min-h-25" : "min-h-22 text-label")}
+        // Every description editor shares one geometry and the panel's 14 px field text.
+        className="min-h-22 w-full"
         id={id}
         aria-label="Description"
-        rows={inline ? 3 : 5}
+        rows={4}
         maxLength={DESCRIPTION_LIMIT}
         value={draft.description(entity)}
         placeholder={
@@ -67,9 +68,10 @@ export function Description({
           {problem}
         </p>
       ) : null}
+      {/* The editor's last line: no trailing margin, so its section ends on the usual 16 px. */}
       <p
         className={cx(
-          "mb-2 text-caption text-graphite",
+          "mb-0 text-caption text-graphite",
           !inline && !entry?.error && !problem ? "mt-2" : "mt-0",
         )}
       >
@@ -82,6 +84,7 @@ export function Description({
           </span>
         </span>
         <a
+          className={inspectorActionLinkClasses}
           href={editorLink(snapshot.repositoryRoot, {
             file: DESCRIPTION_FILE,
             line: 1,
@@ -114,7 +117,7 @@ export function Description({
             <summary className="-my-1.5 flex min-h-(--panel-icon-target) cursor-pointer list-none items-center justify-between gap-3 text-label font-semibold group-open/description-editor:mb-1.5 [&::-webkit-details-marker]:hidden">
               Description
               <span
-                className="text-graphite text-caption font-normal"
+                className="text-caption font-medium text-graphite group-hover/description-editor:text-ink"
                 data-slot="description-edit-label"
               >
                 Edit

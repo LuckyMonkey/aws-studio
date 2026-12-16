@@ -2,8 +2,8 @@ import assert from "./support/assert";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PlanStore } from "../server/deploy/plans";
-import { buildOperation, type OperationContext } from "../server/deploy/registry";
+import { PlanStore, TeardownStore } from "../server/deploy/plans";
+import { assertPrivateDeployTarget, buildOperation, type OperationContext } from "../server/deploy/registry";
 import { changesAws } from "../shared/operations";
 import { Tools } from "../server/deploy/process";
 
@@ -67,13 +67,31 @@ test("plan summaries identify only reviewed stacks being created for the first t
   } finally { rmSync(state, { recursive: true, force: true }); }
 });
 
+test("production review preserves separate verified infrastructure and failed hook outcomes", () => {
+  const { state, plans } = store();
+  const key = "production-hook-review", planId = "production-hook-plan";
+  try {
+    mkdirSync(plans.path(key), { recursive: true });
+    const stackHooks = [{ id: "seed-data", events: ["postCreate"] }];
+    const stackHookRun = { operationId: "operation-id", phase: "postCreate", results: [{ id: "seed-data", status: "failed" }] };
+    writeFileSync(path.join(plans.path(key), "plan.json"), JSON.stringify({ planId, identity: { mode: "prod" }, stackHooks }));
+    writeFileSync(path.join(plans.path(key), "result.json"), JSON.stringify({ planId, status: "hook-failed", verification: { verified: true, stacks: [] }, stackHookRun }));
+    const plan = plans.read(key);
+    assert.deepEqual(plan?.stackHooks, stackHooks);
+    assert.equal(plan?.result?.status, "hook-failed");
+    assert.equal(plan?.result?.verification.verified, true);
+    assert.deepEqual(plan?.result?.stackHookRun, stackHookRun);
+  } finally { rmSync(state, { recursive: true, force: true }); }
+});
+
 test("discard captures local template cleanup while cloud or unfinished reviews remain conservative", async () => {
   const { state, plans } = store();
   const key = "my-aws-app-discard";
-  const context = { root: state, plans, env: process.env, tools: new Tools(root), profiles: async () => [{ name: "dev" }] } as unknown as OperationContext;
+  const target = { name: "my-aws-app", mode: "dev", origin: "declared", stage: "dev", appId: "e0c1a852-07e2-4eac-bcab-251553ff5397", account: "222233334444", region: "us-east-1" } as const;
+  const context = { root: state, plans, env: process.env, tools: new Tools(root), targets: () => [target], profiles: async () => [{ name: "dev" }] } as unknown as OperationContext;
   const file = path.join(plans.path(key), "plan.json");
   const base = { planId: "plan-discard-abcdef", createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    status: "ready", profile: "dev", identity: { deployment: "my-aws-app", mode: "dev", account: "222233334444", region: "us-east-1" } };
+    status: "ready", profile: "dev", identity: { deployment: target.name, mode: target.mode, account: target.account, region: target.region } };
   try {
     mkdirSync(plans.path(key), { recursive: true });
     for (const review of ["template", "change-set"]) {
@@ -186,16 +204,75 @@ test("synthesis freshness follows the host's explicit inputs override", () => {
   } finally { rmSync(f.state, { recursive: true, force: true }); }
 });
 
-test("normal deployment rejects stale synthesis while explicit saved-assembly recovery stays available", async () => {
+test("deployment apply keeps the private review scope and legacy saved-assembly behavior", async () => {
   const f = synthesisStore();
   try {
     const before = f.before(); f.save(); f.plans.recordSynthesis(f.key, before);
-    const context = { root: f.checkout, plans: f.plans, env: f.env, profiles: async () => [{ name: "dev" }], jobs: { holder: () => undefined }, probeDocker: async () => ({ engine: "stopped" }), local: { assertStopped: async () => {} } } as unknown as OperationContext;
+    const declared = { name: "my-aws-app-dev", mode: "dev", account: "222233334444", region: "us-east-1", appId: "fixture-app-id", stage: "dev", origin: "declared" };
+    let profileReads = 0;
+    const context = { root: f.checkout, plans: f.plans, env: f.env, targets: () => [declared], profiles: async () => { profileReads++; return [{ name: "dev" }]; }, jobs: { holder: () => undefined }, probeDocker: async () => ({ engine: "stopped" }), local: { assertStopped: async () => {} } } as unknown as OperationContext;
     const request = { kind: "deploy-apply" as const, params: { plan: f.key, profile: "dev", currentSource: true } };
+    {
+      await assert.rejects(buildOperation(context, { ...request, params: { profile: "dev" } }), { status: 400, message: /Name the plan/ });
+      await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, plan: "my-aws-app-absent1" } }), { status: 404, message: /no longer exists/ });
+      await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, profile: "other" } }), { status: 409, message: /Review the current project sources/ });
+      for (const mismatch of [{ account: "111122223333" }, { region: "us-west-2" }, { mode: "prod" as const }]) {
+        await assert.rejects(buildOperation({ ...context, targets: () => [{ ...declared, ...mismatch }] } as OperationContext, request), { status: 409, message: /exact account, region, and mode/ });
+      }
+      await assert.rejects(buildOperation({ ...context, targets: () => [] }, request), { status: 400, message: /is not a deployment this repository declares/ });
+      assert.equal(profileReads, 0);
+    }
     assert.equal((await buildOperation(context, request)).params.currentSource, true);
+    assert.equal(profileReads, 1);
     writeFileSync(f.handler, "export const handler = () => 2;\n");
-    await assert.rejects(buildOperation(context, request), /sources or connection changed/);
-    assert.equal((await buildOperation(context, { ...request, params: { plan: f.key, profile: "dev" } })).kind, "deploy-apply");
+    const savedAssembly = { ...request, params: { plan: f.key, profile: "dev" } };
+    {
+      await assert.rejects(buildOperation(context, request), { status: 409, message: /Review the current project sources/ });
+      await assert.rejects(buildOperation(context, savedAssembly), { status: 409, message: /Review the current project sources/ });
+      assert.equal(profileReads, 1);
+    }
     assert.equal(existsSync(path.join(f.plans.path(f.key), "operation.json")), false, "refusal performs no deployment attempt");
   } finally { rmSync(f.state, { recursive: true, force: true }); }
+});
+
+test("teardown refuses an expired or mismatched review before profile resolution", async () => {
+  const fixture = synthesisStore();
+  try {
+    const teardown = new TeardownStore(fixture.state);
+    const target = { name: "fixture-prod", mode: "prod", origin: "declared", account: "222233334444", region: "us-east-1", appId: "fixture-app-id", stage: "prod" } as const;
+    const review = { deployment: target.name, mode: "prod" as const, account: target.account, region: target.region,
+      digest: "fixture", expiresAt: new Date(Date.now() + 60_000).toISOString(), stacks: [], leftInPlace: [], remains: [], secrets: [], record: false };
+    const scope = { root: fixture.checkout, profile: "fixture", appId: target.appId, stage: target.stage };
+    const saved = teardown.save(review, scope);
+    const expired = teardown.save({ ...review, expiresAt: "2000-01-01T00:00:00Z" }, scope);
+    let profileReads = 0;
+    const context = {
+      root: fixture.checkout, targets: () => [target], teardowns: teardown,
+      profiles: async () => { profileReads++; return [{ name: scope.profile }]; },
+    } as unknown as OperationContext;
+    const request = { kind: "destroy" as const, params: { deployment: target.name, mode: "prod", profile: scope.profile, region: target.region, review: saved.key, confirm: target.name } };
+    await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, review: undefined } }), { status: 428, message: /Review the exact deployed stack set/ });
+    const differentTarget = { ...target, name: "fixture-second-prod" };
+    await assert.rejects(buildOperation({ ...context, targets: () => [target, differentTarget] } as OperationContext, { ...request, params: { ...request.params, deployment: differentTarget.name, confirm: differentTarget.name } }), { status: 409, message: /names another destination/ });
+    await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, region: undefined } }), /current review/);
+    await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, profile: "another-fixture" } }), /current review/);
+    const otherCheckout = path.join(fixture.state, "second-project");
+    mkdirSync(otherCheckout);
+    await assert.rejects(buildOperation({ ...context, root: otherCheckout }, request), /current review/);
+    await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, review: expired.key } }), /expired/);
+    assert.equal(profileReads, 0);
+    assert.equal((await buildOperation(context, request)).kind, "destroy");
+    assert.equal(profileReads, 1);
+  } finally { rmSync(fixture.state, { recursive: true, force: true }); }
+});
+
+
+test("the private deployment gate requires the exact declared target scope", () => {
+  const declared = { name: "fixture-prod", mode: "prod" as const, account: "222233334444", region: "us-east-1",
+    appId: "fixture-app-id", stage: "prod", origin: "declared" as const };
+  assert.doesNotThrow(() => assertPrivateDeployTarget(declared, declared));
+  for (const scope of [{ ...declared, account: "111122223333" }, { ...declared, region: "us-west-2" }, { ...declared, mode: "dev" as const }]) {
+    assert.throws(() => assertPrivateDeployTarget(declared, scope), /exact account, region, and mode/);
+  }
+  assert.throws(() => assertPrivateDeployTarget({ ...declared, account: undefined }, declared), /exact account, region, and mode/);
 });

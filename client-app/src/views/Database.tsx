@@ -1,3 +1,4 @@
+import { iconSize } from "../ui/iconSizes";
 import { usePublishSightline } from "../sightline/bridge";
 import { dialogPrimaryActionClasses } from "../inspector-ui";
 import {
@@ -316,6 +317,13 @@ export function Database() {
   }, [accessModules]);
   const accessDocument = useMemo(() => schemaVisited && state.baseline ? readAccess(state.source) : undefined,
     [schemaVisited, state.baseline, state.source, readAccess]);
+  // The role matrix marks what differs from the saved contract. Read it once per saved revision.
+  const savedRevision = state.baseline?.revision;
+  const savedSource = state.baseline?.source;
+  const savedAccess = useMemo(() => {
+    if (!schemaVisited || savedRevision === undefined || savedSource === undefined) return undefined;
+    try { return readEditorAccess(savedSource, accessModules); } catch { return undefined; }
+  }, [schemaVisited, savedRevision, savedSource, accessModules]);
   const parsedAccess = accessDocument?.parsed;
   // Access problems underline their exact column as you type; a validation reports them too.
   const liveAccessDiagnostics = useMemo(() => parsedAccess && accessDiagnostics(state.source, parsedAccess.problems), [state.source, parsedAccess]);
@@ -348,8 +356,8 @@ export function Database() {
     return top;
   };
   const elementAnchor = useCallback((element: Element): FieldAccessAnchor => {
-    const { left, top, bottom } = element.getBoundingClientRect();
-    return { left, top, bottom, element };
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return { left, right, top, bottom, element };
   }, []);
   const inspectAt = useCallback((line: number, anchor: FieldAccessAnchor, restore: () => void) => {
     if (!parsedAccess) return false;
@@ -434,7 +442,7 @@ export function Database() {
               );
             }}
           >
-            <item.icon size={15} aria-hidden />
+            <item.icon size={iconSize.label} aria-hidden />
           </button>
         ))}
       </div>
@@ -452,7 +460,7 @@ export function Database() {
         disabled={!document.fullscreenEnabled}
         onClick={() => void toggleFullscreen()}
       >
-        {fullscreen ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+        {fullscreen ? <Minimize2 size={iconSize.control} aria-hidden /> : <Maximize2 size={iconSize.control} aria-hidden />}
       </button>
     </div>
   );
@@ -544,7 +552,7 @@ export function Database() {
             size: "custom",
             className: "h-7 min-h-7 px-2 py-0",
           })}
-          aria-label="Review source changes"
+          aria-label={state.busy === "review" ? "Preparing review…" : "Review changes to source"}
           disabled={
             !session.dirty || !!state.busy || session.conflict || (validationCurrent && !valid)
           }
@@ -571,8 +579,21 @@ export function Database() {
         line={currentLine ?? access.line}
         activeLine={currentLine && selectedAccess ? currentLine + access.line - selectedAccess.line : undefined}
         modules={accessModules}
+        savedAccess={savedAccess}
+        draftVersion={state.version}
+        validatedSchema={valid ? state.validation?.schema : undefined}
         onApplySource={state.busy ? undefined : (next) => {
-          if (sourceNow.current === state.source) editor.current?.replaceDocument(next);
+          const before = session.getSnapshot();
+          if (before.busy || before.version !== state.version || before.source !== state.source) return;
+          editor.current?.replaceDocument(next);
+          const staged = session.getSnapshot();
+          if (staged.version !== before.version + 1 || staged.source !== next.replace(/\r\n?/g, "\n")) return;
+          return { version: staged.version, undo() {
+            const current = session.getSnapshot();
+            if (current.busy || current.version !== staged.version || current.source !== staged.source ||
+                current.baseline?.revision !== staged.baseline?.revision) return false;
+            return editor.current?.undoIfCurrent(staged.source) ?? false;
+          } };
         }}
         policyModuleHref={accessModules ? editorLink(snapshot.repositoryRoot, {
           file: "packages/database/prisma/access/index.ts", line: 1, column: 1, start: 0, end: 0,
@@ -613,13 +634,13 @@ export function Database() {
               activeOptions={{ exact: true, includeSearch: false }}
               aria-current={tab === item.id ? "page" : undefined}
             >
-              <item.icon size={15} aria-hidden />
+              <item.icon size={iconSize.label} aria-hidden />
               {item.label}
             </Link>
           ))}
           {applicationDatabase ? (
             <Link className={navigationItemClasses} to="/" search={{ select: `database:${applicationDatabase.id}` }}>
-              <DatabaseIcon size={15} aria-hidden />
+              <DatabaseIcon size={iconSize.label} aria-hidden />
               Configure PostgreSQL
             </Link>
           ) : null}
@@ -837,13 +858,13 @@ export function Database() {
                         title={snapshot.schema.file}
                         className="flex items-center gap-2 whitespace-nowrap"
                       >
-                        <Code2 size={15} aria-hidden />
+                        <Code2 size={iconSize.label} aria-hidden />
                         <span className="font-mono">contract.prisma</span>
                       </span>
                       {mode !== "diagram" ? sourceStatus : null}
                       {interactiveAccess && <button
                         ref={accessTrigger}
-                        className={cx(workbenchSegmentClasses("text"), "aria-expanded:border-selected-rule aria-expanded:bg-selected aria-expanded:text-selected-ink")}
+                        className={cx(workbenchSegmentClasses("text"), "aria-expanded:border-segment-thumb-rule aria-expanded:bg-segment-thumb aria-expanded:text-selected-ink theme-light:aria-expanded:shadow-thumb")}
                         aria-expanded={!!access}
                         aria-haspopup="dialog"
                         aria-controls={access ? "prisma-access-popup" : undefined}
@@ -863,7 +884,7 @@ export function Database() {
                           end: 0,
                         })}
                       >
-                        <ExternalLink size={15} aria-hidden />
+                        <ExternalLink size={iconSize.label} aria-hidden />
                       </a>
                       {mode === "source" ? workspaceControls : null}
                     </div>
@@ -880,16 +901,12 @@ export function Database() {
                     interactiveAccess={interactiveAccess}
                     accessModules={accessModules}
                     readAccess={readAccess}
+                    savedAccess={savedAccess}
                     validatedSource={validationCurrent && valid ? state.source : undefined}
                     onSave={() => void session.review()}
                     onFormat={() => void format()}
-                    onFieldAccess={(position, anchor) =>
-                      inspectAt(editor.current?.lineNumberAt(position) ?? 1, anchor, () => {
-                        const trigger = anchor.element;
-                        if (trigger instanceof HTMLElement && trigger.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
-                        else editor.current?.focus();
-                      })
-                    }
+                    onFieldAccess={(position, anchor, restoreFocus) =>
+                      inspectAt(editor.current?.lineNumberAt(position) ?? 1, anchor, restoreFocus)}
                   />
                   <footer
                     data-ui="workbench-editor-status"
@@ -954,7 +971,7 @@ export function Database() {
                       className="flex min-h-[43px] flex-none flex-wrap items-center gap-2 border-b border-rule bg-sheet px-[10px] py-[5px] text-caption font-semibold vp-1100:px-1.75 [&>span]:flex [&>span]:items-center [&>span]:gap-2 [&>span]:whitespace-nowrap"
                     >
                       <span className="flex items-center gap-2 whitespace-nowrap">
-                        <Table2 size={15} aria-hidden />
+                        <Table2 size={iconSize.label} aria-hidden />
                         Schema diagram
                       </span>
                       {mode === "diagram" ? sourceStatus : null}

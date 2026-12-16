@@ -1,3 +1,4 @@
+import { iconSize } from "./iconSizes";
 import { X } from "lucide-react";
 import { cx } from "./classes";
 import type { ToastAction } from "./useToasts";
@@ -35,7 +36,7 @@ export function ToastNotice({ text, tone, action, onDismiss }: {
         onClick={onDismiss}
         className={cx(action ? "my-2 mr-2 ml-0.5" : "m-2", "inline-flex size-7 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 text-inherit cursor-pointer hover:bg-sheet/15 focus-visible:outline-current focus-visible:-outline-offset-2 coarse:m-0 coarse:size-11")}
       >
-        <X size={15} aria-hidden="true" />
+        <X size={iconSize.control} aria-hidden="true" />
       </button>
     </div>
   );

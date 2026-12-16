@@ -3,6 +3,39 @@ import { gatewaysOf } from "../../shared/gateways";
 
 const creators = ["Function", "Stack", "VPC", "Workflow", "Container service", "Container task", "API", "Agent", "Input parameter or secret", "Authentication provider"] as const;
 
+test("Custom Resource creation exposes lifecycle switches only in Production", async ({ page, studio }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await studio.goto();
+  const source = page.getByRole("group", { name: "Source environment", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Create function", exact: true });
+  const start = async () => {
+    await page.getByRole("button", { name: "Add to application", exact: true }).click();
+    await page.getByRole("dialog", { name: "Add to application", exact: true }).getByRole("button", { name: "Function", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Function category", exact: true }).selectOption("customResource");
+    await expect(dialog.getByRole("combobox", { name: "Gateway (optional)", exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole("switch", { name: "Local replay", exact: true })).toHaveCount(0);
+  };
+  const postCreate = dialog.getByRole("switch", { name: "Post create", exact: true });
+  await start();
+  await expect(postCreate).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel creation", exact: true }).click();
+  await source.getByRole("button", { name: "Production", exact: true }).click();
+  await start();
+  await expect(postCreate).toHaveAttribute("aria-checked", "false");
+  await expect(dialog.getByRole("switch", { name: "Post modify", exact: true })).toHaveAttribute("aria-checked", "false");
+  await expect(dialog.getByRole("switch", { name: "Pre delete", exact: true })).toHaveAttribute("aria-checked", "false");
+  await postCreate.focus();
+  await postCreate.press("Space");
+  await expect(postCreate).toHaveAttribute("aria-checked", "true");
+  await dialog.getByRole("textbox", { name: "Stable identifier", exact: true }).fill("stack-lifecycle");
+  await assertAccessible(page);
+  await dialog.getByRole("button", { name: "Review generated changes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Back to Editing", exact: true })).toBeVisible();
+  expect(studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({
+    edits: [{ kind: "create", request: { id: "stack-lifecycle", category: "customResource", postCreate: true, postModify: false, preDelete: false } }],
+  });
+});
+
 for (const width of [1440, 390]) test(`event creation defaults to replay and preserves the synchronous choice with keyboard input at ${width}px`, async ({ page, studio }) => {
   await page.setViewportSize({ width, height: 1000 });
   for (const model of Object.values(studio.response.snapshot.models)) {

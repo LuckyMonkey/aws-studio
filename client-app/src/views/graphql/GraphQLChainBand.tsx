@@ -24,14 +24,15 @@ const plateClasses = "max-w-full overflow-x-auto rounded-md border border-rule b
 const stageColumns = ["col-start-1", "col-start-2", "col-start-3", "col-start-4"] as const;
 const gateColumns = ["col-span-2 col-start-1", "col-span-2 col-start-2", "col-span-2 col-start-3"] as const;
 /*
- * A stage takes the selection wash only while it borders the open section's gate. Pointing at or focusing
+ * A stage takes the spotlight only while it borders the open section's gate, and the others recede (light).
+ * In dark the spotlight is the selection wash. Pointing at or focusing
  * another gate does not preview its pair: that would tint a third or fourth stage beside the open pair.
  * A stage's secondary text uses `quiet` across both resting and selected surfaces.
  */
 /** The track's two rows, shared by each stage's rail segment and each gate so the rail runs through the gates' centres. */
 const trackRowsClasses = "grid grid-rows-[16px_28px] gap-y-1 pt-2 pb-3";
 /** Gates rise from the recessed track and share the selected surface with their open stage pair. */
-const gateClasses = "group/link inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-rule-strong bg-sheet px-2 font-sans text-caption leading-[1.5] font-medium whitespace-nowrap shadow-[0_1px_1px_light-dark(#17233216,#0000001f)] transition-[background-color,border-color] duration-120 not-disabled:hover:border-graphite not-disabled:hover:bg-wash aria-expanded:border-[light-dark(var(--selected-rule),var(--graphite))] aria-expanded:bg-selected disabled:cursor-default disabled:border-rule disabled:shadow-none forced-colors:border-[ButtonText]";
+const gateClasses = "group/link relative inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-rule-strong bg-sheet px-2 font-sans text-caption leading-[1.5] font-medium whitespace-nowrap shadow-[0_1px_1px_light-dark(#11182716,#0000001f)] transition-[background-color,border-color] duration-120 not-disabled:hover:border-graphite not-disabled:hover:bg-wash aria-expanded:border-graphite aria-expanded:bg-spotlight disabled:cursor-default disabled:border-rule forced-colors:border-[ButtonText]";
 
 /**
  * A stage's standing against the stage before it, drawn as the rail beneath it: solid once verified,
@@ -111,11 +112,12 @@ function RailSegment({ standing, position, scanning, order }: { readonly standin
  * where its detail card begins. Nothing is inserted between the header and the plate, so conditions
  * arriving later never shift the chain; a remedy belongs in `actions`.
  */
-export function GraphQLChainBand({ chain, selected, focused, availability, checking = false, retained = false, actions, onSelect }: {
+export function GraphQLChainBand({ chain, selected, focused, availability, status, checking = false, retained = false, actions, onSelect }: {
   readonly chain?: GraphQLChain;
   readonly selected: LinkId | null;
   readonly focused?: LinkId;
   readonly availability: ChainAvailability;
+  readonly status?: string;
   /** A check is in progress: the rail shows a scan while the last result stays readable. */
   readonly checking?: boolean;
   /** The latest read has not been superseded by a known source change. */
@@ -129,9 +131,13 @@ export function GraphQLChainBand({ chain, selected, focused, availability, check
     if (container && link) { const bounds = container.getBoundingClientRect(), item = link.getBoundingClientRect(); container.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2; }
   }, [focused]);
   const statusOf = (linkId: LinkId): ChainStatus => stageStatus(chain, linkId, { availability, checking, retained });
-  const scanning = checking || availability === "loading";
+  const loading = availability === "loading";
+  const scanning = checking || loading;
   return <section data-ui="graphql-chain" aria-labelledby="graphql-chain-heading" className={cx(pageWidthClasses, "@container grid flex-none gap-4 pt-4 pb-4")}>
-    <WorkbenchPageHeader icon={ChainIcon} titleId="graphql-chain-heading" title="Contract chain" description="Saved approvals follow matching source across checkouts. Check again runs independent validation on this installation." actions={actions} />
+    <WorkbenchPageHeader icon={ChainIcon} titleId="graphql-chain-heading" title="Contract chain" description={<span className="relative block">
+      <span className={status ? "invisible" : undefined}>Saved approvals follow matching source across checkouts. Check again runs independent validation on this installation.</span>
+      <span role="status" className="absolute inset-x-0 top-0">{status}</span>
+    </span>} actions={actions} />
     <div ref={layers} role="region" aria-label="Contract chain layers" tabIndex={0} className={plateClasses}>
       <ol className="m-0 grid min-w-[736px] list-none grid-cols-4 p-0">
         {nodeFallbacks.map((fallback, index) => {
@@ -146,7 +152,7 @@ export function GraphQLChainBand({ chain, selected, focused, availability, check
           const open = selected === linkId && availability === "available" && Boolean(link);
           return <Fragment key={fallback.id}>
             <li data-chain-node={fallback.id} data-focus={nodeFocused ? "focused" : "idle"} data-standing={standing} className={cx(stageColumns[index], "row-start-1 grid min-w-0 grid-rows-[1fr_auto]")}>
-              <div className={cx("flex min-w-0 flex-col px-4 py-3 transition-[background-color] duration-120 @max-[737px]:px-3", index > 0 && "border-l border-rule", nodeFocused && "bg-selected", position === "first" && "rounded-tl-[5px]", position === "last" && "rounded-tr-[5px]")}>
+              <div className={cx("flex min-w-0 flex-col px-4 py-3 transition-[background-color] duration-120 @max-[737px]:px-3", index > 0 && "border-l border-rule", nodeFocused ? "bg-spotlight" : focused && "bg-spotlight-rest", position === "first" && "rounded-tl-[5px]", position === "last" && "rounded-tr-[5px]")}>
                 <span className="flex items-baseline justify-between gap-3">
                   <strong className={documentTitleClasses}>{node?.caption ?? fallback.caption}</strong>
                   <span aria-hidden="true" className="font-mono text-meta text-quiet">{index + 1}</span>
@@ -161,11 +167,15 @@ export function GraphQLChainBand({ chain, selected, focused, availability, check
                 <RailSegment standing={standing} position={position} scanning={scanning} order={index} />
               </div>
             </li>
-            {linkId && status ? <li data-chain-link={linkId} aria-current={focused === linkId ? "step" : undefined} className={cx(gateColumns[index], trackRowsClasses, "relative z-1 row-start-1 min-w-0 justify-items-center self-end justify-self-center")}>
+            {linkId && status ? <li data-chain-link={linkId} aria-current={focused === linkId ? "step" : undefined} className={cx(gateColumns[index], trackRowsClasses, "pointer-events-none relative z-1 row-start-1 min-w-0 justify-items-center self-end")}>
               <span className={cx("text-meta leading-4 whitespace-nowrap", focused === linkId ? "font-medium text-ink" : "text-graphite")}>{chainLinkNames[linkId]}</span>
-              <button type="button" className={gateClasses} title={standingExplanation(status) ?? (link?.confidence.diagnostics.map(item => item.message).join("\n") || undefined)} disabled={availability !== "available" || !link} aria-label={`${chainLinkNames[linkId]}: ${status.label}`} aria-expanded={selected === linkId} aria-controls="graphql-chain-detail" onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} onClick={() => onSelect(linkId)}>
-                <ChainStatusLabel status={status} />
-                {availability === "available" && link ? <ChevronDown size={14} aria-hidden className="flex-none text-graphite group-aria-expanded/link:rotate-180" /> : null}
+              <button type="button" className={cx(gateClasses, "pointer-events-auto @max-[737px]:min-w-44 @max-[737px]:justify-center", !loading && "disabled:shadow-none")} title={standingExplanation(status) ?? (link?.confidence.diagnostics.map(item => item.message).join("\n") || undefined)} disabled={availability !== "available" || !link} aria-label={`${chainLinkNames[linkId]}: ${status.label}`} aria-expanded={selected === linkId} aria-controls="graphql-chain-detail" onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} onClick={() => onSelect(linkId)}>
+                {loading ? <>
+                  {/* Give the pending indicator the same footprint as a short result and its chevron. */}
+                  <span aria-hidden="true" className="invisible"><ChainStatusLabel status={{ ...status, label: "In sync" }} /></span>
+                  <ChainStatusLabel status={{ ...status, label: "Reading…" }} className="absolute inset-0 justify-center" />
+                </> : <ChainStatusLabel status={status} />}
+                {loading || availability === "available" && link ? <ChevronDown size={14} aria-hidden className={cx("flex-none text-graphite group-aria-expanded/link:rotate-180", loading && "invisible")} /> : null}
               </button>
               {/* From the gate through the plate's edge and the section's 16px foot, to where the detail card begins. */}
               {open ? <span aria-hidden="true" data-chain-stem="" className="pointer-events-none absolute -bottom-[17px] left-1/2 h-[29px] w-px -translate-x-1/2 bg-faint forced-colors:bg-[CanvasText]" /> : null}

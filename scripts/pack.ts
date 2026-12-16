@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { frameworkCompatibility, stableVersion } from "./release-compatibility";
+import { frameworkCompatibility, releaseVersion } from "./release-compatibility";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = path.join(root, "packages/aws-studio");
@@ -11,7 +11,7 @@ const destination = path.resolve(process.argv[2] ?? path.join(root, "release"));
 const npm = process.env.npm_execpath;
 if (!npm || process.argv.length > 3) throw new Error("Use npm run pack -- [destination].");
 const manifest = JSON.parse(readFileSync(path.join(source, "package.json"), "utf8"));
-if (manifest.name !== "aws-studio" || !stableVersion.test(manifest.version) ||
+if (manifest.name !== "aws-studio" || !releaseVersion.test(manifest.version) ||
   typeof manifest.engines?.node !== "string" || typeof manifest.engines?.npm !== "string" ||
   !frameworkCompatibility(manifest.version, manifest.studioCompatibility)) {
   throw new Error("The framework must declare its own release version, Node/npm engine ranges and Studio compatibility.");

@@ -37,8 +37,10 @@ test("database parameters offer overrides and link to the canonical inline setti
   await inspector.getByRole("combobox", { name: "Setting to override", exact: true }).selectOption("instanceClass");
   await expect(inspector.getByRole("button", { name: /DATABASE_INSTANCE_CLASS/ })).toBeVisible();
   await expect(inspector.getByRole("textbox", { name: "Instance class", exact: true })).toHaveCount(0);
-  await inspector.getByRole("button", { name: "View application database", exact: true }).click();
-  const production = inspector.getByRole("region", { name: "Production RDS", exact: true });
+  // The database is a header fact of its parameter group.
+  await inspector.getByRole("button", { name: "Application database", exact: true }).click();
+  const production = inspector.locator('[data-slot="database-production-settings"]');
+  await production.locator("summary").filter({ hasText: /^Settings$/ }).click();
   await production.locator("summary").filter({ hasText: /^Capacity and storage$/ }).click();
   const instanceClass = production.getByRole("textbox", { name: "Instance class", exact: true });
   await expect(instanceClass).toHaveValue("db.t3.micro");
@@ -77,4 +79,27 @@ test("shows both public sources and their exact RDS mappings from the database p
   await expect(storage.getByRole("button", { name: "Edit PRODUCTION_STORAGE in cdk-app/.env.prod", exact: true })).toBeVisible();
   await writer.getByRole("button", { name: "writerSize", exact: true }).click();
   await expect(page).toHaveURL(/select=resource%3Adatabase\.writerSize$/);
+});
+
+test("selects target settings and creates an input mapping in one review", async ({ page, studio }) => {
+  fixture(studio, {});
+  Object.assign(studio.response.snapshot.models.prod.managedDatabase!, { settingsTargets: [
+    { name: "fixture-stage", inputFile: "cdk-app/.env.stage", sources: { instanceClass: { kind: "literal" } }, values: { instanceClass: "db.t3.micro" } },
+    { name: "fixture-prod", inputFile: "cdk-app/.env.release", sources: { instanceClass: { kind: "override", variable: "DATABASE_INSTANCE_CLASS" } }, values: {} },
+  ] });
+  await studio.goto("/?select=database%3Aapplication");
+  const production = page.locator('[data-slot="database-production-settings"]');
+  await production.locator("summary").filter({ hasText: /^Settings$/ }).click();
+  await production.locator("summary").filter({ hasText: /^Capacity and storage$/ }).click();
+  await expect(production.getByText("Effective db.t3.micro · Inline fallback", { exact: true })).toBeVisible();
+  await production.getByRole("combobox", { name: "Production target" }).selectOption("fixture-prod");
+  await expect(production.getByText("Effective value hidden · DATABASE_INSTANCE_CLASS in cdk-app/.env.release", { exact: true })).toBeVisible();
+  await production.getByRole("button", { name: "Create and map input for Instance class", exact: true }).click();
+  const creator = page.getByRole("dialog", { name: "Create and map database input", exact: true });
+  await expect(creator).toContainText("settings.instanceClass");
+  await expect(creator.getByRole("switch", { name: "Secret", exact: true })).toHaveCount(0);
+  await creator.getByRole("button", { name: "Review generated changes", exact: true }).click();
+  await expect.poll(() => studio.requests.find(request => request.path === "/api/edits/batch/plan")?.body).toMatchObject({
+    edits: [{ kind: "create", request: { kind: "input", id: "instanceClass", group: "database", databaseId: "application", databaseField: "instanceClass" } }],
+  });
 });

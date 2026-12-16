@@ -86,7 +86,7 @@ export function FailureDestination({ event }: { readonly event: string }) {
               trailing={
                 <>
                   <button
-                    className={iconButtonClasses()}
+                    className={iconButtonClasses({ variant: "quiet" })}
                     aria-label="Change failure destination"
                     title="Change"
                     onClick={begin}
@@ -94,7 +94,7 @@ export function FailureDestination({ event }: { readonly event: string }) {
                     <Pencil size={14} aria-hidden />
                   </button>
                   <button
-                    className={iconButtonClasses()}
+                    className={iconButtonClasses({ variant: "quiet", tone: "danger" })}
                     aria-label="Remove failure destination"
                     title="Remove"
                     onClick={() => draft.setFailure(event, null)}

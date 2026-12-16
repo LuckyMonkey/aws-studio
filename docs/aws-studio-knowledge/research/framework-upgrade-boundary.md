@@ -23,7 +23,7 @@ related:
 ---
 # Framework upgrade boundary
 
-**Status:** research, 2026-11-25. These are proposals, not decisions.
+Historical public-release research from 2026-11-25.
 
 ## Question
 

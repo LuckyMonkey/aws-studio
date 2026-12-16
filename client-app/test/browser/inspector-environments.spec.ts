@@ -59,8 +59,8 @@ test("header pills explain execution and Settings preserves reviewed deployment 
   await expect(inspector.getByRole("combobox", { name: "Deploy", exact: true })).toBeHidden();
   await summary.press("Enter");
   await inspector.getByRole("combobox", { name: "Deploy", exact: true }).selectOption("none");
-  await expect(dev).toHaveAccessibleName("Development · not enabled");
-  await expect(prod).toHaveAccessibleName("Production · not enabled");
+  await expect(dev).toHaveAccessibleName("Dev: not enabled");
+  await expect(prod).toHaveAccessibleName("Prod: not enabled");
   await summary.click();
   await expect(summary).toContainText("Modified");
   await page.getByRole("button", { name: "Review Changes", exact: true }).click();
@@ -78,8 +78,8 @@ test("islands count enabled entries and stack details retain owner navigation", 
   }
   await studio.goto("/?select=island%3Alambda");
   const inspector = page.getByRole("complementary", { name: "Inspector", exact: true });
-  await expect(inspector.getByRole("button", { name: "Development · 3 of 4 entries enabled", exact: true })).toBeVisible();
-  await inspector.getByRole("button", { name: "Production · 3 of 4 entries enabled", exact: true }).click();
+  await expect(inspector.getByRole("button", { name: "Dev: 3 of 4 entries enabled", exact: true })).toBeVisible();
+  await inspector.getByRole("button", { name: "Prod: 3 of 4 entries enabled", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Configure its entries individually");
   await page.keyboard.press("Escape");
   await assertAccessible(page);

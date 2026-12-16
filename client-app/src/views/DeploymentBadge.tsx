@@ -12,7 +12,7 @@ function pillClasses(enabled: boolean) {
   return cx(
     environmentPillClasses,
     enabled
-      ? "border-transparent bg-(--badge-bg) text-(--badge-fg) before:bg-current"
+      ? "border-transparent bg-(--badge-bg) text-(--badge-fg) before:bg-(--badge-dot)"
       : "border-[light-dark(var(--rule-strong),rgb(255_255_255/.08))] bg-[light-dark(transparent,rgb(255_255_255/.03))] text-graphite before:border before:border-current group-data-[map-tooltip]:border-map-edge group-data-[map-tooltip]:bg-map-hover group-data-[map-tooltip]:text-map-muted",
   );
 }
@@ -76,7 +76,7 @@ export function EnvironmentPills({
             data-enabled={availability[mode]}
             disabled={disabled}
             aria-pressed={availability[mode]}
-            aria-label={`${label} in ${mode === "dev" ? "Development" : "Production"}`}
+            aria-label={mode === "dev" ? `Dev: ${label} in Development` : `Prod: ${label} in Production`}
             title={`${availability[mode] ? "Included" : "Omitted"} in ${mode === "dev" ? "Development" : "Production"} · click to toggle`}
             onClick={() => onToggle(mode)}
           >

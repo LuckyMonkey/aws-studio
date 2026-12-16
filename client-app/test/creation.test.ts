@@ -45,7 +45,7 @@ function valid(kind: CreationKind, extra: Record<string, unknown> = {}) {
   const defaults = creationDefaults(kind);
   const category = extra.category ?? defaults.category;
   if (kind === "route") defaults.gateway = category === "webSocket" ? "gateway:websocket" : "gateway:http";
-  return readCreationRequest({ kind, ...defaults, ...("id" in defaults ? { id: ["input", "secret", "stack"].includes(kind) ? "studioExample" : `studio-${kind}` } : {}), ...("envName" in defaults ? { envName: "STUDIO_EXAMPLE" } : {}), ...(kind === "stack" ? { className: "StudioExampleStack" } : {}), ...(kind === "route" ? { path: "/studio-example" } : {}), ...(["service", "task"].includes(kind) ? { vpc: "application" } : {}), ...(kind === "service" ? { path: "/studio-example/*" } : {}), ...(kind === "vpc" ? { cidr: "10.42.0.0/16" } : {}), ...extra });
+  return readCreationRequest({ kind, ...defaults, ...("id" in defaults ? { id: ["input", "secret", "stack"].includes(kind) ? "studioExample" : `studio-${kind}` } : {}), ...("envName" in defaults ? { envName: "STUDIO_EXAMPLE" } : {}), ...(kind === "stack" ? { className: "StudioExampleStack" } : {}), ...(kind === "route" ? { path: "/studio-example" } : {}), ...(["service", "task", "database"].includes(kind) ? { vpc: "application" } : {}), ...(kind === "service" ? { path: "/studio-example/*" } : {}), ...(kind === "vpc" ? { cidr: "10.42.0.0/16" } : {}), ...extra });
 }
 const state = () => builder.current!;
 const revision = () => state().snapshot.revision;
@@ -62,7 +62,9 @@ test("Studio writes and indexes VPC declarations using the release config export
   assert.equal(index.entities[`island:vpc:${id}`]?.value.file, relative);
 });
 
-for (const kind of CREATION_KINDS) test(`${kind}: complete reviewed creation, discovery, conflict protection`, async () => {
+// The pinned reference fixture already owns a primary database. Positive RDS
+// creation in an empty project is covered in database-operations.test.ts.
+for (const kind of CREATION_KINDS.filter(kind => kind !== "database")) test(`${kind}: complete reviewed creation, discovery, conflict protection`, async () => {
   const intent = valid(kind, { description: `Created in Studio: ${kind}`, tags: { Feature: "Studio fixtures" } });
   const planned = planCreation(fixture, state(), intent);
   const originals = new Map([...planned.overrides].map(([file]) => [file, existsSync(file) ? readFileSync(file, "utf8") : null]));
@@ -97,6 +99,16 @@ for (const kind of CREATION_KINDS) test(`${kind}: complete reviewed creation, di
   }
   await assert.rejects(edits.planBatch([{ kind: "create", request: intent }], revision()), /already|exists/);
 
+});
+
+test("database: reviewed creation preserves the existing primary database", async () => {
+  const intent = valid("database", { id: "reporting", description: "Reporting database", tags: { Feature: "Studio fixtures" } });
+  const existingFiles = ["framework.config.ts", "framework-config/databases/application.ts", "cdk-app/lib/application.ts"];
+  const before = existingFiles.map(file => readFileSync(path.join(fixture, file), "utf8"));
+  assert.equal(state().snapshot.models.prod.managedDatabase?.id, "application");
+  await assert.rejects(edits.planBatch([{ kind: "create", request: intent }], revision()), /already declares a primary database/);
+  assert.deepEqual(existingFiles.map(file => readFileSync(path.join(fixture, file), "utf8")), before);
+  assert.equal(existsSync(path.join(fixture, "framework-config/databases/reporting.ts")), false);
 });
 
 test("identity-pool: reviewed native stack exposes its pool, preserves existing identities and writes source", async () => {
@@ -151,6 +163,40 @@ test("event creation pairs replay by default and preserves an explicit synchrono
   assert.ok(disabled.ok, JSON.stringify(disabled.preflight));
 });
 
+test("Custom Resource creation and production stack hook switches share source review", async () => {
+  const id = "lifecycle-example", target = `lambda:${id}`;
+  const relative = "framework-config/workloads/custom-resources.ts";
+  const handler = `compute/custom-resources/${id}/index.ts`;
+  const request = valid("function", { id, category: "customResource", postCreate: true });
+  const plan = await edits.planBatch([{ kind: "create", request }], revision());
+  assert.ok(plan.ok, JSON.stringify(plan.preflight));
+  assert.match(plan.changes.find(change => change.file === handler)!.diff.unified, /switch \(event\.operation\)/);
+  assert.equal(existsSync(path.join(fixture, handler)), false);
+  const applied = await edits.applyBatch(plan.planId);
+  assert.equal(applied.status, "applied", applied.message);
+  for (const model of Object.values(state().snapshot.models)) {
+    assert.equal(model.targets.find(item => item.ref === target)?.role, "customResource");
+    assert.equal(model.routes.some(route => route.target === target), false);
+    assert.equal(buildScene(model).nodes.find(node => node.id === target)?.roleIcon, "customResource");
+  }
+  const hook = (mode: "dev" | "prod", field: string) => state().snapshot.models[mode].fields[target]?.find(fact => fact.field === `productionHooks.${field}`)?.effective;
+  assert.equal(hook("dev", "postCreate"), undefined);
+  assert.equal(hook("prod", "postCreate"), true);
+  assert.equal(hook("prod", "postModify"), false);
+  assert.equal(state().snapshot.source.entities[target]?.value.file, relative);
+  assert.equal(state().snapshot.source.editability[target]?.["productionHooks.postModify"]?.kind, "absent");
+
+  const intent = { target, field: "productionHooks.postModify", value: true } as const;
+  const toggle = await edits.planBatch([{ kind: "field", intent }], revision());
+  assert.ok(toggle.ok, JSON.stringify(toggle.preflight));
+  assert.equal(toggle.changes.length, 1);
+  assert.equal(toggle.changes[0]?.file, relative);
+  const changed = await edits.applyBatch(toggle.planId);
+  assert.equal(changed.status, "applied", changed.message);
+  assert.equal(hook("prod", "postModify"), true);
+  assert.equal(hook("dev", "postModify"), undefined);
+});
+
 test("repository template customization reaches review, expires on edits or added files, and records provenance", async () => {
   const template = path.join(fixture, "framework-config/templates/lambda/event/files/index.ts.template");
   writeFileSync(template, readFileSync(template, "utf8") + "\n// Application-owned starter.\n");
@@ -174,16 +220,37 @@ test("repository template customization reaches review, expires on edits or adde
 });
 
 test("prod-only stack tags remain editable in the local graph and preserves source structure", async () => {
-  const file = path.join(fixture, "framework-config/stacks/rds.ts");
+  const legacyStack = "framework-config/stacks/rds.ts";
+  const useLegacyStack = existsSync(path.join(fixture, legacyStack));
+  const relative = useLegacyStack ? legacyStack : "framework-config/stacks/tags-only-production.ts";
+  const entity = useLegacyStack ? "resource:rds" : "resource:tagsOnlyProduction";
+  const file = path.join(fixture, relative);
+  if (!useLegacyStack) {
+    // Writer-capable starters derive their RDS stack from defineDatabase.
+    // Author a conditional stack using Studio's normal creation path.
+    const request = valid("stack", { id: "tagsOnlyProduction", className: "TagsOnlyProductionStack", scope: "prod", tags: { area: "test" } });
+    const plan = await edits.planBatch([{ kind: "create", request }], revision());
+    assert.ok(plan.ok, JSON.stringify(plan.preflight));
+    const created = await edits.applyBatch(plan.planId);
+    assert.equal(created.status, "applied", created.message);
+  }
+
   const before = readFileSync(file, "utf8");
-  const originalTags = state().snapshot.models.prod.tagging!["resource:rds"]!.authored;
-  const plan = await edits.planBatch([{ kind: "tags", entity: "resource:rds", tags: { ...originalTags, Purpose: "Database ownership" } }], revision());
+  assert.ok(!state().snapshot.models.dev.resources.some(resource => resource.id === entity && !resource.absent));
+  assert.ok(state().snapshot.models.prod.resources.some(resource => resource.id === entity && !resource.absent));
+  const originalTags = state().snapshot.models.prod.tagging?.[entity]?.authored;
+  assert.ok(originalTags);
+  const plan = await edits.planBatch([{ kind: "tags", entity, tags: { ...originalTags, Purpose: "Database ownership" } }], revision());
   assert.ok(plan.ok, JSON.stringify(plan.preflight));
+  assert.deepEqual(plan.changes.map(change => change.file), [relative]);
   const applied = await edits.applyBatch(plan.planId);
   assert.equal(applied.status, "applied", applied.message);
-  for (const mode of ["dev", "prod"] as const) assert.equal(state().snapshot.models[mode].tagging?.["resource:rds"]?.effective.Purpose, "Database ownership");
+  assert.ok(readFileSync(file, "utf8") !== before);
+  for (const mode of ["dev", "prod"] as const) assert.equal(state().snapshot.models[mode].tagging?.[entity]?.effective.Purpose, "Database ownership");
+  assert.ok(!state().snapshot.models.dev.resources.some(resource => resource.id === entity && !resource.absent));
   await restoreSource();
-  assert.equal(readFileSync(file, "utf8"), before);
+  if (useLegacyStack) assert.equal(readFileSync(file, "utf8"), before);
+  else assert.equal(existsSync(file), false);
 });
 
 test("untrusted requests reject unsupported settings and never reflect secret plaintext", () => {
@@ -466,16 +533,27 @@ test("independent VPC creation, workload reassignment and network settings share
   assert.equal(state().snapshot.source.entities["island:vpc:secondary"]?.value.file, "framework-config/networks/secondary.ts");
   // A native resource can build this VPC before any framework workload uses it.
   // Review evaluates declarations; apply additionally enriches them from CDK source.
-  const stackFile = path.join(fixture, "cdk-app/lib/app/rds-stack.ts");
+  const legacyStack = path.join(fixture, "cdk-app/lib/app/rds-stack.ts");
+  const useLegacyStack = existsSync(legacyStack);
+  const stackFile = useLegacyStack ? legacyStack : path.join(fixture, "cdk-app/lib/app/cognito-stack.ts");
+  const stackId = useLegacyStack ? "rds" : "cognito";
   const stackBefore = readFileSync(stackFile, "utf8");
-  const stackWithNativeVpc = 'import { secondaryVpc } from "../../../framework-config/networks/secondary";\n' + stackBefore
-    .replace("public readonly database:", "public readonly nativeSecurityGroup: ec2.SecurityGroup;\n  public readonly database:")
-    .replace("super(scope, id, props);", 'super(scope, id, props);\n    this.nativeSecurityGroup = new ec2.SecurityGroup(this, "NativeSecurityGroup", { vpc: frameworkVpc(this, secondaryVpc) });');
-  writeFileSync(stackFile, stackWithNativeVpc);
+  const firstField = useLegacyStack ? "public readonly database:" : "public readonly userPool:";
+  const superCall = "super(scope, id, props);";
+  assert.ok(stackBefore.includes(firstField) && stackBefore.includes(superCall), "native stack exposes the expected field and constructor");
+  const imports = ['import { secondaryVpc } from "../../../framework-config/networks/secondary";'];
+  if (!useLegacyStack) imports.push(
+    'import * as ec2 from "aws-cdk-lib/aws-ec2";',
+    'import { frameworkVpc } from "aws-studio/cdk/framework-network";',
+  );
+  const stackWithNativeVpc = stackBefore
+    .replace(firstField, "public readonly nativeSecurityGroup: ec2.SecurityGroup;\n  " + firstField)
+    .replace(superCall, superCall + '\n    this.nativeSecurityGroup = new ec2.SecurityGroup(this, "NativeSecurityGroup", { vpc: frameworkVpc(this, secondaryVpc) });');
+  writeFileSync(stackFile, imports.join("\n") + "\n" + stackWithNativeVpc);
   try {
     await builder.refresh();
     assert.equal(state().snapshot.models.prod.networks!.find(network => network.id === "secondary")!.builtInProd, true);
-    assert.equal(state().snapshot.models.prod.resources.find(resource => resource.id === "resource:rds.nativeSecurityGroup")?.networkId, "secondary");
+    assert.equal(state().snapshot.models.prod.resources.find(resource => resource.id === `resource:${stackId}.nativeSecurityGroup`)?.networkId, "secondary");
     const nativeReview = await edits.planBatch([{ kind: "create", request: valid("input", { id: "nativeVpcReview", envName: "NATIVE_VPC_REVIEW" }) }], revision());
     assert.ok(nativeReview.ok, JSON.stringify(nativeReview.preflight));
     const result = await edits.applyBatch(nativeReview.planId);

@@ -6,8 +6,8 @@ import path from "node:path";
 import type { AgentRuntimeUpgradeIntentView, AgentRuntimeUpgradeView, CodingEvent, CodingProposal, CodingTask, CodingTaskRequest } from "../../shared/agent-runtime";
 import { AGENT_RUNTIME_VERSION } from "../../shared/agent-runtime";
 import { agentEndpoint, agentStateDirectory, callAgentHost, type AgentHostInfo } from "./ipc";
-import { AgentRuntimeError } from "./store";
-import type { agentIntegrationState, AgentIntegrationResult } from "./integration";
+import { AgentRuntimeError, AgentTaskStore } from "./store";
+import { agentIntegrationState, type AgentIntegrationResult } from "./integration";
 import { pinAgentRuntime } from "./runtime-release";
 import type { ReviewedStructuredSource } from "./structured-proposal";
 import type { StudioRuntimeRegistration } from "./activation";
@@ -119,11 +119,32 @@ export class AgentTaskClient {
   }
   private async call<T>(route: string, body?: unknown): Promise<T> { await this.ensure(); return callAgentHost<T>(this.endpoint(), route, body); }
   ping(): Promise<AgentHostInfo> { return this.call("/ping"); }
-  list(): Promise<{ tasks: CodingTask[] }> { return this.call("/tasks"); }
-  get(id: string): Promise<CodingTask> { return this.call(`/tasks/${encodeURIComponent(id)}`); }
-  events(id: string, after = 0): Promise<{ task: CodingTask; events: CodingEvent[] }> { return this.call(`/tasks/${encodeURIComponent(id)}/events?after=${after}`); }
+  async list(): Promise<{ tasks: CodingTask[] }> {
+    if (this.closed) throw new AgentRuntimeError(503, "This task observer is closed.");
+    return { tasks: AgentTaskStore.history(this.state, this.root) };
+  }
+  // A retained host can be busy copying and verifying a large application.
+  // Keep reconnect/recovery on ordinary requests, and replay only committed
+  // projected state when the host times out. Mutations always go through IPC.
+  async get(id: string): Promise<CodingTask> {
+    try { return await this.call<CodingTask>(`/tasks/${encodeURIComponent(id)}`); }
+    catch (error) {
+      if (!(error instanceof AgentRuntimeError && error.status === 504)) throw error;
+      return AgentTaskStore.history(this.state, this.root, id).task;
+    }
+  }
+  async events(id: string, after = 0): Promise<{ task: CodingTask; events: CodingEvent[] }> {
+    try { return await this.call<{ task: CodingTask; events: CodingEvent[] }>(`/tasks/${encodeURIComponent(id)}/events?after=${after}`); }
+    catch (error) {
+      if (!(error instanceof AgentRuntimeError && error.status === 504)) throw error;
+      return AgentTaskStore.history(this.state, this.root, id, after);
+    }
+  }
   proposal(id: string): Promise<CodingProposal> { return this.call(`/tasks/${encodeURIComponent(id)}/proposal`); }
-  recovery(): Promise<ReturnType<typeof agentIntegrationState>> { return this.call("/recovery"); }
+  async recovery(): Promise<ReturnType<typeof agentIntegrationState>> {
+    if (this.closed) throw new AgentRuntimeError(503, "This task observer is closed.");
+    return agentIntegrationState(this.root);
+  }
   recover(id: string, body: unknown): Promise<AgentIntegrationResult> { return this.call(`/recovery/${encodeURIComponent(id)}`, body); }
   submitStructured(review: ReviewedStructuredSource, requestKey: string): Promise<CodingTask> { return this.call("/structured", { review, requestKey }); }
   async activate(id: string, digest: string): Promise<CodingTask> {

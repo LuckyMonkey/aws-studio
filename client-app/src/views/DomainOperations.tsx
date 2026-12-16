@@ -30,11 +30,12 @@ import {
 import { WorkbenchDialog } from "./WorkbenchUI";
 
 /** Separate production operations; this component never changes domain source intent. */
-export function DomainOperations({ selection }: { readonly selection: IdentitySelection }) {
+export function DomainOperations({ selection, historyOnly }: { readonly selection: IdentitySelection; readonly historyOnly: boolean }) {
   const { draft, draftState, snapshot, live } = useStudio();
   return (
     <DomainOperationsPanel
       selection={selection}
+      historyOnly={historyOnly}
       sourceBusy={draft.dirty || !!draftState.busy || draft.conflict || live.evaluating}
       sourceRevision={`${snapshot.revision}:${live.awsConnectionRevision ?? 0}`}
     />
@@ -42,10 +43,12 @@ export function DomainOperations({ selection }: { readonly selection: IdentitySe
 }
 export function DomainOperationsPanel({
   selection,
+  historyOnly = false,
   sourceBusy,
   sourceRevision,
 }: {
   readonly selection: IdentitySelection;
+  readonly historyOnly?: boolean;
   readonly sourceBusy: boolean;
   readonly sourceRevision: string;
 }) {
@@ -55,7 +58,8 @@ export function DomainOperationsPanel({
   const [discovery, setDiscovery] = useState<DomainDnsDiscovery>();
   const [review, setReview] = useState<DomainDnsReview>();
   const [receipt, setReceipt] = useState<DomainDnsReceipt>();
-  const [history, setHistory] = useState<readonly DomainDnsReceipt[]>([]);
+  const [history, setHistory] = useState<readonly DomainDnsReceipt[]>();
+  const [historyError, setHistoryError] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -73,11 +77,14 @@ export function DomainOperationsPanel({
   }, [selection.profile, selection.deployment, selection.region, purpose, sourceRevision]);
   useEffect(() => {
     const controller = new AbortController();
+    setHistoryError("");
     void call<DomainDnsReceipt[]>("/identity/domain-dns/history", undefined, controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted && Array.isArray(value)) setHistory(value);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(value)) throw new Error("Studio returned an unreadable DNS history.");
+        setHistory(value);
       })
-      .catch(() => {});
+      .catch(() => { if (!controller.signal.aborted) setHistoryError("Could not read saved DNS receipts for this project."); });
     return () => controller.abort();
   }, [receipt, selection.profile, selection.deployment]);
   const blocked = busy || sourceBusy || !selection.deployment || !selection.profile || !selection.region;
@@ -118,6 +125,74 @@ export function DomainOperationsPanel({
         setZoneId("");
       }
     });
+  const receipts = (
+    <>
+      {historyError && <p className={noticeClasses()} role="alert">{historyError}</p>}
+      {receipt ? (
+        <div className="grid gap-3" role="status">
+          <h3 className={documentSubheadingClasses}>DNS operation {receipt.status}</h3>
+          <p className={documentProseClasses}>
+            {receipt.hostname} · {receipt.zoneId} · account {receipt.context.account}
+          </p>
+          <p className={documentProseClasses}>{receipt.message}</p>
+          {receipt.changeId ? (
+            <>
+              <p className={documentProseClasses}>
+                Change ID <code>{receipt.changeId}</code>
+              </p>
+              {!historyOnly && <button
+                className={buttonClasses({ variant: "quiet" })}
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const current = generation.current;
+                    const value = await call<DomainDnsReceipt>(
+                      `/identity/domain-dns/receipts/${receipt.id}/observe`,
+                      {},
+                    );
+                    if (current === generation.current) setReceipt(value);
+                  })
+                }
+              >
+                Observe authoritative propagation
+              </button>}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {history?.length ? (
+        <details className={documentDisclosureClasses}>
+          <summary className={documentSummaryClasses}>
+            Saved DNS operation receipts
+          </summary>
+          {history.map((item) => (
+            <p className={documentProseClasses} key={item.id}>
+              <button
+                className={buttonClasses({ variant: "link" })}
+                onClick={() => setReceipt(item)}
+              >
+                {item.hostname} · {item.status}
+              </button>{" "}
+              · zone {item.zoneId} · account {item.context.account} · {item.submittedAt}
+            </p>
+          ))}
+          <p className={documentSupportClasses}>
+            Receipts survive server restart. Interrupted/unconfirmed operations never replay
+            automatically.
+          </p>
+        </details>
+      ) : null}
+    </>
+  );
+  if (historyOnly) return (
+    <DocumentCard>
+      <h2 className={documentCardTitleClasses}>DNS operation history</h2>
+      {!history?.length && !historyError && <p className={documentProseClasses} role="status">
+        {history ? "No saved DNS operations for this project." : "Reading saved DNS receipts…"}
+      </p>}
+      {receipts}
+    </DocumentCard>
+  );
   return (
     <>
       <DocumentCard>
@@ -266,60 +341,7 @@ export function DomainOperationsPanel({
           blocked. Redirects are not followed. A 200 response, HTML title or Route53 INSYNC does not
           establish application runtime or successful sign-in.
         </p>
-        {receipt ? (
-          <div className="grid gap-3" role="status">
-            <h3 className={documentSubheadingClasses}>DNS operation {receipt.status}</h3>
-            <p className={documentProseClasses}>
-              {receipt.hostname} · {receipt.zoneId} · account {receipt.context.account}
-            </p>
-            <p className={documentProseClasses}>{receipt.message}</p>
-            {receipt.changeId ? (
-              <>
-                <p className={documentProseClasses}>
-                  Change ID <code>{receipt.changeId}</code>
-                </p>
-                <button
-                  className={buttonClasses({ variant: "quiet" })}
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const current = generation.current;
-                      const value = await call<DomainDnsReceipt>(
-                        `/identity/domain-dns/receipts/${receipt.id}/observe`,
-                        {},
-                      );
-                      if (current === generation.current) setReceipt(value);
-                    })
-                  }
-                >
-                  Observe authoritative propagation
-                </button>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-        {history.length ? (
-          <details className={documentDisclosureClasses}>
-            <summary className={documentSummaryClasses}>
-              Saved DNS operation receipts
-            </summary>
-            {history.map((item) => (
-              <p className={documentProseClasses} key={item.id}>
-                <button
-                  className={buttonClasses({ variant: "link" })}
-                  onClick={() => setReceipt(item)}
-                >
-                  {item.hostname} · {item.status}
-                </button>{" "}
-                · zone {item.zoneId} · account {item.context.account} · {item.submittedAt}
-              </p>
-            ))}
-            <p className={documentSupportClasses}>
-              Receipts survive server restart. Interrupted/unconfirmed operations never replay
-              automatically.
-            </p>
-          </details>
-        ) : null}
+        {receipts}
       </DocumentCard>
       {review ? (
         <WorkbenchDialog

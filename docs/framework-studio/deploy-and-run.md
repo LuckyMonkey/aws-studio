@@ -171,7 +171,7 @@ Four concerns, recorded separately:
 
 ## 4. Discovery (read-only)
 
-`npm run deploy:discover -- [--profile p] [--region r] [--json]` (Studio runs the same command):
+The original design proposed a `deploy:discover` command for the steps below. Current discovery runs through the [deployment observation services](../aws-studio-knowledge/deployment/operations.md).
 
 1. **Account context:** `sts get-caller-identity`. Errors are classified: no credentials, an expired SSO or login session, access denied.
 2. **Regions:** the profile's region, plus the pinned regions of targets whose account equals the caller's. Scanning every enabled region is available on demand.

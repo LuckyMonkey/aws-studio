@@ -1,7 +1,7 @@
 import { projectCli, testProjectRoot } from "./support/test-project";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { APP_ID, fakeAccount, frameworkStack, READ_VERB, REGION, DEV_DEPLOYMENT, PROD_DEPLOYMENT } from "./support/fake-aws-state";
@@ -223,6 +223,110 @@ test("a confirmed production apply executes the reviewed change sets, verifies t
     const executed = account.read().cdkCalls.filter((call: string[]) => call.includes("execute-change-set"));
     assert.equal(executed.length, 1);
     for (const stack of plan.stacks.filter((entry: any) => entry.changeSet && !entry.changeSet.noChanges)) assert.ok(executed[0].includes(stack.name));
+  } finally { account.dispose(); }
+});
+
+function addStackHook(project: string) {
+  const config = path.join(project, "framework.config.ts");
+  const source = readFileSync(config, "utf8");
+  const directory = path.join(project, "compute/custom-resources/check");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path.join(directory, "index.ts"), "export async function handler() {}\n");
+  const authored = source.replace("  customResources: [customResources],", "  customResources: [{ check: { memorySize: 256, productionHooks: { postCreate: true, postModify: true } } }],");
+  assert.notEqual(authored, source);
+  writeFileSync(config, authored);
+  return { config, authored };
+}
+
+test("production hooks follow completed operations, skip no-op deployments, and report failures separately", () => {
+  const { account, project, prodInputs, deploy } = setup({ fakeCdk: { skipUnchanged: true }, failures: { "ssm put-parameter": "denied", "ssm get-parameter": "denied" } });
+  const planDirectory = path.join(account.directory, "hook-update");
+  const prod = { FRAMEWORK_INPUTS_FILE: prodInputs };
+  const args = ["--all", "-c", "prodDeployment=true", "--profile", "dev"];
+  const calls = () => account.calls().filter(call => call.key === "lambda invoke");
+  const event = (call: ReturnType<typeof calls>[number]) => JSON.parse((call.options.payload as string[])[0]);
+  try {
+    const { config, authored } = addStackHook(project);
+
+    const initialPlanDirectory = path.join(account.directory, "initial-hook-plan");
+    const firstReview = deploy(prod, ...args, "--plan", initialPlanDirectory);
+    assert.equal(firstReview.status, 0, firstReview.output);
+    const firstApply = deploy(prod, "--apply", initialPlanDirectory, "--profile", "dev", "--confirm", PROD_DEPLOYMENT);
+    assert.equal(firstApply.status, 0, firstApply.output);
+    const firstResult = JSON.parse(readFileSync(path.join(initialPlanDirectory, "result.json"), "utf8"));
+    assert.equal(firstResult.status, "partial");
+    assert.equal(calls().length, 0, "a staged first deployment does not run hooks before its remaining stacks exist");
+    const cache = path.join(project, ".cache/deploy");
+    const witness = readdirSync(cache).find(name => name.includes("-stack-hook-") && name.endsWith(".json"))!;
+    assert.ok(witness, "the staged create witness lives under the deployment lock");
+    const pending = JSON.parse(readFileSync(path.join(cache, witness), "utf8"));
+    assert.deepEqual(pending.deferred, firstResult.deferred);
+
+    const created = deploy(prod, ...args);
+    assert.equal(created.status, 0, created.output);
+    assert.match(created.output, /Custom Resource Lambda check completed postCreate/);
+    assert.deepEqual(calls().map(call => event(call).operation), ["create"]);
+    assert.equal(event(calls()[0]!).operationId, pending.operationId, "the final apply uses the original create operation ID");
+    assert.equal(existsSync(path.join(cache, witness)), false);
+    assert.ok(account.calls().findIndex(call => call.key === "lambda invoke") > account.calls().findIndex(call => call.key === "cloudformation get-template"));
+
+    const unchanged = deploy(prod, ...args);
+    assert.equal(unchanged.status, 0, unchanged.output);
+    assert.equal(calls().length, 1, "a no-op cannot redeliver the create or modify event");
+
+    writeFileSync(config, authored.replace("memorySize: 256", "memorySize: 320"));
+    const planned = deploy(prod, ...args, "--plan", planDirectory);
+    assert.equal(planned.status, 0, planned.output);
+    const plan = JSON.parse(readFileSync(path.join(planDirectory, "plan.json"), "utf8"));
+    assert.deepEqual(plan.stackHooks, [{ id: "check", events: ["postCreate", "postModify"] }]);
+    assert.equal(calls().length, 1, "planning does not invoke a hook");
+
+    const state = account.read();
+    state.regions[REGION].failedHooks = [calls()[0]!.options["function-name"]];
+    account.write(state);
+    const applied = deploy(prod, "--apply", planDirectory, "--profile", "dev", "--confirm", PROD_DEPLOYMENT);
+    assert.equal(applied.status, 4, applied.output);
+    assert.match(applied.output, /Infrastructure was applied and verified/);
+    assert.deepEqual(calls().map(call => event(call).operation), ["create", "modify"]);
+    const result = JSON.parse(readFileSync(path.join(planDirectory, "result.json"), "utf8"));
+    assert.equal(result.status, "hook-failed");
+    assert.equal(result.verification.verified, true);
+    assert.equal(result.stackHookRun.results[0].id, "check");
+    assert.equal(result.stackHookRun.results[0].status, "failed");
+    assert.equal(result.stackHookRun.operationId, event(calls()[1]!).operationId);
+  } finally { account.dispose(); }
+});
+
+test("a successful retry after a partially failed first production deploy invokes postCreate", () => {
+  const failedStack = `${PROD_DEPLOYMENT}-NetworkStack`;
+  const { account, project, prodInputs, deploy } = setup({ fakeCdk: { failDeploy: [failedStack], skipUnchanged: true } });
+  const production = { FRAMEWORK_INPUTS_FILE: prodInputs };
+  const args = ["--all", "-c", "prodDeployment=true", "--profile", "dev"];
+  const cache = path.join(project, ".cache/deploy");
+  try {
+    addStackHook(project);
+    const failed = deploy(production, ...args);
+    assert.notEqual(failed.status, 0, failed.output);
+    assert.match(failed.output, /Deployment tooling exited with status 1\. Secret updates already performed/);
+    const original = account.read();
+    const survivors = original.regions[REGION].stacks;
+    assert.ok(survivors.some((stack: { StackStatus: string }) => stack.StackStatus === "CREATE_COMPLETE"));
+    assert.equal(account.calls().some(call => call.key === "lambda invoke"), false);
+    const witness = readdirSync(cache).find(name => name.includes("-stack-hook-") && name.endsWith(".json"))!;
+    assert.ok(witness);
+    const pending = JSON.parse(readFileSync(path.join(cache, witness), "utf8"));
+    assert.ok(pending.deferred.includes(failedStack));
+    assert.deepEqual(pending.stackIds, survivors.map((stack: { StackId: string }) => stack.StackId));
+
+    original.fakeCdk.failDeploy = [];
+    account.write(original);
+    const retried = deploy(production, ...args);
+    assert.equal(retried.status, 0, retried.output);
+    const invocations = account.calls().filter(call => call.key === "lambda invoke");
+    assert.equal(invocations.length, 1);
+    const event = JSON.parse((invocations[0]!.options.payload as string[])[0]);
+    assert.equal(event.operation, "create");
+    assert.equal(event.operationId, pending.operationId);
   } finally { account.dispose(); }
 });
 

@@ -10,6 +10,7 @@ source:
   - packages/aws-studio/src/local/index.ts
   - packages/aws-studio/src/local/lambda-process.ts
   - packages/aws-studio/local/invocation/src/index.ts
+  - packages/aws-studio/local/invocation/src/custom-resource-routes.ts
   - packages/aws-studio/local/invocation/src/tasks.ts
   - client-app/server/deploy/local.ts
   - client-app/server/deploy/database-readiness.ts
@@ -64,6 +65,7 @@ Source selector. Cached evidence survives restarts without recovering executions
 | Node zip Lambda | `invokeLocalNodeLambda` in [lambda-process.ts](../../../packages/aws-studio/src/local/lambda-process.ts) resolves environment before loading handler, creates Lambda context, enforces timeout, returns result/error over IPC |
 | Warm Node worker | `LambdaWorkerPool` caches processes by handler/source/environment fingerprint, serializes reuse and evicts idle workers; configured limits differ from cloud concurrency. Tools opt for cold execution |
 | Container Lambda | [runner/index.ts](../../../packages/aws-studio/local/invocation/src/index.ts) builds architecture-pinned image, launches Runtime Interface Emulator container and invokes it |
+| Custom Resource Lambda | The [Development map](../../framework-studio/isometric-view.md#custom-resource-tests) sends an explicit lifecycle test to the checkout's invocation runner, which executes locally enabled handlers through `LocalLambdaExecutor` |
 | Container task | `LocalTaskSupervisor` in [tasks.ts](../../../packages/aws-studio/local/invocation/src/tasks.ts) builds/starts container, records running/terminal state, logs and stop requests; zero/nonzero exit determines outcome |
 | Workflow | `LocalWorkflowEngine` delegates the [shared IR interpreter](../framework/workflows.md) to Lambda/task/integration/agent executors and callback broker |
 | Agent | [LocalAgentSupervisor and Gateway emulation](../framework/agents-and-tools.md) provide session processes and contract-enforced tools |
@@ -268,6 +270,15 @@ See [development logs](../../framework-studio/development-logs.md) for cache/pri
 Application-runtime Lambda-to-Lambda calls are not a current framework API; workflow
 `invokeLambda` steps are separate. Arbitrary SDK calls, imports and deployed AWS execution
 do not automatically acquire local spans.
+
+Custom Resource tests use the selected operation and one operation ID per test.
+Studio rechecks local runtime readiness and resolves the runner's checkout-owned loopback
+port before forwarding the request. The runner checks that its locally enabled inventory
+matches the current Development model. It then runs the selected handler once or runs all
+enabled handlers in the requested order, continuing after individual failures. Requests without
+an explicit selection keep the default target order. These manual events ignore the Production hook switches.
+Handler errors and output follow the existing Development Logs path.
+
 Task output privacy is owned by its existing run record and a boolean scoped-container
 label. A runner restart can preserve that policy without storing payloads in metadata.
 An adopted legacy container with unknown privacy policy omits cached output and reports

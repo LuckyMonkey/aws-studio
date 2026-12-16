@@ -84,7 +84,7 @@ export interface AccessModules {
 /** A model's resolved scope. */
 export interface GraphModel {
   readonly base: "read" | "roles" | "from";
-  /** `read:` the fields compared with auth.id. */
+  /** `read:` the fields compared with auth.id for direct row access. */
   readonly identity?: readonly string[];
   /** `roles:` where the actor's role comes from. */
   readonly roles?: {
@@ -352,6 +352,7 @@ interface Parsed {
 
 interface ScopeModel {
   readonly read?: readonly Name[];
+  readonly directRead?: { readonly fields: readonly Name[]; readonly directive: GraphDirective };
   readonly roles?: { readonly relation: string; readonly actor?: Name; readonly filter?: { readonly field: string; readonly value: string }; readonly field: string };
   readonly from?: string;
   readonly only?: readonly GraphAction[];
@@ -626,6 +627,11 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
     }
     return fields;
   };
+  const identityRead = (allows: readonly Parsed[]): Name[] | undefined => {
+    const rule = allows.length === 1 ? allows[0]!.rule : undefined;
+    const grant = rule?.kind === "allow" && rule.grants.length === 1 ? rule.grants[0] : undefined;
+    return rule?.kind === "allow" && grant?.action.text === "read" && !grant.columns ? identityOnly(rule.when) : undefined;
+  };
   for (const [name, list] of onModel) {
     const first = firstOf(list);
     if (legacy.has(name)) { fail(first, "AG-MIXED", `${name} also has retired // @access rules. A model is governed by its directives alone: remove its // @access comments.`); continue; }
@@ -638,8 +644,12 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
       const directive = scopeRules[0]!.directive;
       if (scope.roles && scope.from) { fail(directive, "AG-BASE", `A model takes exactly one of roles and from; ${name} says both.`); continue; }
       if (!scope.roles && !scope.from) { fail(directive, "AG-BASE", "only caps a role scope: write it beside roles: or from:."); continue; }
+      const directRead = scope.roles && !denies.length ? identityRead(allows) : undefined;
       let usable = true;
-      for (const { directive: extra } of allows) { fail(extra, "AG-SCOPE-RULE", `${name}'s actions come from its role scope: each role's actions on the enum, capped by only:. For a named write, place a command directive above the model.`); usable = false; }
+      if (allows.length && !directRead) {
+        fail(firstOf(allows), "AG-SCOPE-RULE", `${name}'s actions come from its role scope. A role root without deny rules can add one owner read. For a named write, place a command directive above the model.`);
+        usable = false;
+      }
       for (const { directive: denied, rule } of denies) {
         const deny = rule as Extract<Rule, { kind: "deny" }>;
         const other = deny.grants.find((grant) => grant.action.text !== "read" || grant.columns);
@@ -654,6 +664,7 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
           field: scope.roles.field.text,
         } } : {}),
         ...(scope.from ? { from: scope.from.relation.text } : {}),
+        ...(directRead ? { directRead: { fields: directRead, directive: firstOf(allows) } } : {}),
         ...(scope.only ? { only: GRAPH_ACTIONS.filter((action) => scope.only!.actions.some((item) => item.text === action)) } : {}),
         ...(denies.length ? { deny: { when: denies.map((parsed) => ({ expression: (parsed.rule as Extract<Rule, { kind: "deny" }>).when, parsed })) } } : {}),
       });
@@ -662,8 +673,7 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
     if (denies.length) { for (const { directive } of denies) fail(directive, "AG-DENY-SCOPE", `deny hides rows of a role scope. ${name} has none: narrow its allow rules with && instead.`); continue; }
     const fieldRules = [...(onField.get(name)?.values() ?? [])].flat();
     const plainFields = fieldRules.every(({ rule }) => rule.kind === "flags" || (rule.kind === "allow" && rule.grants.every((grant) => grant.action.text === "read") && identityOnly(rule.when)));
-    const single = allows.length === 1 ? allows[0]!.rule as Extract<Rule, { kind: "allow" }> : undefined;
-    const identity = single && single.grants.length === 1 && single.grants[0]!.action.text === "read" && !single.grants[0]!.columns ? identityOnly(single.when) : undefined;
+    const identity = identityRead(allows);
     if (identity && plainFields) scopes.set(name, { read: identity });
     else ruleModels.set(name, allows);
   }
@@ -688,9 +698,9 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
   for (const [name, list] of onModel) provenance[name] = { line: firstOf(list).line, column: firstOf(list).column };
 
   // Use the same principal key and checked FK identity expression for both row and field reads.
-  function identityRules(model: ModelInfo, fields: readonly Name[], directive: GraphDirective): RowRule[] | undefined {
+  function identityRules(model: ModelInfo, fields: readonly Name[], directive: GraphDirective): Extract<RowRule, { kind: "owner"; relation: string }>[] | undefined {
     if (!principal) { fail(directive, "AG-PRINCIPAL", "read: compares with auth.id, but no principal model is known."); return undefined; }
-    const owners: RowRule[] = [];
+    const owners: Extract<RowRule, { kind: "owner"; relation: string }>[] = [];
     for (const token of fields) {
       const field = token.text;
       if (model === principal && principal.key.length === 1 && principal.key[0] === field) continue;
@@ -814,9 +824,16 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
           const roles = actions.read.filter((role) => !disjunct.roles || disjunct.roles.includes(role));
           if (roles.length) add(name, lowered(roles, disjunct.row));
         }
+        if (parsed.directRead) {
+          const owners = identityRules(model, parsed.directRead.fields, parsed.directRead.directive);
+          if (!owners) { failed.add(name); return undefined; }
+          if (owners.length !== parsed.directRead.fields.length) return stop("AG-SCOPE-RULE", "A role root's owner read must compare a foreign key to the principal's key.");
+          for (const rule of owners) add(name, { ...rule, direct: true });
+        }
         const memberFilter: Record<string, string> | undefined = filter ? { [filter.field]: filter.value } : undefined;
         result = {
           base: "roles",
+          ...(parsed.directRead ? { identity: parsed.directRead.fields.map((field) => field.text) } : {}),
           roles: { relation: relation.name, membership: membership.name, principal: user.name, ...(memberFilter ? { filter: memberFilter } : {}), field: roleField.name, enumeration },
           path: [name], scope: name, enumeration, ...(parsed.only ? { only: parsed.only } : {}),
           guards: parsed.deny ? [{ name: `${name}.deny`, model: name }] : [],
@@ -872,7 +889,7 @@ export function lowerAccessGraph(source: string, scanned: Scanned, schemaEnums: 
       // Field protections: directives, then principal links the client never sets.
       const modes: Record<string, FieldAccessMode> = settings[name] ?? {};
       for (const [field, rule] of Object.entries(fieldRules[name] ?? {})) if (rule.mode) own[field] = rule.mode;
-      const ownerRelations = new Set((rules.get(name) ?? []).flatMap((rule) => (rule.kind === "owner" && "relation" in rule ? [rule.relation] : [])));
+      const ownerRelations = new Set((rules.get(name) ?? []).flatMap((rule) => (rule.kind === "owner" && !rule.direct && "relation" in rule ? [rule.relation] : [])));
       for (const field of model.fields.values()) {
         if (!isPrincipalLink(model, field, principal) || ownerRelations.has(field.name)) continue;
         for (const column of field.fields!) if (!modes[column]) { modes[column] = "read-only"; own[column] = "actor"; }

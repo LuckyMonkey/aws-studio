@@ -221,7 +221,18 @@ export function nodeToolchainReadPaths(executable = process.execPath, platform =
     if (result.error || result.status !== 0 && !/not a dynamic executable|statically linked/.test(result.stdout + result.stderr)) throw new Error("Cannot inspect Node's Linux runtime libraries.");
     for (const line of result.stdout.split("\n")) {
       const library = /(?:=>\s+|^\s*)(\/\S+)\s+\(/.exec(line)?.[1];
-      if (library) addLibraryPath(library, realpathSync(library));
+      if (library) {
+        const resolved = realpathSync(library);
+        // On merged /usr Debian and Ubuntu, /lib64 points to /usr/lib64
+        // but the ELF interpreter itself links into the multiarch directory.
+        // Allow only this inspected pair of files, never the alias directory.
+        if (library === "/lib64/ld-linux-x86-64.so.2" &&
+            resolved === "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" &&
+            realpathSync("/lib64") === "/usr/lib64" && statSync(resolved).isFile()) {
+          paths.add(library);
+          paths.add(resolved);
+        } else addLibraryPath(library, resolved);
+      }
       if (/=>\s+not found/.test(line)) throw new Error("The installed Node toolchain has a missing runtime library.");
     }
   }

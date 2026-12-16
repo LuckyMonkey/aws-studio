@@ -24,6 +24,7 @@ export type TargetRole =
   | "webSocket"
   | "webSocketAuthorizer"
   | "event"
+  | "customResource"
   | "tool"
   | "agent"
   | "service"
@@ -380,7 +381,7 @@ export interface ModelResource {
   readonly frameworkManaged?: "database" | "outputs";
   /** Public CfnOutput names and their root .env mappings, never resolved values. */
   readonly stackOutputs?: readonly { readonly name: string; readonly envName: string; readonly symbol: string; readonly source: SourceLocation }[];
-  /** Framework stack projected from source rather than declared in the resource catalog. */
+  /** Stack shown from CDK source without a resource catalog declaration. */
   readonly frameworkStack?: boolean;
   /** Literal subnet selection read from the stack member's constructor. */
   readonly networkPlacement?: "public" | "private" | "isolated";

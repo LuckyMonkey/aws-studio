@@ -30,7 +30,7 @@ inherit owner tags and override keys explicitly; removing an override restores i
 Routes sharing compute must agree on tags. Reserved AWS/framework namespaces and portable
 AWS limits are validated before synthesis. Tags never rename targets or resolve secrets.
 
-`framework.config.ts` composes `defaults`, `networks`, `inputs`, `stacks`, application database/user-pool references, and arrays of `http`, `webSocket`, `events`, `services`, `tasks`, `workflows`, `tools`, and `agents` modules. `workload-types.ts` specializes section types from both catalogs and exports only types. `framework.resources` is derived internally; authored mixed catalogs are rejected. Catalog paths retain their existing keys without category prefixes; collisions across inputs/stacks fail. Framework-owned stack tag overrides use `stackTags`.
+`framework.config.ts` composes `defaults`, `networks`, `inputs`, `stacks`, application database/user-pool references, and arrays of `http`, `webSocket`, `events`, `customResources`, `services`, `tasks`, `workflows`, `tools`, and `agents` modules. `workload-types.ts` specializes section types from both catalogs and exports only types. `framework.resources` is derived internally; authored mixed catalogs are rejected. Catalog paths retain their existing keys without category prefixes; collisions across inputs/stacks fail. Framework-owned stack tag overrides use `stackTags`.
 
 The root composes the workload/resource model. Additional federation and stateful policy
 are consumed by application CDK; deployment inputs, public client recipes, frontend release

@@ -1,4 +1,10 @@
 import { Select } from "../ui/FormControls";
+import {
+  inspectorActionLinkClasses,
+  inspectorLabelFieldClasses,
+  inspectorNoteClasses,
+  inspectorRowActionsClasses,
+} from "../inspector-ui";
 import { InspectorDisclosure } from "./InspectorUI";
 
 import { useState } from "react";
@@ -6,10 +12,19 @@ import { editorLink } from "../lookup";
 import { useStudio } from "../studio";
 import { FieldRow } from "./FieldRow";
 
-/** Global defaults appear beside the resource family they configure. */
+/** Who follows a shared default, in words rather than shorthand. */
+function usageSummary(inherited: number, overridden: number) {
+  const entries = (count: number) => `${count} ${count === 1 ? "workload" : "workloads"}`;
+  return overridden
+    ? `Inherited by ${entries(inherited)} · overridden by ${overridden}`
+    : `Inherited by ${entries(inherited)}`;
+}
+
+/** Global defaults appear beside the resource family they configure. An embedded copy takes a
+ * heading only when its title adds something its container does not already say. */
 export function SharedDefaults({
   families,
-  title = "Settings",
+  title,
   description = "Applies across all islands and to future entries. Individual overrides take precedence. Select an entry to configure its deployment.",
   note,
   embedded = false,
@@ -32,17 +47,17 @@ export function SharedDefaults({
   const changes = draftState.entries.filter(
     (entry) => entry.kind === "field" && refs.has(entry.intent.target),
   );
+  // The description, scope chooser, note, fields and source link sit 12 px apart, as every
+  // inspector heading or introduction keeps from what follows it.
   const body = (
-    <>
-      {embedded ? <h3 className="mt-0 mb-3 text-label font-semibold text-balance">{title}</h3> : null}
-      <p className="mt-0 mb-2 text-caption text-graphite">{description}</p>
+    <div className="grid min-w-0 gap-3">
+      {embedded && title ? <h3 className="m-0 text-label font-semibold text-balance">{title}</h3> : null}
+      <p className={inspectorNoteClasses}>{description}</p>
       {groups.length > 1 ? (
-        <label
-          className="grid [gap:6px] text-label [padding:10px] m-[var(--space-3)_0] bg-paper border border-rule rounded-lg"
-          data-slot="island-default-group"
-        >
+        <label className={inspectorLabelFieldClasses} data-slot="island-default-group">
           Service type
           <Select
+            controlSize="panel"
             className="w-full"
             aria-label="Default service type"
             value={group.ref}
@@ -56,7 +71,7 @@ export function SharedDefaults({
           </Select>
         </label>
       ) : null}
-      {note ? <p className="mt-0 mb-2 text-caption text-graphite">{note}</p> : null}
+      {note ? <p className={inspectorNoteClasses}>{note}</p> : null}
       <div key={group.ref} data-slot="fields">
         {[...(model.fields[group.ref] ?? [])]
           .sort((a, b) => Number(b.field.endsWith(".deploy")) - Number(a.field.endsWith(".deploy")))
@@ -69,23 +84,25 @@ export function SharedDefaults({
               editability={snapshot.source.editability[group.ref]?.[fact.field]}
               usage={
                 fact.usage
-                  ? `${fact.usage.inherited} inherit · ${fact.usage.overridden} overridden`
+                  ? usageSummary(fact.usage.inherited, fact.usage.overridden)
                   : undefined
               }
             />
           ))}
       </div>
       {source ? (
-        <a className="text-caption" href={editorLink(snapshot.repositoryRoot, source)}>
-          Open shared defaults in VS Code
-        </a>
+        <div className={inspectorRowActionsClasses}>
+          <a className={inspectorActionLinkClasses} href={editorLink(snapshot.repositoryRoot, source)}>
+            Open shared defaults in VS Code
+          </a>
+        </div>
       ) : null}
-    </>
+    </div>
   );
   if (embedded) return <section>{body}</section>;
   return (
     <InspectorDisclosure
-      title={title}
+      title={title ?? "Settings"}
       status={changes.some((entry) => entry.error) ? "invalid" : changes.length ? "modified" : undefined}
     >
       {body}

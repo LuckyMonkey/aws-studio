@@ -152,6 +152,20 @@ test("external draft changes do not echo onChange and formatting is one undoable
   assert.equal(changes.at(-1), external);
 });
 
+test("guarded Undo reuses the editor history when the exact draft still matches", () => {
+  const ref = createRef<PrismaEditorHandle>();
+  const changes: string[] = [];
+  ui.render(h(component.PrismaEditor, { ref, value: contract, onChange: (value: string) => changes.push(value) }));
+  const next = contract.replace("nickname", "displayName");
+  ui.act(() => ref.current!.replaceDocument(next));
+  ui.act(() => { assert.equal(ref.current!.undoIfCurrent(contract), false); });
+  assert.deepEqual(changes, [next]);
+  ui.act(() => { assert.equal(ref.current!.undoIfCurrent(next), true); });
+  assert.deepEqual(changes, [next, contract]);
+  ui.act(() => ref.current!.redo());
+  assert.deepEqual(changes, [next, contract, next]);
+});
+
 test("review and format shortcuts never write source and read-only sessions reject visual edits", () => {
   const ref = createRef<PrismaEditorHandle>();
   let reviews = 0, formats = 0, changes = 0;
@@ -248,6 +262,25 @@ test("valid rules fold into clickable pills, keeping model rules stacked and mem
   assert.deepEqual(changes, []);
 });
 
+test("an ungoverned model offers Access only at its validated declaration end", async () => {
+  const ref = createRef<PrismaEditorHandle>();
+  const source = governed.replace("/// @access(read: team.member || authorId == auth.id)\nmodel Note", "model Note");
+  const props = { ref, value: source, validatedSource: source, onChange: () => {} };
+  const mounted = ui.render(h(component.PrismaEditor, props));
+  const declaration = source.indexOf("model Note {");
+  const noteHint = () => ui.screen.queryByRole("button", { name: "Configure access for Note" });
+  ui.act(() => ref.current!.reveal(declaration));
+  assert.equal(noteHint(), null);
+  ui.act(() => ref.current!.reveal(source.indexOf("\n", declaration)));
+  assert.ok(await ui.screen.findByRole("button", { name: "Configure access for Note" }));
+  ui.act(() => ref.current!.reveal(source.indexOf("\n", source.indexOf("model User {"))));
+  assert.equal(noteHint(), null);
+  assert.equal(ui.screen.queryByRole("button", { name: "Configure access for User" }), null);
+  ui.act(() => ref.current!.reveal(source.indexOf("\n", declaration)));
+  mounted.rerender(h(component.PrismaEditor, { ...props, interactiveAccess: false }));
+  assert.equal(noteHint(), null);
+});
+
 test("a caret directly after a folded rule shows its source; a caret before it leaves it folded", () => {
   const ref = createRef<PrismaEditorHandle>();
   const source = governed.replace("  /// @access(read)\n  MEMBER", "  MEMBER /// @access(read)");
@@ -334,7 +367,10 @@ test("each model shows where access to its rows comes from, and its chip opens t
   assert.deepEqual(Object.keys(chips), ["User", "Note", "Team", "Membership"]);
   assert.equal(chips.Team!.textContent, "Team roles");
   assert.equal(chips.Membership!.dataset.exposed, "false");
-  assert.equal(chips.Membership!.getAttribute("aria-label"), "Membership is not in the client API");
+  assert.equal(chips.Membership!.textContent, "no row policy");
+  assert.equal(chips.Membership!.getAttribute("aria-label"), "Access for Membership: no row policy");
+  assert.equal(chips.Membership!.title, "Membership has no Prisma AG row policy.");
+  assert.equal(chips.Note!.title, "Note: access comes from the signed-in user, a role in a scope.", "the title adds the source without repeating the label or a how-to line");
   assert.deepEqual([...chips.Note!.querySelectorAll<HTMLElement>(".cm-access-scope-dot")].map((dot) => dot.dataset.kind), ["identity", "role"]);
   const rails = [...mounted.container.querySelectorAll<HTMLElement>(".cm-line.cm-access-rail")];
   assert.ok(rails.some((line) => line.dataset.accessRail === "identity role" && line.textContent!.startsWith("model Note")));

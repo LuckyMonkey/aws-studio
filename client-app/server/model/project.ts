@@ -871,7 +871,7 @@ function projectModelSnapshot(config: FrameworkConfig, options: ProjectionOption
       }),
       consumers: targets.flatMap(target => target.cloud.bindings.flatMap(binding => binding.capability === "connectsTo" && resourceId(binding.resource.path) === resourceId(config.database!.resource.path) ? [{ target: target.reference, title: title(target), connection: binding.connection ?? "application", readers: !!binding.readers, maxConnections: binding.pool?.maxConnections ?? DEFAULT_DATABASE_POOL.maxConnections }] : [])),
     } } : {}),
-    fields: { ...Object.fromEntries(targets.map((target) => [target.reference, fieldFacts(config, target)])), ...defaults.fields },
+    fields: { ...Object.fromEntries(targets.map((target) => [target.reference, fieldFacts(config, target, options.mode)])), ...defaults.fields },
     diagnostics,
     evaluatedInMs,
   };

@@ -11,8 +11,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { cornerBadges, kindText, type Prop, type Scene, type SceneNode } from "../scene/build";
-import type { IconKey } from "../icons";
+import { iconBadges, kindText, type Prop, type Scene, type SceneNode } from "../scene/build";
+import type { IconBadges, IconKey } from "../icons";
 import type { EntityIssue } from "../issues";
 import { EntityIcon } from "./EntityIcon";
 import { ResourceHoverContent } from "./ResourceHoverContent";
@@ -27,7 +27,8 @@ export interface BrowserMemory {
 interface Row {
   readonly id: string;
   readonly icon: IconKey;
-  readonly badge?: IconKey;
+  /** The map's right corner only: an issue's badge, otherwise the role or service badge. */
+  readonly badges?: IconBadges;
   readonly label: string;
   readonly detail: string;
   readonly muted: boolean;
@@ -137,13 +138,15 @@ export function ResourceBrowser(props: {
     setTooltip((current) => (current && present(current.id) ? current : undefined));
   }, [nodes, fixtures]);
   const groups = useMemo(() => {
+    const badgesOf = (item: SceneNode | Prop): Pick<Row, "badges"> => {
+      const { right, artwork } = iconBadges(item);
+      return right ? { badges: { right, ...(artwork ? { artwork } : {}) } } : {};
+    };
     const rowOf = (node: SceneNode): Row => {
-      // The map's right corner: an issue's badge, otherwise the role badge.
-      const badge = cornerBadges(node).right;
       return {
         id: node.id,
         icon: node.icon,
-        ...(badge ? { badge } : {}),
+        ...badgesOf(node),
         label: node.label,
         detail: detailOf(node),
         muted: !!node.tagFiltered,
@@ -173,6 +176,7 @@ export function ResourceBrowser(props: {
         rows: fixtures.map((prop) => ({
           id: prop.id,
           icon: prop.icon,
+          ...badgesOf(prop),
           label: prop.label,
           detail: kindText(prop.kindLabel ?? "Network fixture"),
           muted: !!prop.tagFiltered,
@@ -310,7 +314,7 @@ export function ResourceBrowser(props: {
                 <li key={row.id}>
                   <button
                     data-ui="resource-row"
-                    className={`relative flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 px-3 py-1 text-left font-[inherit] text-ink hover:bg-wash focus-visible:outline-2 focus-visible:outline-prod focus-visible:-outline-offset-2${preview === row.id ? " bg-wash" : " bg-transparent"}`}
+                    className={`relative flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 px-3 py-1 text-left font-[inherit] text-ink hover:bg-wash focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2${preview === row.id ? " bg-wash" : " bg-transparent"}`}
                     data-resource-id={row.id}
                     ref={(element) => {
                       if (element) anchors.current.set(row.id, element);
@@ -357,7 +361,7 @@ export function ResourceBrowser(props: {
                         size={24}
                         badgeSize={14}
                         icon={row.icon}
-                        {...(row.badge ? { badge: row.badge } : {})}
+                        {...(row.badges ? { badges: row.badges } : {})}
                       />
                     </span>
                     <span

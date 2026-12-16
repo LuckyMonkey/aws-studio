@@ -31,7 +31,7 @@ export interface GraphQLSchemaInventory {
   readonly sdl: string | null;
   readonly roots: Readonly<Record<"query" | "mutation" | "subscription", string | null>>;
   readonly types: readonly GraphQLType[];
-  /** Literal table registrations corroborated by the generated schema. */
+  /** Literal tableObject registrations or Access Graph object bindings corroborated by saved SDL. */
   readonly tableTypes?: Readonly<Record<string, readonly string[]>>;
   readonly diagnostics: readonly WorkspaceDiagnostic[];
 }

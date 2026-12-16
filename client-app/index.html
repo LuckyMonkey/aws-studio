@@ -6,16 +6,11 @@
     <title>AWS Studio</title>
     <script>globalThis.global ??= globalThis;</script>
     <link rel="icon" href="/favicon.ico" sizes="any" />
-    <!-- Barlow is self-hosted (see the @font-face note in src/styles/theme.css). -->
+    <!-- Local UI and wordmark faces are preloaded for the first paint. -->
     <link rel="preload" href="/fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/barlow-500.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/barlow-600.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap"
-    />
+    <link rel="preload" href="/fonts/barlow-semi-condensed-600.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <div id="studio-shade" data-ui="studio-shade" role="status" aria-live="polite">

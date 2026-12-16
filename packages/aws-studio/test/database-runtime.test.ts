@@ -9,7 +9,7 @@ const LOCAL = "postgresql://admin:password@postgres:5432/app_db";
 
 /** Runs with exactly these database variables, and static credentials so signing never leaves the process. */
 async function withEnvironment(values: Record<string, string | undefined>, run: () => Promise<void> | void): Promise<void> {
-  const names = ["PRIMARY_DATABASE_URL", "PRIMARY_DATABASE_AUTH", "PRIMARY_DATABASE_READ_URLS", "PRIMARY_DATABASE_POOL_OPTIONS", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"];
+  const names = ["PRIMARY_DATABASE_URL", "PRIMARY_DATABASE_AUTH", "PRIMARY_DATABASE_READ_URLS", "PRIMARY_DATABASE_READER_FALLBACK", "PRIMARY_DATABASE_POOL_OPTIONS", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"];
   const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   for (const name of names) delete process.env[name];
   Object.assign(process.env, { AWS_ACCESS_KEY_ID: "AKIDEXAMPLE", AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" }, values);
@@ -75,6 +75,19 @@ test("reader access is explicit; zero replicas use the writer locally and in AWS
   await withEnvironment({ PRIMARY_DATABASE_URL: LOCAL }, () => assert.throws(() => databaseConnection({ role: "reader" }), /Reader access is not declared/));
   await withEnvironment({ PRIMARY_DATABASE_URL: LOCAL, PRIMARY_DATABASE_READ_URLS: "[]" }, () => assert.deepEqual(databaseConnection({ role: "reader" }), databaseConnection()));
   await withEnvironment({ PRIMARY_DATABASE_URL: DEPLOYED, PRIMARY_DATABASE_AUTH: "iam", PRIMARY_DATABASE_READ_URLS: "[]", AWS_REGION: "us-east-1" }, () => assert.equal(databaseConnection({ role: "reader" }).host, databaseConnection().host));
+});
+
+test("strict reader access refuses an empty list and preserves explicitly selected writer access", async () => {
+  for (const url of [LOCAL, DEPLOYED]) {
+    await withEnvironment({ PRIMARY_DATABASE_URL: url, PRIMARY_DATABASE_READ_URLS: "[]", PRIMARY_DATABASE_READER_FALLBACK: "refuse" }, () => {
+      assert.throws(() => databaseConnection({ role: "reader" }), /requires a database read replica/);
+      assert.equal(databaseConnection().connectionString, url);
+    });
+  }
+  const replica = DEPLOYED.replace("app.abc123", "replica.abc123");
+  await withEnvironment({ PRIMARY_DATABASE_URL: DEPLOYED, PRIMARY_DATABASE_READ_URLS: JSON.stringify([replica]), PRIMARY_DATABASE_READER_FALLBACK: "refuse" }, () => {
+    assert.equal(databaseConnection({ role: "reader" }).connectionString, replica);
+  });
 });
 
 test("one replica is selected per execution environment and tokens name that host", async () => {

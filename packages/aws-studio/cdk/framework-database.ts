@@ -8,7 +8,7 @@ import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as rds from "aws-cdk-lib/aws-rds";
 import * as cr from "aws-cdk-lib/custom-resources";
 import { Construct, type IConstruct } from "constructs";
-import { DATABASE_LOGIN, hasEndpoint, resolveNetwork, subnetEgress, isFrameworkDatabase, isResourceAbsent, type ConnectsToBinding, type NormalizedTarget, type CdkResourceSpec, DEFAULT_DATABASE_POOL } from "aws-studio/config";
+import { DATABASE_LOGIN, DATABASE_RUNTIME_LOGIN, hasEndpoint, resolveNetwork, subnetEgress, isFrameworkDatabase, isResourceAbsent, type ConnectsToBinding, type NormalizedTarget, type CdkResourceSpec, DEFAULT_DATABASE_POOL } from "aws-studio/config";
 import { linkedConstruct, deferResourceAttachment, frameworkResourceOptions } from "./framework-resources";
 import { databaseClientPlacement, dualStackEnvironment, frameworkVpc, presentConnections } from "./framework-network";
 
@@ -18,8 +18,7 @@ const LOGIN_HANDLER = path.join(__dirname, "../src/runtime/database-login-handle
  * What `database: true` builds in a production deployment, beyond the network
  * placement framework-network.ts gives it.
  *
- * Workloads log in with IAM as {@link DATABASE_LOGIN}: each is granted
- * `rds-db:connect` for that one login and handed a URL with no password, and
+ * Workloads get `rds-db:connect` for their selected SQL login and a URL with no password, and
  * signs a short-lived token per connection. The login itself is created on
  * deploy, once per database, by a custom resource in the database's stack —
  * the only thing that ever reads the master password RDS requires.
@@ -51,6 +50,8 @@ export function validateDatabaseNetwork(scope: IConstruct): void {
     throw new Error("The application database was declared but its stack was not built. Call createFrameworkDatabase with the resolved deployment before composing workloads and finalizing resources.");
   }
   if (!linked || !(linked.construct instanceof rds.DatabaseInstance)) return;
+  const writer = linked.construct.node.defaultChild as rds.CfnDBInstance;
+  if (writer.engine !== "postgres" && !cdk.Token.isUnresolved(writer.engine)) throw new Error('The framework database connection requires a PostgreSQL RDS instance with engine "postgres".');
   const expected = frameworkVpc(linked.construct, database.vpc);
   if (linked.construct.vpc !== expected) throw new Error(`The database is built in another VPC. Build resources.${database.resource.path.join(".")} with vpc: frameworkVpc(this, the configured database VPC).`);
 }
@@ -98,6 +99,7 @@ export interface DatabaseConnectionTarget {
   readonly readers: readonly DatabaseEndpoint[];
   readonly databaseName: string;
   readonly login: string;
+  readonly writerResourceId?: string;
   /** Referenced databases retain their existing IAM login and perform no SQL bootstrap. */
   bootstrap(binding: ConnectsToBinding): cdk.CustomResource | void;
 }
@@ -121,6 +123,8 @@ export function bindPostgresDatabase(scope: IConstruct, reference: CdkResourceSp
 }): void {
   const { instance, proxy, readReplicas = [] } = options;
   const resource = instance.node.defaultChild as rds.CfnDBInstance;
+  const declaration = frameworkResourceOptions(scope)?.config.database;
+  const split = isFrameworkDatabase(declaration) && declaration.rolePolicy === "split-v1";
   const endpoint = (database: rds.DatabaseInstance | rds.DatabaseInstanceReadReplica, kind: "direct" | "reader"): DatabaseEndpoint => ({
     hostname: database.dbInstanceEndpointAddress, port: database.dbInstanceEndpointPort,
     connections: database.connections, vpc: database.vpc, kind,
@@ -134,17 +138,18 @@ export function bindPostgresDatabase(scope: IConstruct, reference: CdkResourceSp
       grantConnect: (grantee, login) => proxy.grantConnect(grantee, login),
     } : directWriter,
     readers: readReplicas.map(replica => endpoint(replica, "reader")),
-    databaseName: resource.dbName!, login: DATABASE_LOGIN,
+    databaseName: resource.dbName!, login: split ? DATABASE_RUNTIME_LOGIN : DATABASE_LOGIN,
+    writerResourceId: instance.instanceResourceId,
     bootstrap: binding => {
       const linked = linkedDatabase(scope, binding);
       if (linked.instance !== instance) throw new Error("The bound PostgreSQL instance differs from the linked database resource.");
-      const login = databaseLogin(scope, binding, instance, linked.databaseName);
+      const login = databaseLogin(scope, binding, instance, linked.databaseName, split);
       if (proxy) proxy.node.findChild("ProxyTargetGroup").node.addDependency(login);
       return login;
     },
   };
   bindDatabaseConnectionTarget(scope, reference, target);
-  if (proxy) deferResourceAttachment(scope, () => target.bootstrap({ capability: "connectsTo", resource: reference, connection: "direct" }));
+  if (proxy || split) deferResourceAttachment(scope, () => target.bootstrap({ capability: "connectsTo", resource: reference, connection: "direct" }));
 }
 
 /** Existing directly linked PostgreSQL instances receive the default adapter. */
@@ -160,7 +165,7 @@ export function databaseConnectionTarget(scope: IConstruct, binding: ConnectsToB
 }
 
 /** The custom resource that creates the IAM login, built once per database. */
-function databaseLogin(scope: IConstruct, binding: ConnectsToBinding, instance: rds.DatabaseInstance, databaseName: string): cdk.CustomResource {
+function databaseLogin(scope: IConstruct, binding: ConnectsToBinding, instance: rds.DatabaseInstance, databaseName: string, split: boolean): cdk.CustomResource {
   const logins = state(scope).logins;
   if (logins.has(instance)) return logins.get(instance)!;
   const options = frameworkResourceOptions(scope);
@@ -199,7 +204,8 @@ function databaseLogin(scope: IConstruct, binding: ConnectsToBinding, instance: 
       ResourceId: instance.instanceResourceId,
       // Bump when bootstrap grants change: replacing Lambda code alone does
       // not send an Update event to an existing custom resource.
-      PermissionsVersion: 2,
+      PermissionsVersion: split ? 3 : 2,
+      ...(split ? { RolePolicy: "split-v1", RuntimeLogin: DATABASE_RUNTIME_LOGIN } : {}),
     },
   });
   login.node.addDependency(instance);
@@ -216,20 +222,27 @@ export function connectDatabase(scope: IConstruct, grantee: iam.IGrantable, targ
   const [binding] = presentConnections(target, scope);
   if (!binding) return {};
   const connection = databaseConnectionTarget(scope, binding);
+  if (binding.readerFallback === "refuse" && connection.readers.length === 0) throw new Error(`${target.reference} requires a database read replica. This production target has none.`);
   connection.bootstrap(binding);
   const writer = binding.connection === "direct" ? connection.directWriter : connection.applicationWriter;
-  writer.grantConnect(grantee, connection.login);
+  const login = binding.role === "migrator" ? DATABASE_LOGIN : connection.login;
+  writer.grantConnect(grantee, login);
   state(scope).users.push(target.reference);
   const url = (endpoint: DatabaseEndpoint): string => cdk.Fn.join("", [
-    "postgresql://", connection.login, "@", endpoint.hostname, ":", String(endpoint.port), "/", connection.databaseName,
+    "postgresql://", login, "@", endpoint.hostname, ":", String(endpoint.port), "/", connection.databaseName,
   ]);
   const environment: Record<string, string> = {
     PRIMARY_DATABASE_URL: url(writer), PRIMARY_DATABASE_AUTH: "iam",
     PRIMARY_DATABASE_POOL_OPTIONS: JSON.stringify(binding.pool ?? DEFAULT_DATABASE_POOL),
   };
+  if (binding.role === "migrator" || target.kind === "task" && target.environment.DATABASE_REVIEW_WRITER_IDENTITY === "1") {
+    if (writer.kind !== "direct" || !connection.writerResourceId) throw new Error(`${target.reference} needs the direct PostgreSQL writer and its immutable resource ID for reviewed migrations.`);
+    environment.PRIMARY_DATABASE_RESOURCE_ID = connection.writerResourceId;
+  }
   if (binding.readers) {
-    for (const reader of connection.readers) reader.grantConnect(grantee, connection.login);
+    for (const reader of connection.readers) reader.grantConnect(grantee, login);
     environment.PRIMARY_DATABASE_READ_URLS = cdk.Stack.of(scope).toJsonString(connection.readers.map(url));
+    if (binding.readerFallback) environment.PRIMARY_DATABASE_READER_FALLBACK = binding.readerFallback;
   }
   return environment;
 }
@@ -238,5 +251,7 @@ export function connectDatabase(scope: IConstruct, grantee: iam.IGrantable, targ
 export function describeFrameworkDatabase(scope: IConstruct): string | undefined {
   const { users } = state(scope);
   if (users.length === 0) return undefined;
+  const declaration = frameworkResourceOptions(scope)?.config.database;
+  if (isFrameworkDatabase(declaration) && declaration.rolePolicy === "split-v1") return `Database: ${users.join(", ")} use role-specific PostgreSQL IAM logins. No workload reads a database password.`;
   return `Database: ${users.join(", ")} log in as ${DATABASE_LOGIN} with IAM. No workload reads a database password.`;
 }

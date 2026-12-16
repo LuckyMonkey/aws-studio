@@ -20,9 +20,10 @@ import type { DeployService } from "./deploy/service";
 import { runCommand, studioEnvironment, Tools, type Runner } from "./deploy/process";
 import { changeStatefulSource, readStatefulSource, STATEFUL_SOURCE_FILE } from "./stateful-source";
 import { isAwsProfileName } from "../shared/aws-connections";
+import { resolveProjectInstallation } from "./project-release";
 
 interface Builder { readonly current?: { readonly snapshot: { readonly revision: string } }; refresh(): Promise<{ readonly snapshot: { readonly revision: string } }> }
-interface PrivatePlan { view: StatefulPlan; mode: Mode; revision: string; hashes: string; sourceHash: string; before: string; after: string; inspect?: readonly string[]; selection?: StatefulSelection }
+interface PrivatePlan { view: StatefulPlan; mode: Mode; revision: string; hashes: string; sourceHash: string; before: string; after: string; inspect?: readonly string[]; selection?: StatefulSelection; inputHash?: string }
 const kindOf = (value: unknown): StatefulKind => { if (value !== "database" && value !== "cognito") throw new EditError(400, "Choose Database or Cognito lifecycle."); return value; };
 const equivalent = (value: unknown): string => JSON.stringify(value, (_key, inner) => inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b))) : inner);
 
@@ -41,6 +42,10 @@ export class StatefulResourceService {
     return equivalent({ ...hashEditableFiles(this.root), ...Object.fromEntries(dependencies.map(file => [file, existsSync(path.join(this.root, file)) ? sha256(readFileSync(path.join(this.root, file), "utf8")) : null])), studio: Object.fromEntries(studio) });
   }
   private text(): string { return readFileSync(assertWritable(this.root, STATEFUL_SOURCE_FILE), "utf8"); }
+  private supportsDatabaseProtection(): boolean {
+    try { return resolveProjectInstallation(this.root).compatibility.capabilities.includes("database-production-policy"); }
+    catch { return false; }
+  }
   private sourceEvidence(mode: Mode) {
     const text = this.text(), legacyText = inputText(this.root, deploymentInputPath(mode)) ?? "";
     return { text, legacyText, hash: sha256(text + "\0" + legacyText) };
@@ -51,6 +56,7 @@ export class StatefulResourceService {
     await validateProjectDeclaration(this.root, { kind: "policy", value: value as StatefulResourcesConfiguration, mode });
     const legacy = parseEnv(legacyText).RETAIN_STATEFUL_RESOURCES;
     return { file: STATEFUL_SOURCE_FILE, hash, mode,
+      ...(mode === "prod" && this.supportsDatabaseProtection() ? { editDatabaseDeletionProtection: true } : {}),
       resources: { database: value[mode]?.database ?? {}, cognito: value[mode]?.cognito ?? {} },
       legacy: { file: deploymentInputPath(mode), retain: legacy?.trim().toLowerCase() === "true", configured: legacy !== undefined },
       problems: legacy?.trim() && !/^(true|false)$/i.test(legacy.trim()) ? ["RETAIN_STATEFUL_RESOURCES is invalid. Fix the selected input file before relying on inherited policy."] : [],
@@ -62,8 +68,15 @@ export class StatefulResourceService {
     inputMode(input.mode);
     const target = this.deploy.targets().find(target => target.name === input.deployment && target.mode === input.mode);
     if (!target || target.region && target.region !== input.region) throw new EditError(422, "Destination mode or region differs from the declared deployment target.");
-    if (target.inputs && target.inputs !== deploymentInputPath(input.mode)) throw new EditError(422, "This destination uses custom inputs. Use its actual CLI inputs to inspect references; the Studio editor supports the standard environment files.");
     return input;
+  }
+  private referenceInputHash(selection: StatefulSelection): string {
+    const file = this.deploy.targets().find(target => target.name === selection.deployment && target.mode === selection.mode)?.inputs ?? deploymentInputPath(selection.mode);
+    try {
+      const content = inputText(this.root, file);
+      if (content === undefined && file !== deploymentInputPath(selection.mode)) throw new Error("Missing target file.");
+      return sha256(`${file}\0${content ?? ""}`);
+    } catch { throw new EditError(422, "Check the selected target’s input file. Studio recovery requires a readable repository file without symlinks."); }
   }
   private args(selection: StatefulSelection): string[] { return ["--deployment", selection.deployment, "--mode", selection.mode, "--profile", selection.profile, "--region", selection.region, "--json"]; }
   private async cli<T>(args: readonly string[]): Promise<T> {
@@ -83,17 +96,29 @@ export class StatefulResourceService {
     if (this.builder.current?.snapshot.revision !== revision || evidence.hash !== hash) throw new EditError(409, "Source or inputs changed. Reload lifecycle settings and review again.");
     return { before: evidence.text, hashes: this.fingerprints() };
   }
-  private async save(mode: Mode, revision: string, hash: string, capture: { before: string; hashes: string }, after: string, effects: readonly string[], inspection?: StatefulInspection, inspect?: readonly string[], selection?: StatefulSelection): Promise<StatefulPlan> {
+  private async save(mode: Mode, revision: string, hash: string, capture: { before: string; hashes: string }, after: string, effects: readonly string[], inspection?: StatefulInspection, inspect?: readonly string[], selection?: StatefulSelection, inputHash?: string): Promise<StatefulPlan> {
     await validateProjectDeclaration(this.root, { kind: "policy", value: readStatefulSource(after).value as StatefulResourcesConfiguration, mode });
     if (this.builder.current?.snapshot.revision !== revision || this.sourceEvidence(mode).hash !== hash || this.fingerprints() !== capture.hashes) throw new EditError(409, "Source changed during lifecycle inspection. Nothing was written; reload and review again.");
+    if (selection && inputHash !== this.referenceInputHash(selection)) throw new EditError(409, "Target inputs changed during inspection. Inspect and review again.");
     const view: StatefulPlan = { planId: randomUUID(), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(), effects,
       changes: [{ file: STATEFUL_SOURCE_FILE, diff: diffOf(STATEFUL_SOURCE_FILE, capture.before, after) }], ...(inspection ? { inspection } : {}) };
     if (this.plans.size >= 20) this.expirePlans();
-    this.plans.set(view.planId, { view, mode, revision, sourceHash: hash, ...capture, after, inspect, selection });
+    this.plans.set(view.planId, { view, mode, revision, sourceHash: hash, ...capture, after, inspect, selection, inputHash });
     return view;
   }
   async retention(body: any): Promise<StatefulPlan> {
     const mode = inputMode(body?.mode), kind = kindOf(body?.kind);
+    if (body?.deletionProtection !== undefined) {
+      const protection = body.deletionProtection;
+      if (mode !== "prod" || kind !== "database" || body.retention !== undefined || !["inherit", "on", "off"].includes(protection)) throw new EditError(400, "Choose one production database deletion protection policy.");
+      if (!this.supportsDatabaseProtection()) throw new EditError(422, "Review a framework upgrade before editing independent deletion protection.");
+      const capture = this.capture(mode, String(body.revision), String(body.hash));
+      const after = changeStatefulSource(capture.before, mode, kind, { deletionProtection: protection === "inherit" ? undefined : protection === "on" });
+      return this.save(mode, body.revision, body.hash, capture, after, [
+        "Review the production writer’s deletion protection separately from its teardown policy.",
+        "A separate deployment is required to change protection in AWS.",
+      ]);
+    }
     if (!["retain", "remove", "inherit"].includes(body?.retention)) throw new EditError(400, "Choose retain, remove or inherit legacy policy.");
     const capture = this.capture(mode, String(body?.revision), String(body?.hash));
     const after = changeStatefulSource(capture.before, mode, kind, { retention: body.retention === "inherit" ? undefined : body.retention });
@@ -104,6 +129,7 @@ export class StatefulResourceService {
   }
   async reference(body: any): Promise<StatefulPlan> {
     const selection = this.selection(body?.selection), kind = kindOf(body?.kind);
+    const inputHash = this.referenceInputHash(selection);
     if (typeof body.id !== "string" || !/^[A-Za-z0-9_:-]{1,255}$/.test(body.id) || typeof body.originalDeployment !== "string" || !/^[A-Za-z][A-Za-z0-9-]{0,127}$/.test(body.originalDeployment) || body.clientId !== undefined && !/^[a-z0-9]{1,128}$/.test(body.clientId)) throw new EditError(400, "Choose an exact retained resource ID and original deployment; Cognito also requires its existing app client ID.");
     const capture = this.capture(selection.mode, String(body.revision), String(body.hash));
     const args = ["inspect", "--kind", kind, "--id", body.id, "--original-deployment", body.originalDeployment, ...(body.clientId ? ["--client-id", body.clientId] : []), ...this.args(selection)];
@@ -119,7 +145,7 @@ export class StatefulResourceService {
       "Save an explicit externally managed reference. This does not import, restore, deploy or change the selected AWS resource.",
       "A separate reviewed deployment rebuilds supported application connections. It must revalidate live dependencies and may refuse a changed or claimed resource.",
       kind === "database" ? "No migration, seed or master-secret read runs during reconnection. Verify app_user IAM login, network connectivity and original records afterward." : "The selected original User Pool and existing app client retain their IDs. Providers, domains, groups and triggers stay externally managed. Verify sign-in and scoped Identity Pool access afterward.",
-    ], inspection, args, selection);
+    ], inspection, args, selection, inputHash);
   }
   async apply(id: string) {
     return withSourceWrite(this.root, () => this.applyOwned(id));
@@ -129,7 +155,7 @@ export class StatefulResourceService {
     if (!plan || Date.now() >= Date.parse(plan.view.expiresAt)) throw new EditError(410, "This lifecycle review expired. Inspect and review again.");
     this.capture(plan.mode, plan.revision, plan.sourceHash);
     if (this.fingerprints() !== plan.hashes) throw new EditError(409, "Source changed since lifecycle review. Nothing was written.");
-    if (plan.selection) this.selection(plan.selection);
+    if (plan.selection && plan.inputHash !== this.referenceInputHash(this.selection(plan.selection))) throw new EditError(409, "Target inputs changed since inspection. Inspect and review again.");
     if (plan.inspect) {
       const current = await this.cli<StatefulInspection>(plan.inspect);
       if (equivalent(current.reference) !== equivalent(plan.view.inspection?.reference)) throw new EditError(409, "The retained resource or dependencies changed since review. Inspect and review again.");
@@ -141,6 +167,7 @@ export class StatefulResourceService {
     try {
       this.capture(plan.mode, plan.revision, plan.sourceHash);
       if (this.fingerprints() !== plan.hashes) throw new EditError(409, "Source changed during inspection. Nothing was written.");
+      if (plan.selection && plan.inputHash !== this.referenceInputHash(plan.selection)) throw new EditError(409, "Target inputs changed during inspection. Inspect and review again.");
       assertWritable(this.root, STATEFUL_SOURCE_FILE);
       writeSourceChange(this.root, file, plan.before, plan.after);
       written = true;

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSyn
 import path from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { locateConfigSource } from "aws-studio/source-index";
+import { readSourceManifest } from "aws-studio/source/workspace";
 import { SnapshotBuilder } from "../server/snapshot";
 import { EditService } from "../server/edits/transaction";
 import { SourceJournal } from "../server/edits/journal";
@@ -39,7 +40,23 @@ async function assertApplied(operation: Promise<{ readonly status: string; reado
 }
 
 test("lane-incompatible permissions survive real source review, apply, reload and removal", async () => {
-  const target = "lambda:sign-in", destination = "task:db-migrate";
+  const target = "lambda:sign-in", destination = "task:audit-cloud-only-task";
+  const directory = path.join(fixture, "compute/tasks/audit-cloud-only-task");
+  mkdirSync(directory);
+  writeFileSync(path.join(directory, "Dockerfile"), "FROM scratch\n");
+  const tasksFile = path.join(fixture, "framework-config/workloads/tasks.ts");
+  const tasks = readFileSync(tasksFile, "utf8");
+  const declaration = "export const tasks = {";
+  assert.ok(tasks.includes(declaration));
+  writeFileSync(tasksFile, tasks.replace(declaration, `${declaration}
+  "audit-cloud-only-task": {
+    deploy: "cloud-only",
+    cloud: { vpc: applicationVpc },
+  },`));
+  await builder.refresh();
+  for (const model of Object.values(state().snapshot.models)) {
+    assert.equal(model.status, "ok", JSON.stringify(model.diagnostics));
+  }
   const operation = { kind: "connection", target, connection: "runsTask", destination, enabled: true } as const;
   const plan = await edits.planBatch([operation], revision());
   assert.ok(plan.ok, JSON.stringify(plan.preflight));
@@ -49,7 +66,8 @@ test("lane-incompatible permissions survive real source review, apply, reload an
     assert.equal(model.status, "ok", JSON.stringify(model.diagnostics));
     const edge = model.edges.find(edge => edge.from === target && edge.to === destination && edge.relation === "runsTask")!;
     assert.ok(edge, "the saved connection remains visible after re-evaluation");
-    assert.match(edge.readinessIssues?.[0]?.message ?? "", /local caller/);
+    assert.equal(edge.readinessIssues?.[0]?.code, "invocation-deploy-mismatch");
+    assert.match(edge.readinessIssues?.[0]?.message ?? "", /runs locally\..*unavailable in local development/);
   }
   const remove = await edits.planBatch([{ ...operation, enabled: false }], revision());
   assert.ok(remove.ok, JSON.stringify(remove.preflight));
@@ -181,24 +199,32 @@ test("container and agent removal include source archives, workspace projections
 });
 
 test("tool removal detaches the gateway and refreshes its generated target manifest", async () => {
-  const target = "lambda:test", gatewayId = "gateway:agentcore:example-gateway";
+  const tool = "add-numbers", target = `lambda:${tool}`, gatewayId = "gateway:agentcore:example-gateway";
   const gatewayFile = path.join(fixture, "framework-config/workloads/gateways.ts");
-  const original = readFileSync(gatewayFile, "utf8");
+  const manifestFile = path.join(fixture, "packages/framework-generated/src/target-ids.ts");
+  const originalGateway = readFileSync(gatewayFile, "utf8"), originalManifest = readFileSync(manifestFile, "utf8");
+  const savedTools = Object.fromEntries(Object.entries(state().snapshot.models).map(([mode, model]) => {
+    const gateway = model.gateways?.find(item => item.id === gatewayId);
+    assert.ok(gateway?.protocol === "agentcore" && gateway.tools.includes(tool));
+    return [mode, gateway.tools];
+  }));
   assert.ok(state().snapshot.models.dev.edges.some(edge => edge.relation === "usesTool" && edge.from === gatewayId && edge.to === target));
   const removal = await edits.planBatch([{ kind: "removeWorkload", target, deleteImplementation: true }], revision());
   assert.ok(removal.ok, JSON.stringify(removal.preflight));
-  assert.ok(removal.summaries.some(summary => summary.includes("Remove tool test from AgentCore Gateway example-gateway")));
-  assert.ok(removal.changes.some(change => change.file.endsWith("target-ids.ts") && change.diff.lines.some(line => line.kind === "remove" && line.text.includes('"test"'))));
-  assert.equal(readFileSync(gatewayFile, "utf8"), original, "review does not write source");
+  assert.ok(removal.summaries.some(summary => summary.includes(`Remove tool ${tool} from AgentCore Gateway example-gateway`)));
+  assert.ok(removal.changes.some(change => change.file.endsWith("target-ids.ts") && change.diff.lines.some(line => line.kind === "remove" && line.text.includes(`"${tool}"`))));
+  assert.equal(readFileSync(gatewayFile, "utf8"), originalGateway, "review does not write the gateway source");
+  assert.equal(readFileSync(manifestFile, "utf8"), originalManifest, "review does not write the generated manifest");
   await assertApplied(edits.applyBatch(removal.planId));
-  for (const model of Object.values(state().snapshot.models)) {
+  for (const [mode, model] of Object.entries(state().snapshot.models)) {
     assert.ok(!model.targets.some(item => item.ref === target));
     assert.ok(!model.edges.some(edge => edge.from === target || edge.to === target));
     const gateway = model.gateways?.find(item => item.id === gatewayId);
     assert.ok(gateway?.protocol === "agentcore");
-    assert.deepEqual(gateway.tools, ["add-numbers", "multiply-numbers"]);
+    assert.deepEqual(gateway.tools, savedTools[mode]!.filter(id => id !== tool));
   }
-  assert.equal(existsSync(path.join(fixture, "compute/tools/test")), false);
+  assert.ok(!readFileSync(manifestFile, "utf8").includes(`"${tool}"`));
+  assert.equal(existsSync(path.join(fixture, `compute/tools/${tool}`)), false);
 });
 
 test("WebSocket workload removal prunes its route and preserves handshake authorization", async () => {
@@ -430,7 +456,21 @@ test("HTTP gateway lifecycle reviews settings and prunes routes while retaining 
     assert.ok(plan.ok, JSON.stringify(plan.preflight));
     await assertApplied(edits.applyBatch(plan.planId));
   }
-  await review([{ kind: "create", request: request("gateway", { id: "audit-http", protocol: "http", authorizerResource: pool }) }]);
+  const createGateway = [{ kind: "create", request: request("gateway", { id: "audit-http", protocol: "http", authorizerResource: pool }) }] as const;
+  const configFile = path.join(fixture, "framework.config.ts");
+  const authored = readFileSync(configFile, "utf8");
+  const shorthand = /^([ \t]*)apiGateways,([ \t]*)$/m;
+  if (shorthand.test(authored)) {
+    const before = readSourceManifest(fixture).digest;
+    await assert.rejects(edits.planBatch(createGateway, revision()), {
+      status: 422, message: /Compose workload sections as literal arrays/,
+    });
+    assert.equal(readSourceManifest(fixture).digest, before, "refusing the shipped shorthand leaves public source unchanged");
+    // The creator accepts the same imported registry in a property assignment.
+    writeFileSync(configFile, authored.replace(shorthand, "$1apiGateways: apiGateways,$2"));
+    await builder.refresh();
+  }
+  await review(createGateway);
   await review([{ kind: "create", request: request("route", {
     id: "sign-in", gateway, existingTarget: target, path: "/audit-sign-in",
   }) }]);

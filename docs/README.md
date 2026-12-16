@@ -1,5 +1,7 @@
 # Documentation index
 
+Start with the [quick start](../QUICKSTART.md) to create or open a project.
+
 Start with [AWS Studio: product, architecture and direction](AWS-STUDIO.md). It explains
 how the framework, visual interface, application code, local runtime and AWS operations
 form one system. For a focused engineering task, use the
@@ -11,7 +13,7 @@ smallest relevant page.
 | Need | Canonical entry |
 | --- | --- |
 | Product identity and long-term direction | [AWS Studio](AWS-STUDIO.md) |
-| Supported, bounded and proposed capabilities | [Status](aws-studio-knowledge/reference/status.md), [capability matrix](aws-studio-knowledge/reference/capabilities.md) |
+| Implemented source capabilities and proposals | [Status](aws-studio-knowledge/reference/status.md), [capability matrix](aws-studio-knowledge/reference/capabilities.md) |
 | First setup | [Quickstart](../QUICKSTART.md), then [Development](DEV-DEPLOYMENT.md) |
 | Framework architecture and DSL | [Architecture](aws-studio-knowledge/framework/architecture.md), [Framework guide](FRAMEWORK.md), declaration layout (`framework-config/README.md` in the app) |
 | Source ownership and cross-subsystem flow | [Repository map](aws-studio-knowledge/REPOSITORY-MAP.md), [architecture map](aws-studio-knowledge/ARCHITECTURE-MAP.md), [authority contracts](aws-studio-knowledge/architecture/contracts.md) |
@@ -53,13 +55,13 @@ version-sensitive claim against the current source-linked contract.
 | [database-workbench](framework-studio/database-workbench.md) | Prisma editing, migration planning and database execution boundaries |
 | [declarations-and-tags](framework-studio/declarations-and-tags.md) | Authoring layout, metadata and tagging |
 | [deploy-and-run](framework-studio/deploy-and-run.md) | Historical deployment design with pointers to current operational contracts |
-| [frontend-release](framework-studio/frontend-release.md) | Reviewed frontend build, assets, publication and rollback |
+| [frontend-release](framework-studio/frontend-release.md) | Retained release service/component contracts. The current private workflow publishes through the app runbook |
 | [graph-layout](framework-studio/graph-layout.md) | Graph arrangement and routing design |
 | [identity-and-domains](framework-studio/identity-and-domains.md) | Federation, identity pools, diagnostics and bounded DNS operations |
 | [inspector-design](framework-studio/inspector-design.md) | Inspector forms, review and disclosure conventions |
 | [isometric-view](framework-studio/isometric-view.md) | Scene projection, interaction and extension details |
 | [lambda-invocations-design](framework-studio/lambda-invocations-design.md) | Invocation and trigger design; verify proposal status before implementation |
-| [moving-forward](framework-studio/moving-forward.md) | Contributor guidance, pitfalls and proposed extensions |
+| [moving-forward](framework-studio/moving-forward.md) | Contributor guidance and unscheduled design ideas |
 | [network-database-declarations](framework-studio/network-database-declarations.md) | Explicit VPC/database placement and identity |
 | [performance](framework-studio/performance.md) | Measurement procedures and performance boundaries |
 | [permissions-analysis](framework-studio/permissions-analysis.md) | Permission-evidence reasoning and limits |

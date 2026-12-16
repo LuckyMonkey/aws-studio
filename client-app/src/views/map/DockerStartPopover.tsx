@@ -1,8 +1,11 @@
+import { iconSize } from "../../ui/iconSizes";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { useDockerStart, useDockerStatus } from "../../machine/docker";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
+import { wrapPopoverTab } from "../../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../../ui/Surface";
 
 /**
  * Shown only when turning on Local runtime cannot bring Docker up by itself: Docker is
@@ -86,17 +89,18 @@ export function DockerStartPopover({ id, anchor, problem: initialProblem, onClos
       role="dialog"
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
+      onKeyDown={wrapPopoverTab}
       // Keep React state in step with native dismissal before another keyboard activation.
       onBeforeToggle={(event) => { if (event.newState === "closed") onClose(); }}
       style={{ ...position, maxHeight: `calc(100dvh - ${position.bottom + 12}px)` }}
-      className="pointer-events-auto fixed top-auto right-auto z-30 m-0 box-border w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-map-rule bg-map-panel p-4 font-sans text-map-ink shadow-popover [--ink:var(--color-map-ink)] [--sheet:var(--color-map-panel)] [--wash:var(--color-map-row)] [--graphite:var(--color-map-muted)] [--rule-strong:var(--color-map-rule)]"
+      className={`${overlayRadiusClass} pointer-events-auto fixed top-auto right-auto z-30 m-0 box-border w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-map-rule bg-map-panel p-4 font-sans text-map-ink shadow-popover [--ink:var(--color-map-ink)] [--sheet:var(--color-map-panel)] [--wash:var(--color-map-row)] [--graphite:var(--color-map-muted)] [--rule-strong:var(--color-map-rule)]`}
     >
-      <header className="flex items-start justify-between gap-2">
-        <h2 id={titleId} className="m-0 pt-1 text-body leading-snug font-semibold">{title}</h2>
+      <div className="flex items-start justify-between gap-2">
+        <h2 id={titleId} className={`${popoverTitleClasses} pt-1 leading-snug`}>{title}</h2>
         <IconButton ref={close} type="button" variant="quiet" size="compact" aria-label="Close Docker help" onClick={onClose}>
-          <X size={15} aria-hidden />
+          <X size={iconSize.control} aria-hidden />
         </IconButton>
-      </header>
+      </div>
       <p id={descriptionId} className="mt-2 mb-0 text-label leading-relaxed text-map-text">
         Local runtime runs your app’s services, including the database, in Docker. As soon as Docker is running, Local runtime starts.
       </p>

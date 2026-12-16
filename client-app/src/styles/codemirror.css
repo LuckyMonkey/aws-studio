@@ -11,10 +11,11 @@
 :where([data-prisma-editor] input, [data-prisma-editor] button)[aria-invalid=true] { border-color: var(--refuse); }
 :where([data-prisma-editor] input[type=checkbox], [data-prisma-editor] input[type=radio]) { width: 16px; height: 16px; margin: 0; accent-color: var(--dev); flex: none; }
 [data-prisma-editor] {
-  --prisma-keyword: light-dark(#694394, #c29be2);
-  --prisma-type: light-dark(#155c70, #7bcbd1);
-  --prisma-string: light-dark(#795019, #dfb379);
-  --prisma-comment: light-dark(#526767, #95a99d);
+  /* Light syntax keeps the dark palette's families: violet keywords, teal types, warm strings, neutral comments. */
+  --prisma-keyword: light-dark(#703ba1, #c29be2);
+  --prisma-type: light-dark(#00697b, #7bcbd1);
+  --prisma-string: light-dark(#9d4616, #dfb379);
+  --prisma-comment: light-dark(#6a6f76, #95a99d);
 }
 [data-prisma-editor] .cm-editor { container-type: inline-size; }
 [data-access-presentation="quiet"] .cm-editor { font-size: var(--text-label); }
@@ -48,16 +49,28 @@
   background-image: linear-gradient(to bottom, var(--access-rail-1) 0 33.4%, var(--access-rail-2) 33.4% 66.7%, var(--access-rail-3) 66.7% 100%);
   background-repeat: no-repeat; background-size: 3px 100%; background-position: 0 0;
 }
+/* One centreline for every inline access control on a source line: the code's optical centre, half
+   its cap height above the baseline, which is also the middle of the line box. `vertical-align: middle`
+   centres a control on half the x-height, so each control is lifted by the difference, computed from
+   the line's own code font. A relative offset leaves every line box, and so every line height, as laid out. */
+@property --access-line-lift { syntax: "<length>"; inherits: true; initial-value: 0px; }
+[data-prisma-editor] .cm-line { --access-line-lift: calc((1ex - 1cap) / 2); }
+[data-prisma-editor] :is(.cm-access-scope-chip, .cm-access-pill, .cm-access-hint, .cm-access-matrix-open, .cm-inline-role-switch) {
+  vertical-align: middle; position: relative; top: var(--access-line-lift);
+}
 [data-prisma-editor] .cm-access-scope-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: min(380px, 55cqw); height: 18px; margin-inline-start: 12px;
-  padding: 0 8px 0 6px; vertical-align: -2px; box-sizing: border-box; border: 1px solid transparent; border-radius: 999px;
+  display: inline-flex; align-items: center; max-width: min(380px, 55cqw); height: 18px; margin-inline-start: 12px;
+  padding: 0 8px 0 6px; box-sizing: border-box; border: 1px solid transparent; border-radius: 999px;
   background: var(--wash); color: var(--graphite); font: 500 10.5px/1 var(--sans); white-space: nowrap; cursor: pointer; user-select: none;
 }
 [data-prisma-editor] .cm-access-scope-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
 [data-prisma-editor] .cm-access-scope-chip:hover { color: var(--ink); border-color: var(--rule-strong); }
 [data-prisma-editor] .cm-access-scope-chip:focus-visible { outline: 2px solid var(--dev); outline-offset: 1px; }
 [data-prisma-editor] .cm-access-scope-chip[data-exposed=false] { background: transparent; border: 1px dashed var(--rule-strong); }
-[data-prisma-editor] .cm-access-scope-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--access-dot); }
+/* Dots sit in the label's own line, centred on its x-height like a bullet. */
+[data-prisma-editor] .cm-access-scope-dot {
+  display: inline-block; width: 7px; height: 7px; margin-inline-end: 4px; vertical-align: middle; border-radius: 50%; background: var(--access-dot);
+}
 [data-prisma-editor] .cm-access-scope-dot[data-kind=identity] { --access-dot: var(--access-identity); }
 [data-prisma-editor] .cm-access-scope-dot[data-kind=role] { --access-dot: var(--access-role); }
 [data-prisma-editor] .cm-access-scope-dot[data-kind=path] { --access-dot: var(--access-path); }
@@ -144,7 +157,7 @@
 [data-prisma-editor] .cm-lintRange-active { background-color: light-dark(color-mix(in srgb, var(--caution) 18%, transparent), #ffdd9980); }
 /* Each valid directive gets one source-linked pill. */
 [data-prisma-editor] .cm-access-pill, [data-prisma-editor] .cm-access-hint {
-  display: inline-flex; align-items: center; gap: 4px; height: 17px; vertical-align: -1px; box-sizing: border-box;
+  display: inline-flex; align-items: center; gap: 4px; height: 17px; box-sizing: border-box;
   border-radius: 999px; font: 500 10.5px/1 var(--mono); font-style: normal; white-space: nowrap; cursor: pointer; user-select: none;
 }
 [data-prisma-editor] .cm-access-pill, [data-prisma-editor] .cm-access-matrix-open {
@@ -165,7 +178,7 @@
 [data-prisma-editor] .cm-access-pill[data-access-kind=state] { --access-tone: var(--access-state); }
 [data-prisma-editor] .cm-access-pill[data-access-kind=limit] { --access-tone: var(--access-limit); }
 [data-prisma-editor] .cm-access-matrix-open {
-  display: inline-flex; align-items: center; vertical-align: middle; gap: 5px;
+  display: inline-flex; align-items: center; gap: 5px;
   border-radius: 999px; font: 600 10.5px/1.55 var(--sans); cursor: pointer;
 }
 /* View as dims unreadable fields without appending another control per row. */
@@ -187,7 +200,7 @@
 [data-prisma-editor] .cm-access-hint:hover { color: var(--ink); border-color: var(--graphite); border-style: solid; }
 
 [data-prisma-editor] .cm-inline-role-switch {
-  display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; min-height: 18px;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 24px;
   margin-inline-start: 6px; padding: 0 3px; border: 0; border-radius: 4px;
   color: var(--graphite); background: transparent; font: 500 10.5px/1.5 var(--sans);
   white-space: nowrap; cursor: pointer; user-select: none;
@@ -207,8 +220,7 @@
 @media (pointer: coarse) {
   [data-prisma-editor] .cm-inline-role-switch { min-height: 28px; }
 }
-/* The inline matrix is the rendered form of its permission rows: it keeps their
-   role tint and rule, their font and line height, and stands where they stood. */
+/* The inline matrix keeps the role tint and source font where the permission directives stood. */
 [data-prisma-editor] .cm-inline-role-matrix {
   --matrix-tint: color-mix(in srgb, var(--access-role) 6%, var(--sheet));
   box-sizing: border-box; max-width: 100%; padding: 2px 18px 4px 8px;
@@ -216,15 +228,21 @@
   background: var(--matrix-tint); box-shadow: inset 2px 0 color-mix(in srgb, var(--access-role) 50%, transparent);
 }
 [data-prisma-editor] .cm-inline-role-matrix-panel { color: var(--ink); }
-[data-prisma-editor] .cm-inline-role-table { width: max-content; border-collapse: collapse; font: inherit; }
+[data-prisma-editor] .cm-inline-role-table {
+  table-layout: fixed; border-collapse: collapse; font: inherit; white-space: normal; overflow-wrap: anywhere;
+}
+@container (min-width: 48rem) {
+  [data-prisma-editor] .cm-inline-role-table { table-layout: auto; }
+}
 [data-prisma-editor] .cm-inline-role-table :is(th, td) { height: 1.8em; padding: 0; vertical-align: middle; font-weight: 400; }
 [data-prisma-editor] .cm-inline-role-table th[scope=row] {
-  position: sticky; left: 0; z-index: 1; padding-inline-end: 2.5ch; text-align: left; white-space: nowrap;
-  background: var(--matrix-tint); color: var(--access-role);
+  padding-inline-end: 0.5ch; text-align: left; color: var(--access-role);
 }
 [data-prisma-editor] .cm-inline-role-table th[scope=row][data-item=action] { color: var(--ink); font-weight: 600; }
-[data-prisma-editor] .cm-inline-role-table thead th { padding-inline: 0.75ch; text-align: center; vertical-align: bottom; }
-[data-prisma-editor] .cm-inline-role-table thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--matrix-tint); }
+[data-prisma-editor] .cm-inline-role-table thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--matrix-tint);
+  padding-inline: 2px; text-align: center; vertical-align: bottom;
+}
 [data-prisma-editor] .cm-inline-role-table thead .cm-inline-role-link {
   color: var(--graphite); font-size: 0.875em; letter-spacing: 0.02em;
 }
@@ -235,23 +253,26 @@
   background: color-mix(in srgb, var(--access-role) 11%, var(--sheet));
 }
 [data-prisma-editor] .cm-inline-role-link {
+  min-width: 24px; min-height: 24px; max-width: 100%; vertical-align: middle; overflow-wrap: anywhere;
   padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
   text-decoration: none; text-underline-offset: 3px;
 }
 [data-prisma-editor] .cm-inline-role-link:hover { text-decoration: underline dotted; }
 [data-prisma-editor] .cm-inline-role-link:focus-visible { outline: 2px solid var(--dev); outline-offset: 1px; border-radius: 2px; }
 [data-prisma-editor] .cm-inline-role-cell {
-  display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 3ch; height: 1.5em;
+  display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: max(3ch, 24px);
+  min-height: 24px; vertical-align: middle;
   padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink); font: inherit; cursor: pointer;
 }
 [data-prisma-editor] .cm-inline-role-cell:hover { background: color-mix(in srgb, var(--access-role) 18%, transparent); }
 [data-prisma-editor] .cm-inline-role-cell:focus-visible { outline: 2px solid var(--dev); outline-offset: -1px; }
 [data-prisma-editor] .cm-inline-role-cell[aria-disabled=true] { cursor: default; }
-[data-prisma-editor] .cm-inline-role-cell [data-mark=own] { color: var(--access-role); }
+[data-prisma-editor] .cm-inline-role-cell [data-mark=own]:not([data-change]) { color: var(--access-role); }
 [data-prisma-editor] .cm-inline-role-note { margin: 0; font: 400 10.5px/1.8 var(--sans); color: var(--graphite); }
 [data-prisma-editor] .cm-inline-role-note[role=alert] { color: var(--refuse); }
 @media (pointer: coarse) {
   [data-prisma-editor] .cm-inline-role-table :is(th, td) { height: 32px; }
+  [data-prisma-editor] .cm-inline-role-link { min-height: 28px; }
   [data-prisma-editor] .cm-inline-role-cell { min-width: 32px; height: 28px; }
 }
 

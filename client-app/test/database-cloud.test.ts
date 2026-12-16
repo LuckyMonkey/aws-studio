@@ -2,6 +2,7 @@ import { testProjectModule, testProjectRoot } from "../../scripts/test-project";
 import { studioProjectScratch } from "./support/source-fixture";
 import assert from "./support/assert";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { afterEach, before, test } from "node:test";
 import { createControlStack, hasMigrations, hasOperationPreview } from "@prisma/orm-framework/components/control";
@@ -31,7 +32,10 @@ let defaultControlClientFixtures: typeof import("@prisma/orm-toolchain/cli/contr
 before(async () => { ({ createFixtureControlClient, defaultControlClientFixtures } = await import("@prisma/orm-toolchain/cli/control-api/testing")); });
 const fixtures: string[] = [];
 afterEach(() => { for (const root of fixtures.splice(0)) rmSync(root, { force: true, recursive: true }); });
+const appId = "0f9c2d1e-7b3a-4c5d-9e8f-1a2b3c4d5e6f";
 const identity: DatabaseCloudIdentity = { deployment: "production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/production-db-migrate:7" };
+const tasksStackId = `arn:aws:cloudformation:${identity.region}:${identity.account}:stack/production-EcsTasksStack/fixture`;
+const tasksTags = Object.entries({ "framework:owner": "matts-aws-framework", "framework:deployment": "production", "framework:mode": "prod", "framework:app-id": appId, "framework:stage": "prod" }).map(([Key, Value]) => ({ Key, Value }));
 function fixture() {
   const root = studioProjectScratch("cloud-db-test-"); fixtures.push(root);
   mkdirSync(path.join(root, "packages/database"), { recursive: true });
@@ -41,10 +45,27 @@ function fixture() {
   cpSync(path.join(repo, "packages/database/scripts"), path.join(root, "packages/database/scripts"), { recursive: true });
   writeFileSync(path.join(root, "package.json"), "{}"); writeFileSync(path.join(root, "package-lock.json"), "{}"); writeFileSync(path.join(root, "packages/database/package.json"), "{}");
   writeFileSync(path.join(root, "packages/database/prisma.config.ts"), `import { definePrismaConfig } from "@prisma/cli-engine"; import { defineConfig } from "@prisma/orm-postgres/config"; export default definePrismaConfig({ orm: defineConfig({ contract: "prisma/contract.prisma", output: "src/generated", migrations: {dir: "prisma/migrations"} }) });`);
-  writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: { "framework:app": "fixture", "framework:appId": "0f9c2d1e-7b3a-4c5d-9e8f-1a2b3c4d5e6f", "framework:targets": { prod: { account: identity.account, region: identity.region, inputs: "cdk-app/.env.prod", deployAs: "production" } } } }));
+  writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: { "framework:app": "fixture", "framework:appId": appId, "framework:targets": { prod: { account: identity.account, region: identity.region, inputs: "cdk-app/.env.prod", deployAs: "production" } } } }));
   return root;
 }
 function request(root: string, mode: "review" | "apply" = "review"): DatabaseCloudRequest { return { version: 1, requestId: "12345678-1234-1234-1234-123456789012", mode, identity, inputsDigest: databaseInputsDigest(root) }; }
+function writerRequest(root: string, mode: "review" | "apply" = "review"): DatabaseCloudRequest {
+  return { ...request(root, mode), identity: { ...identity, writer: { resourceId: "db-FIXTURE", host: "private-host", port: 5432, databaseName: "db" } } };
+}
+
+const reviewedWriterUrl = "postgresql://private-user:never-output@private-host/db?sslmode=verify-full";
+function writerFixture(testContext: import("node:test").TestContext): void {
+  const keys = { PRIMARY_DATABASE_RESOURCE_ID: "db-FIXTURE", PRIMARY_DATABASE_AUTH: "iam", DATABASE_REVIEW_WRITER_IDENTITY: "1" };
+  const original = Object.fromEntries(Object.keys(keys).map(key => [key, process.env[key]]));
+  Object.assign(process.env, keys);
+  testContext.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
 function reviewValue(root: string): DatabaseCloudReview {
   const value = { version: 1 as const, identity, inputsDigest: databaseInputsDigest(root), markerHash: "a".repeat(64), markerIdentity: digest([]), ledgerIdentity: digest([]), storageHash: "b".repeat(64), helpers: [], migrations: [] };
   return { ...value, digest: digest(value) };
@@ -122,11 +143,12 @@ test("runner verifies history and physical origin under transaction lock before 
   assert.ok(statements.every(sql => !/^(CREATE|ALTER|INSERT|UPDATE|DELETE)/.test(sql)));
 });
 
-test("task inspection uses read-only connections and never calls a writer; changed image refuses", async () => {
+test("task inspection uses read-only connections and never calls a writer; changed image refuses", async (context) => {
+  writerFixture(context);
   const root = fixture(); const metadata = JSON.parse(readFileSync(path.join(root, "packages/database/prisma/migrations/app/20260916T1757_add_projects/migration.json"), "utf8"));
   const marker = { ...defaultControlClientFixtures().readMarker!, storageHash: metadata.from };
   const clients: ReturnType<typeof createFixtureControlClient>[] = [];
-  const result = await executeReviewedDatabaseTask(root, JSON.stringify(request(root)), "postgresql://private-user:never-output@private-host/db?sslmode=verify-full", {
+  const result = await executeReviewedDatabaseTask(root, JSON.stringify(writerRequest(root)), reviewedWriterUrl, {
     async verifyIdentity() {},
     createClient(options) { assert.match(String(options.connection), /default_transaction_read_only/); const client = createFixtureControlClient({ readMarker: marker, readAllMarkers: new Map([["app", marker]]) }); clients.push(client); return client; },
     async plan(options) { assert.match(String(options.config.db?.connection), /default_transaction_read_only/); return ok({ migrations: [], from: metadata.from, to: metadata.from, summary: "fixture" } as never); },
@@ -134,12 +156,13 @@ test("task inspection uses read-only connections and never calls a writer; chang
   assert.equal(result.status, "reviewed"); assert.equal(clients.length, 1);
   assert.ok(clients.every(client => client.calls.every(call => !["migrate", "dbInit", "dbUpdate", "sign"].includes(call.operation))));
   assert.ok(!JSON.stringify(result).includes("never-output"));
-  const old = request(root); writeFileSync(path.join(root, "package-lock.json"), "{\"changed\":true}");
-  const refused = await executeReviewedDatabaseTask(root, JSON.stringify(old), "postgresql://never-connected/db", { async verifyIdentity() {} });
+  const old = writerRequest(root); writeFileSync(path.join(root, "package-lock.json"), "{\"changed\":true}");
+  const refused = await executeReviewedDatabaseTask(root, JSON.stringify(old), reviewedWriterUrl, { async verifyIdentity() {} });
   assert.deepEqual([refused.status, refused.code], ["refused", "DATABASE_TASK_SOURCE_STALE"]);
 });
 
-test("first production database gets separately reviewed initialization; populated or changed empty storage refuses", async () => {
+test("first production database gets separately reviewed initialization; populated or changed empty storage refuses", async (context) => {
+  writerFixture(context);
   const root = fixture(); const compiled = await compileDatabaseSource(root, readFileSync(path.join(root, "packages/database/prisma/contract.prisma"), "utf8"));
   const operation = JSON.parse(readFileSync(path.join(root, "packages/database/prisma/migrations/app/20260916T1757_add_projects/ops.json"), "utf8"))[0];
   const family = compiled.config.family.create(createControlStack(compiled.config)); assert.ok(hasOperationPreview(family));
@@ -163,13 +186,13 @@ test("first production database gets separately reviewed initialization; populat
       const writer = createFixtureControlClient(); return Object.assign(writer, { async dbInit() { writerCalls++; return ok({ ...initialization, mode: "apply" as const }); } });
     },
   };
-  const reviewed = await executeReviewedDatabaseTask(root, JSON.stringify(request(root)), "postgresql://private-user:never-output@private/db", dependencies);
+  const reviewed = await executeReviewedDatabaseTask(root, JSON.stringify(writerRequest(root)), reviewedWriterUrl, dependencies);
   assert.equal(reviewed.status, "reviewed"); assert.equal(reviewed.review?.kind, "initialize"); assert.equal(writerCalls, 0);
   assert.ok(reviewed.review?.initialization?.sql.length); assert.ok(reviewed.review?.initialization?.controlSql?.some(statement => /prisma_contract/.test(statement.sql)));
-  const applying = { ...request(root, "apply"), expectedDigest: reviewed.review!.digest };
-  empty = false; const refused = await executeReviewedDatabaseTask(root, JSON.stringify(applying), "postgresql://private/db", dependencies);
+  const applying = { ...writerRequest(root, "apply"), expectedDigest: reviewed.review!.digest };
+  empty = false; const refused = await executeReviewedDatabaseTask(root, JSON.stringify(applying), reviewedWriterUrl, dependencies);
   assert.deepEqual([refused.status, refused.code], ["refused", "DATABASE_INITIALIZATION_REQUIRES_EMPTY"]); assert.equal(writerCalls, 0);
-  empty = true; const applied = await executeReviewedDatabaseTask(root, JSON.stringify(applying), "postgresql://private/db", dependencies);
+  empty = true; const applied = await executeReviewedDatabaseTask(root, JSON.stringify(applying), reviewedWriterUrl, dependencies);
   assert.equal(applied.status, "applied"); assert.equal(writerCalls, 1);
 
   // A late populated object must be rejected on the writer connection after
@@ -192,26 +215,30 @@ test("first production database gets separately reviewed initialization; populat
 });
 
 function cloudHarness(profile = "dev") {
-  const root = fixture(); const commands: string[][] = []; let protocol = "1", account = identity.account, revision = identity.taskDefinitionArn, logGroup = "private-migration", mode: "ok" | "incomplete" | "refused" | "unchanged" | "initialize" = "ok", lastRequest: DatabaseCloudRequest;
+  const root = fixture(); const commands: string[][] = []; let protocol = "1", writerCapability = "1", resourceId = "db-PRIMARY", inventoryId: string | undefined, account = identity.account, revision = identity.taskDefinitionArn, logGroup = "private-migration", mode: "ok" | "incomplete" | "refused" | "unchanged" | "initialize" = "ok", lastRequest: DatabaseCloudRequest;
   const launch = { region: identity.region, cluster: `arn:aws:ecs:${identity.region}:${identity.account}:cluster/production`, taskDefinitionFamily: "production-db-migrate", containerName: "Main", launchType: "FARGATE", platformVersion: "LATEST", subnets: ["subnet-private"], securityGroups: ["sg-db-task"], assignPublicIp: false };
   const run: Runner = async spec => {
     const args = [...spec.args]; commands.push(args); assert.equal(args[args.indexOf("--profile") + 1], profile); assert.equal(args[args.indexOf("--region") + 1], identity.region);
     let value: unknown;
     if (args[0] === "sts") value = { Account: account };
-    else if (args[0] === "cloudformation" && args[1] === "describe-stacks") value = { Stacks: [{ StackStatus: "UPDATE_COMPLETE", Outputs: [{ Description: "framework:deployment:v1", OutputValue: JSON.stringify({ version: 1, ...identity, mode: "prod" }) }, { Description: "framework:task-launch:v1:db-migrate", OutputValue: JSON.stringify({ version: 1, kind: "task", transport: "aws", target: "db-migrate", launch }) }] }] };
+    else if (args[0] === "cloudformation" && args[1] === "describe-stacks") value = { Stacks: [{ StackId: tasksStackId, Tags: tasksTags, StackStatus: "UPDATE_COMPLETE", Outputs: [{ Description: "framework:deployment:v1", OutputValue: JSON.stringify({ version: 1, ...identity, mode: "prod" }) }, { Description: "framework:task-launch:v1:db-migrate", OutputValue: JSON.stringify({ version: 1, kind: "task", transport: "aws", target: "db-migrate", launch }) }] }] };
     else if (args[1] === "list-stack-resources") value = { StackResourceSummaries: [{ ResourceType: "AWS::ECS::TaskDefinition", PhysicalResourceId: revision }] };
-    else if (args[1] === "describe-task-definition") { assert.equal(args[args.indexOf("--task-definition") + 1], revision); value = { taskDefinition: { taskDefinitionArn: revision, containerDefinitions: [{ name: "Main", environment: [{ name: "DATABASE_REVIEW_PROTOCOL", value: protocol }], logConfiguration: { logDriver: "awslogs", options: { "awslogs-group": logGroup, "awslogs-stream-prefix": "task" } } }] } }; }
+    else if (args[1] === "describe-task-definition") { assert.equal(args[args.indexOf("--task-definition") + 1], revision); value = { taskDefinition: { taskDefinitionArn: revision, containerDefinitions: [{ name: "Main", image: "fixture/migration:reviewed", environment: [{ name: "DATABASE_REVIEW_PROTOCOL", value: protocol }, { name: "DATABASE_REVIEW_WRITER_IDENTITY", value: writerCapability }, { name: "PRIMARY_DATABASE_RESOURCE_ID", value: resourceId }, { name: "PRIMARY_DATABASE_AUTH", value: "iam" }, { name: "PRIMARY_DATABASE_URL", value: "postgresql://app_user@primary.example:5432/app_db" }], logConfiguration: { logDriver: "awslogs", options: { "awslogs-group": logGroup, "awslogs-stream-prefix": "task" } } }] } }; }
+    else if (args[1] === "describe-db-instances") {
+      assert.ok(args.includes(`Name=dbi-resource-id,Values=${resourceId}`));
+      value = { DBInstances: [{ DbiResourceId: inventoryId ?? resourceId, DBInstanceArn: `arn:aws:rds:${identity.region}:${identity.account}:db:primary`, Engine: "postgres", PubliclyAccessible: false, IAMDatabaseAuthenticationEnabled: true, DBName: "app_db", Endpoint: { Address: "primary.example", Port: 5432 } }] };
+    }
     else if (args[1] === "run-task") { const overrides = JSON.parse(args[args.indexOf("--overrides") + 1]!); lastRequest = JSON.parse(overrides.containerOverrides[0].environment[0].value); assert.equal(args[args.indexOf("--task-definition") + 1], revision); assert.ok(new DatabaseOperationStore(root).list().some(record => record.requestId === lastRequest.requestId)); value = { tasks: [{ taskArn: `arn:aws:ecs:${identity.region}:${identity.account}:task/production/123abc` }] }; }
     else if (args[1] === "describe-tasks") value = { tasks: [{ taskDefinitionArn: revision, lastStatus: "STOPPED", containers: [{ name: "Main", exitCode: mode === "refused" ? 1 : 0 }] }] };
     else if (args[0] === "logs") {
-      const review = { ...reviewValue(root), identity: { ...identity, taskDefinitionArn: revision }, ...(mode === "initialize" ? { kind: "initialize" as const, initialization: { operations: [], operationsDigest: digest([]), statements: [], sql: [], controlSql: [{ sql: "CREATE SCHEMA prisma_contract" }] } } : {}) }; const { digest: _digest, ...body } = review; review.digest = digest(body);
+      const review = { ...reviewValue(root), identity: lastRequest!.identity, ...(mode === "initialize" ? { kind: "initialize" as const, initialization: { operations: [], operationsDigest: digest([]), statements: [], sql: [], controlSql: [{ sql: "CREATE SCHEMA prisma_contract" }] } } : {}) }; const { digest: _digest, ...body } = review; review.digest = digest(body);
       const envelope: DatabaseCloudEnvelope = { version: 1, requestId: lastRequest!.requestId, status: mode === "refused" ? "refused" : lastRequest!.mode === "review" ? "reviewed" : mode === "unchanged" ? "unchanged" : "applied", ...(lastRequest!.mode === "review" ? { review } : { applied: ["reviewed-migration"] }), ...(mode === "refused" ? { code: "DATABASE_PHYSICAL_DRIFT" } : {}) };
       value = { events: mode === "incomplete" ? [] : encodeDatabaseEnvelope(envelope).map(message => ({ message })) };
     } else throw new Error(`Unexpected fake command ${args.slice(0, 2)}`);
     return { code: 0, stdout: JSON.stringify(value), stderr: "" };
   };
   const service = new DatabaseCloudService(root, run, { ...process.env, FRAMEWORK_POLL_MS: "1", FRAMEWORK_AWS_CLI: undefined });
-  return { root, service, commands, setProtocol(value: string) { protocol = value; }, setAccount(value: string) { account = value; }, setRevision(value: string) { revision = value; }, setMode(value: typeof mode) { mode = value; }, setPublicIp(value: boolean) { launch.assignPublicIp = value; }, setLogGroup(value: string) { logGroup = value; } };
+  return { root, service, commands, setProtocol(value: string) { protocol = value; }, setWriterCapability(value: string) { writerCapability = value; }, setWriterId(value: string) { resourceId = value; }, setInventoryId(value: string | undefined) { inventoryId = value; }, setAccount(value: string) { account = value; }, setRevision(value: string) { revision = value; }, setMode(value: typeof mode) { mode = value; }, setPublicIp(value: boolean) { launch.assignPublicIp = value; }, setLogGroup(value: string) { logGroup = value; } };
 }
 
 test("production preflight pins stack-owned revision and refuses old protocol/account without launch", async () => {
@@ -219,7 +246,10 @@ test("production preflight pins stack-owned revision and refuses old protocol/ac
   const destination = await harness.service.prepare("production", profile); assert.equal(destination.profile, profile); assert.equal(destination.identity.taskDefinitionArn, identity.taskDefinitionArn); assert.match(destination.effects.join(" "), /billed Fargate/);
   assert.ok(!harness.commands.some(args => args[1] === "run-task"));
   await assert.rejects(harness.service.review("production", profile, "Inspect production", "unknown"), /expired or changed/);
+  assert.deepEqual(destination.identity.writer, { resourceId: "db-PRIMARY", host: "primary.example", port: 5432, databaseName: "app_db" });
   harness.setProtocol("0"); await assert.rejects(harness.service.prepare("production", profile), /predates/);
+  harness.setProtocol("1"); harness.setWriterCapability("0");
+  await assert.rejects(harness.service.prepare("production", profile), /lacks a reviewed RDS writer identity/);
   harness.setAccount("999999999999"); await assert.rejects(harness.service.prepare("production", profile), /profile account differs/);
   assert.ok(!harness.commands.some(args => args[1] === "run-task"));
 });
@@ -271,4 +301,101 @@ test("preparation displays actual public-IP placement and network/log changes in
   harness.setLogGroup("different-logs");
   await assert.rejects(harness.service.apply(approval.id, "Apply production"), /launch\/network\/log descriptor changed/);
   assert.equal(harness.commands.filter(args => args[1] === "run-task").length, 1);
+});
+
+
+test("cloud review refuses a replaced writer even when the task and endpoint match", async () => {
+  const harness = cloudHarness();
+  harness.setInventoryId("db-REPLACEMENT");
+  await assert.rejects(harness.service.prepare("production", "dev"), /immutable resource ID/);
+  assert.ok(!harness.commands.some(args => args[1] === "run-task"));
+  harness.setInventoryId(undefined);
+  const destination = await harness.service.prepare("production", "dev");
+  const approval = await harness.service.review("production", "dev", "Inspect production", destination.id);
+  harness.setWriterId("db-REPLACEMENT");
+  await assert.rejects(harness.service.apply(approval.id, "Apply production"), /reviewed RDS writer must also match/);
+  assert.equal(harness.commands.filter(args => args[1] === "run-task").length, 1);
+});
+
+test("CLI plans, applies once, and inspects the exact submitted task using the shared protocol", () => {
+  const root = fixture();
+  const mock = path.join(root, "aws-migration-fixture.cjs");
+  const launches = path.join(root, "launches.jsonl");
+  const plan = path.join(root, "reviewed-plan.json");
+  const uncertainPlan = path.join(root, "uncertain-plan.json");
+  const logFile = path.join(root, "last-request.json");
+  const cli = path.resolve(__dirname, "../../packages/aws-studio/cli/aws-studio.cjs");
+  cpSync(path.join(repo, ".nvmrc"), path.join(root, ".nvmrc"));
+  const { packageManager } = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8"));
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({ packageManager }));
+  writeFileSync(mock, `
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const hash = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+const identity = ${JSON.stringify(identity)};
+const taskArn = 'arn:aws:ecs:' + identity.region + ':' + identity.account + ':task/production/123abc';
+const argv = process.argv.slice(2);
+const action = argv[1];
+const id = process.env.FIXTURE_WRITER_ID;
+const launch = { region: identity.region, cluster: 'arn:aws:ecs:' + identity.region + ':' + identity.account + ':cluster/production', taskDefinitionFamily: 'production-db-migrate', containerName: 'Main', launchType: 'FARGATE', platformVersion: 'LATEST', subnets: ['subnet-private'], securityGroups: ['sg-db-task'], assignPublicIp: false };
+const output = (Description, value) => ({ Description, OutputValue: JSON.stringify(value) });
+const env = (name, value) => ({name, value});
+let result;
+switch (action) {
+  case 'get-caller-identity': result = { Account: identity.account }; break;
+  case 'describe-stacks': result = { Stacks: [{ StackId: ${JSON.stringify(tasksStackId)}, Tags: ${JSON.stringify(tasksTags)}, StackStatus: 'UPDATE_COMPLETE', Outputs: [output('framework:deployment:v1', { version: 1, ...identity, mode: 'prod' }), output('framework:task-launch:v1:db-migrate', { version: 1, kind: 'task', transport: 'aws', target: 'db-migrate', launch })] }] }; break;
+  case 'list-stack-resources': result = { StackResourceSummaries: [{ ResourceType: 'AWS::ECS::TaskDefinition', PhysicalResourceId: identity.taskDefinitionArn }] }; break;
+  case 'describe-task-definition': result = { taskDefinition: { taskDefinitionArn: identity.taskDefinitionArn, containerDefinitions: [{ name: 'Main', image: 'fixture/migration:reviewed', environment: [env('DATABASE_REVIEW_PROTOCOL','1'), env('DATABASE_REVIEW_WRITER_IDENTITY','1'), env('PRIMARY_DATABASE_RESOURCE_ID', id), env('PRIMARY_DATABASE_AUTH','iam'), env('PRIMARY_DATABASE_URL','postgresql://app_user@primary.example:5432/app_db')], logConfiguration: { logDriver: 'awslogs', options: { 'awslogs-group': 'private-migration', 'awslogs-stream-prefix': 'task' } } }] } }; break;
+  case 'describe-db-instances': result = { DBInstances: [{ DbiResourceId: id, DBInstanceArn: 'arn:aws:rds:' + identity.region + ':' + identity.account + ':db:primary', Engine: 'postgres', PubliclyAccessible: false, IAMDatabaseAuthenticationEnabled: true, DBName: 'app_db', Endpoint: { Address: 'primary.example', Port: 5432 } }] }; break;
+  case 'run-task': {
+    const request = JSON.parse(JSON.parse(argv[argv.indexOf('--overrides')+1]).containerOverrides[0].environment[0].value);
+    if (argv[argv.indexOf('--task-definition')+1] !== identity.taskDefinitionArn) throw Error('Task revision is not pinned');
+    fs.writeFileSync(${JSON.stringify(logFile)}, JSON.stringify(request));
+    fs.appendFileSync(${JSON.stringify(launches)}, JSON.stringify(request) + '\\n');
+    result = process.env.FIXTURE_LOSE_ACK === 'yes' ? {} : { tasks: [{ taskArn }] };
+    break;
+  }
+  case 'list-tasks': {
+    const request = JSON.parse(fs.readFileSync(${JSON.stringify(logFile)}, 'utf8'));
+    result = { taskArns: argv[argv.indexOf('--started-by')+1] === request.requestId ? [taskArn] : [] };
+    break;
+  }
+  case 'describe-tasks': result = { tasks: [{ taskDefinitionArn: identity.taskDefinitionArn, lastStatus: 'STOPPED', containers: [{ name: 'Main', exitCode: 0 }] }] }; break;
+  case 'get-log-events': {
+    const request = JSON.parse(fs.readFileSync(${JSON.stringify(logFile)}, 'utf8'));
+    const review = { version: 1, kind: 'migrate', identity: request.identity, inputsDigest: request.inputsDigest, markerHash: 'a'.repeat(64), markerIdentity: hash([]), ledgerIdentity: hash([]), storageHash: 'b'.repeat(64), helpers: [], migrations: [] };
+    const envelope = { version: 1, requestId: request.requestId, status: request.mode === 'review' ? 'reviewed' : 'unchanged', ...(request.mode === 'review' ? { review: { ...review, digest: hash(review) } } : {}) };
+    const json = JSON.stringify(envelope);
+    result = { events: [{ message: 'AWS_STUDIO_DATABASE_V1:' + JSON.stringify({ requestId: request.requestId, hash: hash(json), index: 0, total: 1, data: Buffer.from(json).toString('base64') }) }] };
+    break;
+  }
+  default: throw Error('Unexpected fake AWS operation');
+}
+console.log(JSON.stringify(result));
+`);
+  const run = (args: string[], writer = "db-PRIMARY", loseAck = false, command = "db:migrate:cloud") => spawnSync(process.execPath, [cli, command, ...args], { cwd: root, env: { ...process.env, FRAMEWORK_REPOSITORY_ROOT: root, FRAMEWORK_AWS_CLI: mock, FRAMEWORK_POLL_MS: "1", FIXTURE_WRITER_ID: writer, FIXTURE_LOSE_ACK: loseAck ? "yes" : "no" }, encoding: "utf8", timeout: 10_000 });
+  assert.match(run(["db-migrate"], "db-PRIMARY", false, "task:cloud").stderr, /require the reviewed/);
+  const inspect = run(["plan", "--deployment", "production", "--out", plan, "--confirm", "Inspect production"]);
+  assert.equal(inspect.status, 0, inspect.stderr);
+  const save = JSON.parse(readFileSync(plan, "utf8"));
+  assert.equal(save.review.identity.writer.resourceId, "db-PRIMARY");
+  const applying = ["apply", "--plan", plan, "--confirm", "Apply production"];
+  const stale = run(applying, "db-REPLACEMENT");
+  assert.equal(stale.status, 1); assert.match(stale.stderr, /RDS writer changed after review/);
+  const applied = run(applying);
+  assert.equal(applied.status, 0, applied.stderr); assert.equal(JSON.parse(applied.stdout).status, "unchanged");
+  assert.match(run(applying).stderr, /already submitted/);
+  const status = run(["status", "--plan", plan]);
+  assert.equal(status.status, 0, status.stderr); assert.equal(JSON.parse(status.stdout).requestId, save.applyRequestId);
+  const requests = readFileSync(launches, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(requests.map(item => item.mode), ["review", "apply"]);
+  assert.equal(requests[1].expectedDigest, save.review.digest);
+  assert.equal(run(["plan", "--deployment", "production", "--out", uncertainPlan, "--confirm", "Inspect production"]).status, 0);
+  const uncertainApply = run(["apply", "--plan", uncertainPlan, "--confirm", "Apply production"], "db-PRIMARY", true);
+  assert.equal(uncertainApply.status, 1);
+  assert.match(uncertainApply.stderr, /is unconfirmed/);
+  const reconciled = run(["status", "--plan", uncertainPlan]);
+  assert.equal(reconciled.status, 0, reconciled.stderr);
+  assert.equal(JSON.parse(reconciled.stdout).status, "unchanged");
+  assert.equal(readFileSync(launches, "utf8").trim().split("\n").length, 4);
 });

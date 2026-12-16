@@ -114,9 +114,9 @@ export function satisfies(value: unknown, condition: RowFilterValue, stored: (sy
 
 export type RowRule =
   /** A to-one relation to the user model; `fields` are this row's foreign key. */
-  | { readonly kind: "owner"; readonly relation: string; readonly fields: readonly string[] }
+  | { readonly kind: "owner"; readonly relation: string; readonly fields: readonly string[]; readonly direct?: true }
   /** A scalar that equals the user model's unique field of the same name. */
-  | { readonly kind: "owner"; readonly field: string }
+  | { readonly kind: "owner"; readonly field: string; readonly direct?: never }
   /**
    * `members` or `via` across `relation` to `model`. `on` joins this row's
    * fields (`local`) to the related row's (`target`), position by position.

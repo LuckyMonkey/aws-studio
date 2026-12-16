@@ -1,3 +1,4 @@
+import { iconSize } from "../../ui/iconSizes";
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -5,6 +6,8 @@ import { openActivity } from "../../activity";
 import type { useLocalRuntime } from "../../deploy/local-runtime";
 import { Button, buttonClasses } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
+import { wrapPopoverTab } from "../../ui/Popover";
+import { overlayRadiusClass, popoverTitleClasses } from "../../ui/Surface";
 
 export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRestart }: {
   readonly id: string; readonly anchor: RefObject<HTMLElement | null>;
@@ -40,13 +43,14 @@ export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRe
   const restartable = runtime.active && !conflict && !local?.recovery && (local?.readiness?.remedy === "restart" || Boolean(local?.restartNeeded.length));
   const activeContainers = local?.activeContainerCount ?? local?.services.filter(service => ["running", "restarting", "paused", "removing"].includes(service.state)).length ?? 0;
   return <div ref={panel} id={id} data-ui="local-runtime-help" popover="auto" role="dialog" aria-labelledby={titleId}
+    onKeyDown={wrapPopoverTab}
     onBeforeToggle={event => { if (event.newState === "closed") onClose(); }}
     style={{ ...position, maxHeight: `calc(100dvh - ${position.bottom + 12}px)` }}
-    className="pointer-events-auto fixed top-auto right-auto z-30 m-0 box-border w-[360px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-map-rule bg-map-panel p-4 font-sans text-map-ink shadow-popover [--ink:var(--color-map-ink)] [--sheet:var(--color-map-panel)] [--wash:var(--color-map-row)] [--graphite:var(--color-map-muted)] [--rule-strong:var(--color-map-rule)]">
-    <header className="flex items-start justify-between gap-2">
-      <h2 id={titleId} className="m-0 pt-1 text-body leading-snug font-semibold">Local runtime</h2>
-      <IconButton ref={close} variant="quiet" size="compact" aria-label="Close runtime details" onClick={onClose}><X size={15} aria-hidden /></IconButton>
-    </header>
+    className={`${overlayRadiusClass} pointer-events-auto fixed top-auto right-auto z-30 m-0 box-border w-[360px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain border border-map-rule bg-map-panel p-4 font-sans text-map-ink shadow-popover [--ink:var(--color-map-ink)] [--sheet:var(--color-map-panel)] [--wash:var(--color-map-row)] [--graphite:var(--color-map-muted)] [--rule-strong:var(--color-map-rule)]`}>
+    <div className="flex items-start justify-between gap-2">
+      <h2 id={titleId} className={`${popoverTitleClasses} pt-1 leading-snug`}>Local runtime</h2>
+      <IconButton ref={close} variant="quiet" size="compact" aria-label="Close runtime details" onClick={onClose}><X size={iconSize.control} aria-hidden /></IconButton>
+    </div>
     <p role={error || runtime.error || runtime.problem || conflict || local?.recovery?.state === "failed" ? "alert" : undefined} className="mt-2 mb-0 text-label leading-relaxed text-map-text wrap-anywhere">{reason}</p>
     {runtime.active ? <p className="mt-2 mb-0 text-caption leading-relaxed text-map-muted wrap-anywhere">
       {binding ? `${binding.deployment} · profile ${binding.profile} · ${binding.account ?? "account unknown"} · ${binding.region ?? "region unknown"}` : "Deployment metadata is unavailable. Local runtime remains attached to this checkout."}

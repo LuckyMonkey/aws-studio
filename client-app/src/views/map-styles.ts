@@ -1,11 +1,18 @@
 import type { Mode } from "../../shared/model";
 import { deploymentBadgeCss } from "../deployment";
 import { cx } from "../ui/classes";
+import { overlayRadiusClass } from "../ui/Surface";
 import type { CSSProperties } from "react";
 
 /** Matching circular actions in the map's bottom-right dock. */
 export const mapFloatingButtonClasses =
   "flex size-10 cursor-pointer items-center justify-center rounded-full border border-map-edge bg-transparent bg-[linear-gradient(145deg,var(--map-float-from),var(--map-float-to))] p-0 text-map-text shadow-map-float backdrop-blur-[12px] transition-[border-color,color] duration-150 hover:border-map-edge-strong hover:bg-[linear-gradient(145deg,var(--map-float-hover-from),var(--map-float-hover-to))] hover:text-map-title aria-expanded:border-map-edge-strong aria-expanded:bg-[linear-gradient(145deg,var(--map-float-hover-from),var(--map-float-hover-to))] aria-expanded:text-map-title focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-map-focus";
+
+export const mapDockPopoverClasses = cx(
+  overlayRadiusClass,
+  "absolute right-0 bottom-[52px] max-h-[calc(100dvh-180px)] w-[min(320px,calc(100vw-48px))] overflow-y-auto overscroll-contain border border-map-rule bg-map-panel p-4 text-map-ink shadow-popover",
+  "vp-900:fixed vp-900:right-(--workspace-gutter) vp-900:bottom-[calc(var(--activity-drawer-visible,0px)+var(--activity-bar-height,40px)+68px)] vp-900:z-30 vp-900:max-h-[calc(100dvh-var(--activity-drawer-visible,0px)-var(--activity-bar-height,40px)-84px)] vp-900:w-[min(360px,calc(100vw-32px))]",
+);
 
 /** DOM chrome over the canvas, in the map's theme. Geometry is supplied by the caller. */
 export function mapTooltipClasses(portal = false) {
@@ -17,7 +24,7 @@ export function mapTooltipClasses(portal = false) {
 
 /** A background-connection filter pill on the canvas; pressed means shown. */
 export const mapFilterChipClasses =
-  "group pointer-events-auto inline-flex min-h-(--control-height-sm) cursor-pointer items-center gap-[7px] rounded-full border border-dashed border-map-edge bg-map-surface/90 px-[10px] py-[3px] font-sans text-caption leading-[1.3] font-medium whitespace-nowrap text-map-muted aria-pressed:border-solid aria-pressed:border-map-edge-strong aria-pressed:text-map-ink aria-pressed:not-hover:bg-[light-dark(var(--map-row),color-mix(in_oklab,var(--map-surface)_90%,transparent))] hover:border-map-muted hover:bg-map-row hover:text-map-title focus-visible:outline-2 focus-visible:outline-map-focus focus-visible:outline-offset-2";
+  "group pointer-events-auto inline-flex min-h-(--control-height-sm) cursor-pointer items-center gap-[7px] rounded-full border border-dashed border-map-edge bg-(--map-chip) px-[10px] py-[3px] font-sans text-caption leading-[1.3] font-medium whitespace-nowrap text-map-muted aria-pressed:border-solid aria-pressed:border-map-edge-strong aria-pressed:text-map-ink aria-pressed:not-hover:bg-(--map-chip-on) hover:border-map-muted hover:bg-map-row hover:text-map-title focus-visible:outline-2 focus-visible:outline-map-focus focus-visible:outline-offset-2";
 /** A category pill's line swatch, in its `--swatch` colour; faint until pressed. */
 export const mapFilterSwatchClasses =
   "before:h-0.5 before:w-3.5 before:flex-none before:rounded-[1px] before:bg-(--swatch) before:opacity-30 before:content-[''] aria-pressed:before:opacity-100";
@@ -28,7 +35,7 @@ export const mapCameraButtonClasses =
 /** Use the same semantic palette in canvas badges and DOM environment facts, in Studio's theme. */
 export const environmentStyle = (mode: Mode): CSSProperties => {
   const badge = deploymentBadgeCss(mode);
-  return { "--badge-fg": badge.color, "--badge-bg": badge.background } as CSSProperties;
+  return { "--badge-fg": badge.color, "--badge-bg": badge.background, "--badge-dot": badge.dot } as CSSProperties;
 };
 export const environmentTextClasses = "text-(--badge-fg)";
 

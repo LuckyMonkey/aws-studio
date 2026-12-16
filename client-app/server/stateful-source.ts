@@ -35,17 +35,22 @@ export function readStatefulSource(text: string) {
   if (!ts.isObjectLiteralExpression(object)) throw unsupported();
   const value = literal(object) as Record<string, Record<string, StatefulResourceSource>>;
   if (Object.keys(value).some(key => !["dev", "prod"].includes(key))) throw unsupported();
-  for (const environment of Object.values(value)) {
+  for (const [mode, environment] of Object.entries(value)) {
     if (!environment || Array.isArray(environment) || typeof environment !== "object" || Object.keys(environment).some(key => !["database", "cognito"].includes(key))) throw unsupported();
-    for (const resource of Object.values(environment)) {
-      if (!resource || Array.isArray(resource) || typeof resource !== "object" || Object.keys(resource).some(key => !["retention", "reference"].includes(key)) || resource.retention !== undefined && !["retain", "remove"].includes(resource.retention)) throw unsupported();
+    for (const [kind, resource] of Object.entries(environment)) {
+      const allowProtection = mode === "prod" && kind === "database";
+      if (!resource || Array.isArray(resource) || typeof resource !== "object"
+        || Object.keys(resource).some(key => key !== "retention" && key !== "reference" && !(allowProtection && key === "deletionProtection"))
+        || resource.retention !== undefined && !["retain", "remove"].includes(resource.retention)
+        || resource.deletionProtection !== undefined && typeof resource.deletionProtection !== "boolean") throw unsupported();
     }
   }
   return { source, object, value };
 }
 /** Edit only the selected policy property, preserving neighboring authored bytes. */
 export function changeStatefulSource(text: string, mode: Mode, kind: StatefulKind, change: Partial<StatefulResourceSource>): string {
-  if (!["dev", "prod"].includes(mode) || !["database", "cognito"].includes(kind) || Object.keys(change).some(key => key !== "retention" && key !== "reference")) throw unsupported();
+  const allowProtection = mode === "prod" && kind === "database";
+  if (!["dev", "prod"].includes(mode) || !["database", "cognito"].includes(kind) || Object.keys(change).some(key => key !== "retention" && key !== "reference" && !(allowProtection && key === "deletionProtection"))) throw unsupported();
   for (const key of Object.keys(change) as (keyof StatefulResourceSource)[]) {
     const { source, object } = readStatefulSource(text);
     const segments = [mode, kind, key];
@@ -65,7 +70,7 @@ export function changeStatefulSource(text: string, mode: Mode, kind: StatefulKin
     try {
       if (missing >= 0) {
         if (value === undefined) continue;
-        if (key === "retention") text = insertProperty(text, source, container, segments.slice(missing), value as "retain" | "remove", { after: [], before: [] });
+        if (key !== "reference") text = insertProperty(text, source, container, segments.slice(missing), value as string | boolean, { after: [], before: [] });
         else {
           // Insert a scalar using the shared comment/layout-aware splicer, then
           // replace exactly that freshly created initializer with the object.
@@ -77,7 +82,7 @@ export function changeStatefulSource(text: string, mode: Mode, kind: StatefulKin
         if (value === undefined) {
           if (hasComments(property.getText(source))) throw new Error("This lifecycle property contains source comments. Remove it in your editor so those comments are preserved deliberately.");
           text = removeProperty(text, source, container, property);
-        } else if (key === "retention") text = replaceValue(text, source, property, value as "retain" | "remove");
+        } else if (key !== "reference") text = replaceValue(text, source, property, value as string | boolean);
         else {
           const initializer = unwrap(property.initializer);
           if (hasComments(initializer.getText(source))) throw new Error("This lifecycle reference contains source comments. Replace it in your editor so those comments are preserved deliberately.");

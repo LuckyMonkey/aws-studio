@@ -1,6 +1,6 @@
 # Client settings, deployment names and frontend release
 
-In **Deploy**, select the intended deployment/profile/region. Open **Client environment & frontend release** to refresh public settings or build a static frontend. Docker is not a prerequisite when completed deployed outputs exist.
+The current Deploy view does not mount the client release panel. For a private app use the [production publication procedure](../PROD-DEPLOYMENT.md#publish-the-client). The controls and outcome rules below document the retained [component](../../client-app/src/views/deploy/FrontendRelease.tsx) and [service routes](../../client-app/server/frontend-release-routes.ts) for maintainers. Completed deployment outputs allow the public client export to run independently of Docker.
 
 **Generate / refresh client env** uses the existing output exporter and the selected target's authored inputs, including a named target's custom `inputs` path. It writes only the selected project's `.env.development.local` or `.env.production.local`; it does not modify root `.env`, the local resource manifest or authored CDK inputs. Public mapping recipes remain in `framework-config/client-environment.ts`; secret declarations, secret-like input names and nonpublic stack outputs are refused. The separate ordinary development export continues to own Compose settings and resource identifiers.
 

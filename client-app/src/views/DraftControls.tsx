@@ -8,23 +8,48 @@ import {
   dialogFooterClasses,
   dialogPrimaryActionClasses,
 } from "../inspector-ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useStudio } from "../studio";
 
-export function DraftFooter({ className }: { readonly className?: string } = {}) {
+export function DraftFooter({
+  context = "inspector",
+  onInvalidReview,
+}: {
+  readonly context?: "inspector" | "document";
+  readonly onInvalidReview?: () => void;
+} = {}) {
   const { draft, draftState } = useStudio();
-  if (!draft.dirty && !draftState.error) return null;
+  const footer = useRef<HTMLElement>(null);
+  const documentFooter = context === "document";
+  const visible = draft.dirty || !!draftState.error;
+  useLayoutEffect(() => {
+    const element = footer.current;
+    const scroller = documentFooter && element?.closest<HTMLElement>("[data-slot=document-draft-scroll]");
+    if (!element || !scroller) return;
+    const measure = () => {
+      scroller.style.setProperty("--document-draft-footer-height", `${element.getBoundingClientRect().height}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(element, { box: "border-box" });
+    return () => {
+      observer?.disconnect();
+      scroller.style.removeProperty("--document-draft-footer-height");
+    };
+  }, [documentFooter, visible]);
+  if (!visible) return null;
   return (
     <footer
+      ref={footer}
       className={cx(
         "flex-none border-t border-rule-strong bg-sheet px-(--panel-padding) py-3 shadow-[0_-4px_16px_#00000008]",
-        className,
+        documentFooter && "sticky bottom-0 rounded-md border border-rule",
       )}
-      aria-label="Pending inspector changes"
+      aria-label={documentFooter ? "Pending changes" : "Pending inspector changes"}
       data-slot="draft-footer"
     >
-      <strong className="block text-caption font-medium" role="status">
-        {draft.count} unsaved {draft.count === 1 ? "change" : "changes"}
+      <strong className="block text-caption font-medium">
+        <span role="status">{draft.count} unsaved {draft.count === 1 ? "change" : "changes"}</span>
       </strong>
       {draft.conflict ? (
         <div className="text-refuse wrap-anywhere" role="alert">
@@ -55,9 +80,12 @@ export function DraftFooter({ className }: { readonly className?: string } = {})
           Discard
         </button>
         <button
-          className={buttonClasses({ variant: "primary", className: "flex-1" })}
-          disabled={!draft.dirty || draft.invalid || draft.conflict || !!draftState.busy}
-          onClick={() => void draft.review()}
+          className={buttonClasses({ variant: "primary", className: documentFooter ? "max-w-60" : "flex-1" })}
+          disabled={!draft.dirty || (draft.invalid && !onInvalidReview) || draft.conflict || !!draftState.busy}
+          onClick={() => {
+            if (draft.invalid) onInvalidReview?.();
+            else void draft.review();
+          }}
           data-variant="primary"
         >
           {draftState.busy === "review"

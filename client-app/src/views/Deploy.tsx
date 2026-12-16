@@ -46,7 +46,7 @@ function DeployState({ title, machine, children }: {
   return (
     <>
       <PageToolbar appearance="plain" className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className={pageTitleClasses}>{title}</h1>
+        <h1 className={cx(pageTitleClasses, "flex min-h-8 items-center")}>{title}</h1>
         {machine ? <div className="ml-auto min-w-0 max-w-full">{machine}</div> : null}
       </PageToolbar>
       <div className={cx(pageBodyClasses, "grid auto-rows-max gap-4")}>{children}</div>
