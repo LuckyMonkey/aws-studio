@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ArrowDown, ArrowUp, Check, Copy, LoaderCircle, Plus, RefreshCw, Sparkles, Square } from "lucide-react";
 import Markdown from "react-markdown";
 import type { AgentChat } from "../../agent-chat";
+import type { AgentToolCall } from "../../agent-stream";
 import { Button, buttonClasses } from "../../ui/Button";
 import { cx } from "../../ui/classes";
 import { IconButton } from "../../ui/IconButton";
@@ -19,7 +20,35 @@ const starters = [
 /** One column for reading and asking: wide enough for a code example, near 100 characters of prose. */
 const columnClasses = "mx-auto w-full max-w-[752px] px-4";
 /** The quiet context chip's label lines up with the composer's right edge; its hover wash may overhang. */
-const contextClasses = "-mr-2 ml-auto flex min-w-0";
+const contextClasses = "-mr-2 ml-auto flex min-w-0 items-center gap-1";
+
+function ToolRead({ call, running }: { call: AgentToolCall; running: boolean }) {
+  const [open, setOpen] = useState(false);
+  const skill = call.name === "load_skill" && typeof call.args.name === "string" ? call.args.name : undefined;
+  const result = call.result as { error?: unknown; data?: unknown; truncated?: boolean } | undefined;
+  const guidance = skill && Array.isArray(result?.data) && result.data.length === 1 && typeof result.data[0]?.body === "string"
+    ? result.data[0] : undefined;
+  const state = call.result === undefined ? (running ? "Reading…" : "Interrupted") : result?.error
+    ? "Unavailable" : call.replayed ? "Replayed" : result?.truncated ? "Partial" : "";
+  return <details className="mt-1 text-caption text-graphite" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer wrap-anywhere">{call.name}{skill ? ` · ${skill}` : ""}{state ? ` · ${state}` : ""}</summary>
+    {open ? <pre tabIndex={0} aria-label={`${call.name} arguments and result`}
+      className="my-1 max-h-[220px] overflow-auto rounded-md border border-rule bg-paper p-2 font-mono text-meta whitespace-pre-wrap wrap-anywhere">
+      {guidance ? `${guidance.body}\n\n` : ""}
+      {JSON.stringify({ arguments: call.args, result: guidance ? { ...result, data: [{ ...guidance, body: undefined }] } : call.result }, null, 2)}
+    </pre> : null}
+  </details>;
+}
+
+function RetryActions({ chat }: { chat: AgentChat }) {
+  return <>
+    <Button type="button" size="compact" variant="quiet" disabled={!chat.canRetry} onClick={() => chat.retry()}>
+      <RefreshCw size={12} aria-hidden />{chat.hasToolRequest ? "Retry with recorded reads" : "Try again"}
+    </Button>
+    {chat.hasToolRequest ? <Button type="button" size="compact" variant="quiet" disabled={!chat.canRetry || chat.toolsBlocked}
+      onClick={() => chat.retry(true)}>{chat.includeContext ? "Retry with fresh reads" : "Retry without context"}</Button> : null}
+  </>;
+}
 
 function CapturedContext({ serialized }: { readonly serialized:string }) {
   const [open,setOpen]=useState(false);
@@ -51,10 +80,9 @@ export function AgentPanel({ chat, visible, context }: { chat: AgentChat; visibl
   const [copyError, setCopyError] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const previousPending = useRef(false);
-  const name = chat.provider === "codex" ? "Codex" : "Claude";
   const available = chat.selected?.available === true;
   const otherBusy = chat.status.data?.busy && !chat.pending;
-  const canSend = available && !!chat.draft.trim() && chat.draft.length <= 4000 && !otherBusy && !chat.modelUnavailable;
+  const canSend = available && !!chat.draft.trim() && chat.draft.length <= 4000 && !otherBusy && !chat.modelUnavailable && !chat.toolsBlocked;
   const modelProblem = chat.catalog.error?.message ?? chat.catalog.data?.problem;
   const blocked = chat.status.isPending || !available || !!otherBusy || !!chat.status.error;
   const modelNotice = available && (!!modelProblem || chat.modelUnavailable);
@@ -123,6 +151,7 @@ export function AgentPanel({ chat, visible, context }: { chat: AgentChat; visibl
             <div className="mb-1 flex min-h-7 items-center gap-2 text-caption">
               {message.role === "assistant" ? <Sparkles size={iconSize.label} aria-hidden /> : null}
               <span className="font-semibold">{message.role === "user" ? "You" : message.provider === "codex" ? "Codex" : "Claude"}</span>
+              {message.retryKind ? <span className="text-graphite">{message.retryKind === "replay" ? "Recorded reads" : "New capture"}</span> : null}
               {message.role === "assistant" && message.modelLabel ? <span className="text-graphite">{message.modelLabel}</span> : null}
               {message.replyState ? <span className="text-graphite">{message.replyState === "stopped" ? "Reply stopped" : "Reply failed"}</span> : null}
               {message.role === "assistant" ? <IconButton type="button" variant="quiet" size="compact" className="ml-auto" aria-label={copied === message.id ? "Answer copied" : "Copy answer"} title="Copy answer" onClick={() => void copy(message.id, message.content)}>
@@ -133,11 +162,15 @@ export function AgentPanel({ chat, visible, context }: { chat: AgentChat; visibl
               {message.role === "user" ? <p className="m-0 w-fit max-w-full rounded-md bg-wash px-3 py-2 whitespace-pre-wrap">{message.content}</p> : <Answer text={message.content} />}
             </div>
             {message.context ? <CapturedContext serialized={message.context} /> : null}
+            {message.calls?.map(call => <ToolRead key={call.id} call={call} running={chat.pending && message === last} />)}
+            {message === last && message.role === "assistant" && chat.hasToolRequest ?
+              <div className="mt-2 flex flex-wrap gap-2"><RetryActions chat={chat} /></div> : null}
           </article>)}
-          {chat.pending ? <div role="status" className="flex items-center gap-2 text-caption text-graphite"><LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />{name} is thinking…</div> : null}
+          {chat.pending ? <div role="status" className="flex items-center gap-2 text-caption text-graphite"><LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
+            {last?.calls?.some(call => call.result === undefined) ? "Reading tools…" : `${last?.provider === "claude" ? "Claude" : "Codex"} is thinking…`}</div> : null}
           {chat.problem || chat.stopped ? <Notice tone={chat.problem ? "error" : "neutral"} className="flex flex-wrap items-center gap-3" role={chat.problem ? "alert" : "status"}>
-            <span className="min-w-0 flex-1">{chat.problem ?? "Response stopped."}</span>
-            <Button type="button" size="compact" variant="quiet" disabled={!chat.canRetry || !!otherBusy} onClick={chat.retry}><RefreshCw size={12} aria-hidden />Try again</Button>
+            <span className="min-w-0 flex-1 basis-48 wrap-anywhere">{chat.problem ?? "Response stopped."}</span>
+            <div className="flex flex-wrap gap-2"><RetryActions chat={chat} /></div>
           </Notice> : null}
         </div>}
       </div>
