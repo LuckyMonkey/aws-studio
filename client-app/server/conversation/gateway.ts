@@ -10,6 +10,7 @@ import { runtimeTools } from "./runtime";
 import type { DevelopmentLogReadOwner } from "../development-logs";
 import type { LocalRunView } from "../../shared/deploy";
 import { securityTools } from "./security";
+import { sourceTools } from "./source";
 import { mapTools } from "./map";
 import {
   CALL_LIMIT,
@@ -89,6 +90,13 @@ function inventory(source: ToolSource, owner: GatewayOwner) {
       "Read cached collector, service, execution, log and trace evidence.",
       runtimeTools(source, owner.logs, owner.cachedLocal),
       { devOnly: true },
+    ),
+    group(
+      "source",
+      "Source excerpts",
+      "Share redacted workload declaration syntax and line numbers with the provider.",
+      sourceTools(source),
+      { defaultEnabled: false },
     ),
     group(
       "docs",
@@ -219,6 +227,8 @@ export class ConversationGateway {
         const group = groups.find((g) => g.info.id === name);
         if (!group || group.info.unavailable) return reject("A tool group is unavailable for this project.");
         let tools = group.tools;
+        if (name === "source" && (context.source.stale || context.source.evaluating))
+          return reject("Source excerpts require a fresh model.");
         if (name === "cloud") {
           if (
             !this.owner.deploy ||

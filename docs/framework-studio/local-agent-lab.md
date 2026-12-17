@@ -361,6 +361,13 @@ effective IAM permissions. Neither defaults nor supplied input values are return
 `trace` use the bounded sanitized development cache. They never start Docker or collect
 new evidence. The `local-runtime` and `review-access` guides help interpret these groups.
 
+**Source excerpts** are off by default. For this chat and selection, `source` can read
+a workload declaration by its canonical ID. It returns line numbers and redacted field
+syntax, such as `memorySize: <number>`. Ask `describe` for the configured value.
+Only indexed, unchanged TypeScript declarations qualify. Private inputs, arbitrary
+files, handlers, comments and literal values are excluded. See
+[declaration excerpts](../aws-studio-knowledge/studio/source-indexing.md#conversation-declaration-excerpts).
+
 **AWS documentation** is off by default. When enabled, `aws_docs` sends query text
 made from a fixed AWS service and topic to the public AWS MCP endpoint in us-east-1.
 No credentials, project names, log excerpts or chat text accompany it. The panel
