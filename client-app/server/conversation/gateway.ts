@@ -4,6 +4,7 @@ import type { AgentGatewayCatalog, AgentStreamEvent, AgentToolSelection } from "
 import type { ConversationContext } from "../../shared/agent-context";
 import type { Mode, Snapshot } from "../../shared/model";
 import { availableSkills, skillTool } from "./skills";
+import { documentationTools } from "./aws-docs";
 import { runtimeTools } from "./runtime";
 import type { DevelopmentLogReadOwner } from "../development-logs";
 import type { LocalRunView } from "../../shared/deploy";
@@ -84,6 +85,13 @@ function inventory(source: ToolSource, owner: GatewayOwner) {
       "Read cached collector, service, execution, log and trace evidence.",
       runtimeTools(source, owner.logs, owner.cachedLocal),
       { devOnly: true },
+    ),
+    group(
+      "docs",
+      "AWS documentation",
+      "Sends a selected service and topic as query text to AWS in us-east-1. No credentials or project text.",
+      documentationTools(),
+      { scope: "aws", defaultEnabled: false },
     ),
   ];
   const skills = availableSkills(source);

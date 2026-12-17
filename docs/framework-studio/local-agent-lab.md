@@ -361,6 +361,12 @@ effective IAM permissions. Neither defaults nor supplied input values are return
 `trace` use the bounded sanitized development cache. They never start Docker or collect
 new evidence. The `local-runtime` and `review-access` guides help interpret these groups.
 
+**AWS documentation** is off by default. When enabled, `aws_docs` sends query text
+made from a fixed AWS service and topic to the public AWS MCP endpoint in us-east-1.
+No credentials, project names, log excerpts or chat text accompany it. The panel
+displays the destination. Search results contain public citations and excerpts.
+Treat this as general guidance. An unavailable result cannot establish service behavior.
+
 The server compacts the capture for the model, grouping workload IDs by role and keeping
 the README summary, selection, counts, source status and evidence. The skill index
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,

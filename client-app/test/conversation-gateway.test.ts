@@ -17,6 +17,21 @@ test("Task Board inventory, bounded evidence and replay", async (t) => {
   const owner = { snapshot: () => current };
   const gateway = new ConversationGateway(owner);
   const catalog = gateway.catalog("dev");
+  assert.equal(catalog.groups.find((g) => g.id === "docs")?.defaultEnabled, false);
+  const docs = gateway.open(
+    { groups: ["docs"], skills: [], requestId: randomUUID() },
+    context,
+    {},
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    docs.tools.map((tool) => tool.name),
+    ["aws_docs"],
+  );
+  assert.match(
+    JSON.stringify(await docs.call("aws_docs", { service: "Lambda", topic: "private arbitrary query" })),
+    /unavailable/,
+  );
   assert.deepEqual(
     catalog.skills.filter((s) => s.layer === "studio").map((s) => s.name),
     ["debug-a-request", "explain-the-project", "local-runtime", "review-access", "studio-navigation"],
