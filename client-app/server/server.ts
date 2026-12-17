@@ -18,7 +18,7 @@ import { isGatewayOperation, readGatewayOperation } from "../shared/gateway-oper
 import { readWorkloadOperation } from "../shared/workload-operations";
 import { readIamPolicyEdit } from "../shared/permission-rules";
 import { apiGuard, hostGuard } from "./guards";
-import { developmentLogsRouter } from "./development-logs";
+import { developmentLogsRouter, type DevelopmentLogReadOwner } from "./development-logs";
 import { runLocalCustomResources } from "./custom-resources";
 import { runLocalWorkflow } from "./workflow-run";
 import { CombinedDevelopmentLogReader, developmentLogCacheDirectory } from "aws-studio/local/development-logs";
@@ -308,8 +308,6 @@ async function configureServer(
   const graphqlChain = new GraphQLChainService(repositoryRoot);
   defer(() => graphqlChain.dispose());
   defer(() => commands.dispose());
-  const agentLab = new AgentLabService({ owner: { snapshot: () => builder.current?.snapshot } });
-  defer(() => agentLab.dispose());
   const agentTasks = new AgentTaskClient(repositoryRoot, process.env.FRAMEWORK_STUDIO_AGENT_STATE_DIRECTORY, () => ({
     id: runtimeId, identity: processIdentity(runtimeId), port, token, protocol: STUDIO_PROTOCOL_VERSION, restartKey,
     entry: path.join(STUDIO_ROOT, "server/index.ts"), loader: createRequire(path.join(STUDIO_ROOT, "package.json")).resolve("tsx"),
@@ -329,6 +327,18 @@ async function configureServer(
     return new Set(model?.status === "ok" && !model.stale ? model.targets.filter(target => target.kind === "service" && !target.lanes.local).map(target => target.id) : []);
   } });
   defer(() => deploy.dispose());
+  const logs: DevelopmentLogReadOwner = {
+    model: () => { const state = builder.current; if (!state) throw new Error("Studio source is not available yet."); return state.snapshot.models.dev; },
+    readRuns: () => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).runs(),
+    readEntries: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).entries(query),
+    readTrace: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).trace(query),
+  };
+  const agentLab = new AgentLabService({ owner: {
+    snapshot: () => builder.current?.snapshot,
+    logs,
+    cachedLocal: () => deploy.cachedLocalStatus(),
+  } });
+  defer(() => agentLab.dispose());
   let activeAwsRequests = 0;
   const connections = new AwsConnectionsService(repositoryRoot, {
     busy: profiles => activeAwsRequests > 0 || deploy.hasUnobservedOperations() || deploy.activeJobs().some(job => !isLocalProcessKind(job.kind) && typeof job.params.profile === "string" && profiles.includes(job.params.profile)),
@@ -638,12 +648,7 @@ async function configureServer(
     localStatus: () => deploy.localStatus(true),
     runnerCommand: local => deploy.local.invocationRunnerCommand(local),
   })));
-  api.use("/development-logs", developmentLogsRouter({
-    model: () => { const state = builder.current; if (!state) throw new Error("Studio source is not available yet."); return state.snapshot.models.dev; },
-    readRuns: () => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).runs(),
-    readEntries: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).entries(query),
-    readTrace: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).trace(query),
-  }));
+  api.use("/development-logs", developmentLogsRouter(logs));
   api.get("/operations", (_request, response) => send(response, async () => ({ jobs: await deploy.listOperations() })));
   api.post("/operations", (request, response) => send(response, () => deploy.perform(request.body)));
   api.post("/operations/:id/cancel", (request, response) => send(response, () => deploy.cancelOperation(String(request.params.id))));

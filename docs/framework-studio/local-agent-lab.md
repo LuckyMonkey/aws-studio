@@ -356,6 +356,11 @@ presence and client mappings, and `network` for placement and egress. Tools foll
 capabilities. Grant summaries omit literal scopes and conditions. They cannot establish
 effective IAM permissions. Neither defaults nor supplied input values are returned.
 
+**Local runtime** appears in Development when the app has local services or workloads.
+`runtime_status` uses the last completed service observation. `executions`, `logs` and
+`trace` use the bounded sanitized development cache. They never start Docker or collect
+new evidence. The `local-runtime` and `review-access` guides help interpret these groups.
+
 The server compacts the capture for the model, grouping workload IDs by role and keeping
 the README summary, selection, counts, source status and evidence. The skill index
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,

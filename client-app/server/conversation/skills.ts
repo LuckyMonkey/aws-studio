@@ -66,7 +66,7 @@ function readSkills(root: string, layer: SkillInfo["layer"]): Skill[] {
 export function availableSkills({ snapshot, mode }: ToolSource) {
   return readSkills(host, "studio").filter(
     (skill) =>
-      skill.name !== "debug-a-request" ||
+      !["debug-a-request", "local-runtime"].includes(skill.name) ||
       (mode === "dev" && snapshot.models.dev.targets.some((target) => target.lanes.local)),
   );
 }

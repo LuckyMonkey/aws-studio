@@ -4,6 +4,9 @@ import type { AgentGatewayCatalog, AgentStreamEvent, AgentToolSelection } from "
 import type { ConversationContext } from "../../shared/agent-context";
 import type { Mode, Snapshot } from "../../shared/model";
 import { availableSkills, skillTool } from "./skills";
+import { runtimeTools } from "./runtime";
+import type { DevelopmentLogReadOwner } from "../development-logs";
+import type { LocalRunView } from "../../shared/deploy";
 import { securityTools } from "./security";
 import { mapTools } from "./map";
 import {
@@ -19,6 +22,8 @@ import {
 
 export interface GatewayOwner {
   snapshot(): Snapshot | undefined;
+  logs?: DevelopmentLogReadOwner;
+  cachedLocal?(): LocalRunView | undefined;
 }
 type Group = AgentGatewayCatalog["groups"][number];
 type SkillInfo = AgentGatewayCatalog["skills"][number];
@@ -64,7 +69,7 @@ function group(id: string, label: string, description: string, tools: Tool[], op
     },
   };
 }
-function inventory(source: ToolSource) {
+function inventory(source: ToolSource, owner: GatewayOwner) {
   const groups = [
     group("map", "Map", "Look up declarations, descriptions, connections and issues.", mapTools(source)),
     group(
@@ -72,6 +77,13 @@ function inventory(source: ToolSource) {
       "Security and configuration",
       "Inspect declared access, routes, input supply and network placement.",
       securityTools(source),
+    ),
+    group(
+      "runtime",
+      "Local runtime",
+      "Read cached collector, service, execution, log and trace evidence.",
+      runtimeTools(source, owner.logs, owner.cachedLocal),
+      { devOnly: true },
     ),
   ];
   const skills = availableSkills(source);
@@ -148,7 +160,7 @@ export class ConversationGateway {
   }
   catalog(mode: unknown): AgentGatewayCatalog {
     const source = resolveSource(this.owner, mode);
-    const { groups, skills } = inventory(source);
+    const { groups, skills } = inventory(source, this.owner);
     return {
       projectKey: digest(source.snapshot.repositoryRoot),
       groups: groups.map((g) => g.info),
@@ -180,7 +192,7 @@ export class ConversationGateway {
         model = snapshot.models[mode];
       if (snapshot.revision !== context.source.revision)
         throw new EditError(409, "Source changed. Retry with fresh reads.");
-      const { groups, skills } = inventory(source);
+      const { groups, skills } = inventory(source, this.owner);
       for (const name of enabled.groups) {
         const group = groups.find((g) => g.info.id === name);
         if (!group || group.info.unavailable) return reject("A tool group is unavailable for this project.");

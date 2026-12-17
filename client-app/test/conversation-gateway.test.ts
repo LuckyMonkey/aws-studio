@@ -19,7 +19,7 @@ test("Task Board inventory, bounded evidence and replay", async (t) => {
   const catalog = gateway.catalog("dev");
   assert.deepEqual(
     catalog.skills.filter((s) => s.layer === "studio").map((s) => s.name),
-    ["debug-a-request", "explain-the-project", "studio-navigation"],
+    ["debug-a-request", "explain-the-project", "local-runtime", "review-access", "studio-navigation"],
   );
   assert.ok(!gateway.catalog("prod").skills.some((s) => s.name === "debug-a-request"));
   const selection = { requestId: randomUUID(), groups: ["map"], skills: ["debug-a-request"] };
