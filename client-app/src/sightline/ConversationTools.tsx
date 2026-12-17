@@ -1,9 +1,11 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SlidersHorizontal } from "lucide-react";
+import { CLOUD_OBSERVATION_TTL, cloudRegionAvailable, cloudScope, type Binding } from "../../shared/agent-cloud";
 import type { AgentChat } from "../agent-chat";
 import { agentLabApi } from "../agent-lab-api";
 import { readToolChoices, selectedTools, updateToolChoices } from "../agent-tool-preferences";
+import { connectionGeneration } from "../connection-generations";
 import { useDeploymentObservation } from "../deploy/observations";
 import { useStudio } from "../studio";
 import { Button } from "../ui/Button";
@@ -11,33 +13,54 @@ import { TextInput } from "../ui/FormControls";
 import { iconSize } from "../ui/iconSizes";
 import { WorkbenchDialog } from "../views/WorkbenchUI";
 
-function useCloudDestination() {
+function useCloudDestination(stale: boolean): { cloud?: Binding; reason?: string } {
   // Subscribe to the existing deployment cache. Opening a tool dialog initiates no AWS reads.
-  const { profile, target, status, availability, problem, retained } = useDeploymentObservation();
-  if (availability !== "available" || !profile || !target || !status?.detail || retained || problem ||
-      status.detail.state.kind === "conflict" || status.deployment !== target.name || status.context.profile !== profile ||
-      (target.account && target.account !== status.context.account) || (target.region && target.region !== status.context.region))
-    return undefined;
+  const { profile, target, status, availability, problem, retained, statusQuery, scope } = useDeploymentObservation();
+  const observed = Date.parse(status?.observedAt ?? "");
+  const expiry = Math.min(observed, statusQuery.dataUpdatedAt) + CLOUD_OBSERVATION_TTL;
+  const [expired, setExpired] = useState<number>();
+  useEffect(() => {
+    const remaining = expiry - Date.now();
+    if (!(remaining > 0)) return;
+    const timer = setTimeout(() => setExpired(expiry), remaining);
+    return () => clearTimeout(timer);
+  }, [expiry]);
+
+  if (stale) return { reason: "Wait for a current model before enabling cloud reads." };
+  if (availability !== "available" || !profile || !target || !status?.context || retained || problem)
+    return { reason: "Choose a profile and check the deployment in Deploy before enabling cloud reads." };
   const { account, region } = status.context;
-  return { profile, account, region, deployment: target.name, observedAt: status.observedAt };
+  if (!cloudRegionAvailable(region)) return { reason: "AWS MCP is unavailable in the selected region." };
+  if (!Number.isFinite(expiry) || expired === expiry || Date.now() >= expiry || observed > Date.now())
+    return { reason: "The deployment observation is out of date. Refresh it in Deploy." };
+  if (!target.appId || !target.stage)
+    return { reason: "Cloud reads require a target with an application ID and stage." };
+  const cloud = { profile, account, region, deployment: target.name, observedAt: status.observedAt };
+  if (!cloudScope(target, status, cloud, scope.mode))
+    return { reason: "Check the deployment in Deploy. Cloud reads require a matching account and tagged app stacks." };
+  return { cloud };
 }
 
 /** The visible consumer owns project subscriptions. The shell retains choices across navigation. */
 export function useConversationTools(chat: AgentChat) {
-  const { mode, selected, snapshot, awsProfile } = useStudio();
-  const cloud = useCloudDestination();
+  const { mode, selected, snapshot, awsProfile, live, model, response } = useStudio();
+  const stale = !!model.stale || model.status !== "ok" || live.evaluating || response.evaluating;
+  const { cloud, reason } = useCloudDestination(stale);
   const gateway = chat.status.data?.gateway === true;
   const active = gateway && chat.includeContext;
   const query = useQuery({
     queryKey: ["agent-lab-gateway", snapshot.repositoryRoot, snapshot.revision, mode],
-    queryFn: ({ signal }) => agentLabApi.gateway(mode, signal),
+    queryFn: async ({ signal }) => {
+      const catalog = await agentLabApi.gateway(mode, signal);
+      return { ...catalog, groups: catalog.groups.filter(group => !group.devOnly || mode === "dev") };
+    },
     enabled: active, retry: false, staleTime: 30_000, refetchOnWindowFocus: false,
   });
   const catalog = query.data;
   const projectKey = catalog?.projectKey;
   const saved = useMemo(() => projectKey ? readToolChoices(projectKey) : undefined, [projectKey]);
   const choices = chat.toolChoices?.projectKey === projectKey ? chat.toolChoices : saved;
-  const scope = JSON.stringify([projectKey, snapshot.revision, mode, selected, awsProfile,
+  const scope = JSON.stringify([projectKey, snapshot.revision, mode, selected, awsProfile, connectionGeneration(live, awsProfile),
     cloud?.account, cloud?.region, cloud?.deployment]);
   const enabled = active && query.isSuccess && catalog && choices ? selectedTools(catalog, choices, scope, cloud) : undefined;
   const ready = !!enabled;
@@ -52,7 +75,7 @@ export function useConversationTools(chat: AgentChat) {
   const change = (item: Parameters<typeof updateToolChoices>[2], checked: boolean) => {
     if (choices) chat.setToolChoices(updateToolChoices(choices, scope, item, checked));
   };
-  return { active, query, enabled, change, includeRuntime, cloud, storageError: choices?.storageError };
+  return { active, query, enabled, change, includeRuntime, cloud, reason, storageError: choices?.storageError };
 }
 
 const row = "flex min-w-0 cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-wash has-disabled:cursor-default";
@@ -91,8 +114,7 @@ export function ConversationTools({ tools, pending }: { tools: ReturnType<typeof
         {!catalog.groups.length ? <p className="m-0 text-caption">No tools available in this environment.</p> : null}
         {catalog.groups.map(group => {
           const destination = group.id === "cloud" && cloud;
-          const reason = group.unavailable ?? (group.id === "cloud" && !cloud
-            ? "Choose a profile and check the deployment in Deploy before enabling cloud reads." : undefined);
+          const reason = group.unavailable ?? (group.id === "cloud" ? tools.reason : undefined);
           return <label key={group.id} className={row}>
             <TextInput type="checkbox" aria-label={group.label} checked={groups.includes(group.id)} disabled={pending || !!reason}
               onChange={event => change(group, event.currentTarget.checked)} />

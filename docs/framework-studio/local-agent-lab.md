@@ -367,6 +367,37 @@ No credentials, project names, log excerpts or chat text accompany it. The panel
 displays the destination. Search results contain public citations and excerpts.
 Treat this as general guidance. An unavailable result cannot establish service behavior.
 
+**Cloud reads** are off by default. Select a profile and check the deployment in
+**Deploy** first. Review the profile, account, Region and target in Tools before granting
+access. Opening Tools uses the cached observation only. The host requires a current model
+and a successful observation from the last five minutes with the same target, app ID,
+stage and stack ownership tags. The supported endpoint Regions are us-east-1, us-west-2,
+eu-central-1, eu-west-1, eu-west-2, ap-northeast-1, ap-southeast-1 and ap-southeast-2.
+Starting a new chat, changing selection or switching profiles clears the grant.
+
+- `cloud_stack` lists cached tagged stacks. Supplying a listed name requests status,
+  eligible logical IDs from the first resource page and up to 12 recent events.
+- `cloud_metrics` asks for five-minute sums of Lambda invocations, errors and throttles
+  over 15 minutes. Missing data cannot establish zero usage.
+- `cloud_logs` samples up to 30 event times and keyword-based severity hints from an
+  explicit stack log group over 15 minutes. The managed AWS MCP sandbox processes log
+  messages. The provider receives no message text or stream names from this tool.
+
+AWS receives the signed requests, including deployment and resource identifiers.
+Studio supplies fixed operations and checks the caller identity and stack ownership.
+Only resources found by a live stack read in the same request qualify. The provider
+cannot send scripts, choose physical identifiers or set the AWS endpoint. It sees
+projected evidence including stack names and logical IDs. AWS usage can incur charges.
+These paths have been tested against simulated services only.
+
+Use a dedicated read-only role or restricted session policy. Limit CloudFormation
+`DescribeStacks`, `ListStackResources` and `DescribeStackEvents` to your app stacks,
+and Logs `FilterLogEvents` to app log groups. Review CloudWatch `GetMetricData`
+separately because it allows broader metric reads. The gateway also checks STS
+`GetCallerIdentity`. Omit permissions you cannot scope safely. Review
+[AWS MCP access controls](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/security_iam_service-with-iam.html)
+before enabling this option. The Studio allowlist alone cannot restrict the role.
+
 The server compacts the capture for the model, grouping workload IDs by role and keeping
 the README summary, selection, counts, source status and evidence. The skill index
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,

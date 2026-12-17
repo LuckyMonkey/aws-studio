@@ -335,7 +335,7 @@ async function configureServer(
   };
   const agentLab = new AgentLabService({ owner: {
     snapshot: () => builder.current?.snapshot,
-    logs,
+    logs, deploy,
     cachedLocal: () => deploy.cachedLocalStatus(),
   } });
   defer(() => agentLab.dispose());
@@ -409,7 +409,8 @@ async function configureServer(
     next();
   });
   api.use((request, response, next) => {
-    const awsOperation = request.method === "POST" && /^\/(?:operations|deploy\/operations|identity\/(?:operations|domain-dns)|frontend-release|database\/(?:cloud|application)|stateful-resources)(?:\/|$)/.test(request.path);
+    const chatRead = /^\/agent-lab\/chat\/?$/i.test(request.path) && request.body?.tools?.cloud && request.body.tools.replay !== true;
+    const awsOperation = request.method === "POST" && (chatRead || /^\/(?:operations|deploy\/operations|identity\/(?:operations|domain-dns)|frontend-release|database\/(?:cloud|application)|stateful-resources)(?:\/|$)/.test(request.path));
     if (!awsOperation) { next(); return; }
     if (connections.hasCredentialMutation) {
       response.status(409).json({ error: "AWS session sign-out is in progress. Wait for it to finish before starting an AWS operation." }); return;

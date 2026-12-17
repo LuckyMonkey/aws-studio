@@ -209,7 +209,7 @@ async function codex(session: Session, stop: () => void) {
       enabled_tools: mcp.names,
       default_tools_approval_mode: "approve",
       startup_timeout_sec: 8,
-      tool_timeout_sec: 15,
+      tool_timeout_sec: mcp.names.includes("cloud_stack") ? 30 : 15,
     };
     const args = [
       "-a",

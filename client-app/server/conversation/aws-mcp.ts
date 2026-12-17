@@ -1,7 +1,9 @@
 /** A short-lived outbound session. Never expose the upstream catalog, instructions,
  * credentials or upstream errors on Studio's provider-facing MCP connection. */
 export type AwsHttp = (url: string, init: RequestInit) => Promise<Response>;
-type Read = { name: "aws___search_documentation"; args: { search_phrase: string } };
+type Read =
+  | { name: "aws___search_documentation"; args: { search_phrase: string } }
+  | { name: "aws___run_script"; args: { code: string }; region: string; signed: AwsHttp };
 const protocols = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const limit = 256 * 1024;
 const unavailable = (): never => {
@@ -48,12 +50,14 @@ async function reply(response: Response, id: number) {
 }
 
 export async function awsRead(read: Read, abort: AbortSignal, http: AwsHttp = fetch): Promise<unknown> {
-  const signal = AbortSignal.any([abort, AbortSignal.timeout(10_000)]);
-  const url = "https://aws-mcp.us-east-1.api.aws/mcp";
+  const cloud = read.name === "aws___run_script";
+  const signal = AbortSignal.any([abort, AbortSignal.timeout(cloud ? 25_000 : 10_000)]);
+  const url = `https://aws-mcp.${cloud ? read.region : "us-east-1"}.api.aws/mcp`;
+  const send = cloud ? read.signed : http;
   let session: string | undefined, version: string | undefined;
   const request = async (method: string, params: object, id?: number) => {
     signal.throwIfAborted();
-    const response = await http(url, {
+    const response = await send(url, {
       method: "POST",
       signal,
       redirect: "error",

@@ -1,14 +1,14 @@
 import type { Page } from "@playwright/test";
 import type { AgentGatewayCatalog } from "../../shared/agent-lab";
 import type { AgentQuestion } from "../../src/agent-lab-api";
-import { test, expect, assertAccessible } from "./support/test";
-import { discoveryFor } from "./support/scenarios";
+import { test, expect, assertAccessible, type StudioFixture } from "./support/test";
+import { discoveryFor, NOW, overview } from "./support/scenarios";
 
 const catalog: AgentGatewayCatalog = {
   projectKey: "task-board",
   groups: [
     { id: "map", label: "Map", tokens: 600, scope: "local", defaultEnabled: true, description: "Read declarations." },
-    { id: "runtime", label: "Local runtime", tokens: 200, scope: "local", defaultEnabled: true, description: "Read local observations." },
+    { id: "runtime", label: "Local runtime", tokens: 200, scope: "local", defaultEnabled: true, devOnly: true, description: "Read local observations." },
     { id: "docs", label: "AWS documentation", tokens: 120, scope: "aws", defaultEnabled: false, description: "AWS receives query text." },
     { id: "cloud", label: "Cloud reads", tokens: 230, scope: "aws", defaultEnabled: false, description: "Read stack metadata." },
   ],
@@ -125,14 +125,33 @@ test("a catalog failure can be retried or bypassed by excluding context", async 
   });
 });
 
-test("only the active destination can receive a chat-scoped cloud grant", async ({ page, studio }) => {
+function cloudFixture(studio: StudioFixture, fault?: "region" | "expired" | "appId" | "stage" | "tags" | "identity") {
+  const appId = studio.response.snapshot.application!.appId!;
+  const config = overview();
+  studio.reply("GET", "/api/deploy/overview", route => route.fulfill({ json: {
+    ...config,
+    targets: config.targets.map(target => ({
+      ...target, appId: fault === "appId" ? undefined : appId, stage: fault === "stage" ? undefined : target.mode,
+    })),
+  } }));
   studio.reply("GET", "/api/deploy/status", (route, url) => {
     const deployment = url.searchParams.get("deployment")!, discovery = discoveryFor(url);
-    return route.fulfill({ json: { ok: true, value: { ...discovery, deployment, detail: {
-      name: deployment, mode: deployment.endsWith("prod") ? "prod" : "dev", account: discovery.context.account,
-      region: discovery.context.region, stacks: [], contracts: [1], state: { kind: "ready" }, events: [], changeSets: [],
+    const mode = deployment.endsWith("prod") ? "prod" : "dev";
+    const context = { ...discovery.context, region: fault === "region" && mode === "dev" ? "ca-central-1" : discovery.context.region };
+    const observedAt = fault === "expired" ? new Date(Date.parse(NOW) - 300_000).toISOString() : NOW;
+    const stacks = [{
+      name: "TaskBoard", status: "CREATE_COMPLETE", health: "complete", evidence: fault === "tags" ? "output" : "tags",
+      identity: { deployment, mode, contract: 2 },
+    }];
+    return route.fulfill({ json: { ok: true, value: { ...discovery, context, observedAt, deployment, detail: {
+      name: deployment, mode, appId, stage: mode, account: fault === "identity" ? "222233334444" : context.account,
+      region: context.region, stacks, contracts: [2], state: { kind: "ready" }, events: [], changeSets: [],
     } } } });
   });
+}
+
+test("only the active destination can receive a chat-scoped cloud grant", async ({ page, studio }) => {
+  cloudFixture(studio);
   studio.reply("POST", "/api/agent-lab/chat", route => route.fulfill({ json: { answer: "Checked." } }));
   await studio.goto("/graphql");
   await open(page);
@@ -150,4 +169,43 @@ test("only the active destination can receive a chat-scoped cloud grant", async 
   await trigger(page).click();
   await expect(page.getByRole("dialog")).toContainText("browser-prod");
   await expect(check(page, "Cloud reads")).not.toBeChecked();
+  await expect(check(page, "Local runtime")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Replay addresses the server's original record only. Fresh reads need a new, matching grant.
+  await panel(page).getByRole("button", { name: "Retry with recorded reads" }).click();
+  await expect(panel(page).getByText("Checked.")).toHaveCount(2);
+  await panel(page).getByRole("button", { name: "Retry with fresh reads" }).click();
+  await expect(panel(page).getByText("Checked.")).toHaveCount(3);
+  const [, replay, fresh] = studio.requests.filter(item => item.path === "/api/agent-lab/chat")
+    .map(item => item.body as AgentQuestion);
+  expect(replay).toEqual({ ...request, tools: { ...request.tools, replay: true } });
+  expect(fresh!.tools!.cloud).toBeUndefined();
+  expect(fresh!.tools!.groups).toEqual(["map"]);
+  expect(JSON.parse(fresh!.context!).source.mode).toBe("prod");
+});
+
+test("mismatched observation details cannot authorize cloud reads", async ({ page, studio }) => {
+  cloudFixture(studio, "identity");
+  await studio.goto("/graphql");
+  await open(page);
+  await trigger(page).click();
+  await expect(check(page, "Cloud reads")).toBeDisabled();
+  await expect(page.getByRole("dialog")).not.toContainText("222233334444");
+});
+
+for (const [fault, reason] of [
+  ["region", "AWS MCP is unavailable in the selected region"],
+  ["expired", "The deployment observation is out of date"],
+  ["appId", "Cloud reads require a target with an application ID and stage"],
+  ["stage", "Cloud reads require a target with an application ID and stage"],
+  ["tags", "Cloud reads require a matching account and tagged app stacks"],
+] as const) test(`cloud reads explain ineligibility for ${fault}`, async ({ page, studio }) => {
+  cloudFixture(studio, fault);
+  await studio.goto("/graphql");
+  await open(page);
+  await trigger(page).click();
+  await expect(page.getByRole("dialog")).toContainText(reason);
+  await expect(check(page, "Cloud reads")).toBeDisabled();
+  await expect(check(page, "Cloud reads")).not.toBeChecked();
+  expect(studio.requests.some(request => request.path === "/api/agent-lab/chat")).toBe(false);
 });

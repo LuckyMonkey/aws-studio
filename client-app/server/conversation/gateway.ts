@@ -4,6 +4,7 @@ import type { AgentGatewayCatalog, AgentStreamEvent, AgentToolSelection } from "
 import type { ConversationContext } from "../../shared/agent-context";
 import type { Mode, Snapshot } from "../../shared/model";
 import { availableSkills, skillTool } from "./skills";
+import { cloudTools, isCloudBinding, type CloudOwner } from "./aws-cloud";
 import { documentationTools } from "./aws-docs";
 import { runtimeTools } from "./runtime";
 import type { DevelopmentLogReadOwner } from "../development-logs";
@@ -23,6 +24,7 @@ import {
 
 export interface GatewayOwner {
   snapshot(): Snapshot | undefined;
+  deploy?: CloudOwner;
   logs?: DevelopmentLogReadOwner;
   cachedLocal?(): LocalRunView | undefined;
 }
@@ -45,9 +47,10 @@ function selection(value: unknown): AgentToolSelection {
     !input ||
     typeof value !== "object" ||
     Array.isArray(input) ||
-    Object.keys(input).some((key) => !["groups", "skills", "requestId", "replay"].includes(key)) ||
+    Object.keys(input).some((key) => !["groups", "skills", "requestId", "replay", "cloud"].includes(key)) ||
     !names(input.groups) ||
     !names(input.skills) ||
+    (input.groups.includes("cloud") ? !isCloudBinding(input.cloud) : Object.hasOwn(input, "cloud")) ||
     typeof input.requestId !== "string" ||
     !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(input.requestId) ||
     (input.replay !== undefined && typeof input.replay !== "boolean")
@@ -71,6 +74,7 @@ function group(id: string, label: string, description: string, tools: Tool[], op
   };
 }
 function inventory(source: ToolSource, owner: GatewayOwner) {
+  const model = source.snapshot.models[source.mode];
   const groups = [
     group("map", "Map", "Look up declarations, descriptions, connections and issues.", mapTools(source)),
     group(
@@ -94,6 +98,16 @@ function inventory(source: ToolSource, owner: GatewayOwner) {
       { scope: "aws", defaultEnabled: false },
     ),
   ];
+  if (owner.deploy && !model.stale && model.status === "ok")
+    groups.push(
+      group(
+        "cloud",
+        "Cloud reads",
+        "Uses the selected profile for app stack status and Lambda observations via AWS MCP. AWS usage may incur charges.",
+        cloudTools(undefined, undefined, undefined, model),
+        { scope: "aws", defaultEnabled: false },
+      ),
+    );
   const skills = availableSkills(source);
   return { groups: groups.filter((g) => g.tools.length), skills };
 }
@@ -204,7 +218,21 @@ export class ConversationGateway {
       for (const name of enabled.groups) {
         const group = groups.find((g) => g.info.id === name);
         if (!group || group.info.unavailable) return reject("A tool group is unavailable for this project.");
-        for (const tool of group.tools) readers.set(tool.name, tool);
+        let tools = group.tools;
+        if (name === "cloud") {
+          if (
+            !this.owner.deploy ||
+            !enabled.cloud ||
+            model.stale ||
+            model.status !== "ok" ||
+            context.source.stale ||
+            context.source.evaluating
+          )
+            return reject("Cloud reads require a fresh model and selected AWS target.");
+          tools = cloudTools(this.owner.deploy, enabled.cloud, mode, model);
+          if (!tools.length) return reject("Check the deployment in Deploy before enabling cloud reads.");
+        }
+        for (const tool of tools) readers.set(tool.name, tool);
       }
       const selected = skills.filter((skill) => enabled.skills.includes(skill.name));
       if (selected.length !== enabled.skills.length)
