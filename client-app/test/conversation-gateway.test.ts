@@ -1,3 +1,5 @@
+import path from "node:path";
+import { renameSync } from "node:fs";
 import { test } from "node:test";
 import assert from "./support/assert";
 import { randomUUID } from "node:crypto";
@@ -235,4 +237,55 @@ test("Excluding context still uses the private provider transport with no tools"
     (await service.chat({ provider: "codex", messages: [{ role: "user", content: "Hello" }] })).answer,
     "OK",
   );
+});
+
+test("Only the opened release supplies framework guides, gated by model features", async (t) => {
+  const { snapshot, dispose } = await taskBoard();
+  t.after(dispose);
+  const gateway = new ConversationGateway({ snapshot: () => snapshot });
+  const catalog = gateway.catalog("dev");
+  const names = catalog.skills.filter((s) => s.layer === "framework").map((s) => s.name);
+  for (const expected of [
+    "declarations",
+    "auth-flows",
+    "database-changes",
+    "agentcore",
+    "workflows-and-events",
+    "dev-deployment",
+    "typed-contracts",
+    "network-and-egress",
+  ])
+    assert.ok(names.includes(expected), expected);
+  assert.ok(!names.includes("prod-deployment"));
+  assert.ok(gateway.catalog("prod").skills.some((s) => s.name === "prod-deployment"));
+  const session = gateway.open(
+    { skills: names, groups: [], requestId: randomUUID() },
+    capture(snapshot),
+    {},
+    new AbortController().signal,
+  );
+  const guide = await session.call("load_skill", { name: "declarations" });
+  assert.match(JSON.stringify(guide), /FRAMEWORK.md/);
+  const bare = {
+    ...snapshot,
+    models: {
+      ...snapshot.models,
+      dev: {
+        ...snapshot.models.dev,
+        managedDatabase: undefined,
+        targets: [],
+        routes: [],
+        gateways: [],
+        networks: [],
+      },
+    },
+  };
+  const filtered = new ConversationGateway({ snapshot: () => bare }).catalog("dev");
+  for (const feature of ["database-changes", "agentcore", "network-and-egress", "typed-contracts"])
+    assert.ok(!filtered.skills.some((s) => s.name === feature));
+  const directory = path.join(snapshot.repositoryRoot, "node_modules/aws-studio/docs/skills");
+  renameSync(directory, directory + ".unavailable");
+  const without = gateway.catalog("dev").skills;
+  assert.ok(without.every((s) => s.layer === "studio"));
+  assert.ok(without.some((s) => s.name === "studio-navigation"));
 });

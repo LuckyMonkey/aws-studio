@@ -374,6 +374,13 @@ says when to request guidance with `load_skill`. Studio supplies `explain-the-pr
 as untrusted. Enabling a guide cannot authorize an operation. Results go to your signed-in
 provider. Review authored descriptions and the README before sharing them.
 
+**Pinned framework** guides come only from the opened app’s admitted physical
+`node_modules/aws-studio/docs/skills` tree. Each matches a packaged guide or playbook.
+The host filters by declared features and source mode. For example, the AgentCore
+guide requires an agent or agent gateway. Existing pins without that directory keep
+Studio guides and tools. Choose a reviewed framework upgrade only when you need its
+guidance. Rolling back to a supported older pin removes that layer automatically.
+
 Expand a tool call to inspect its arguments, result, freshness and omissions. A result
 is at most 4,000 JSON characters. A cursor continues a bounded result. Declared facts do
 not establish runtime or deployment status. Retry uses the same capture and recorded

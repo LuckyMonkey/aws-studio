@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveProjectInstallation } from "../project-release";
 import { parseDocument } from "yaml";
 import type { AgentGatewayCatalog } from "../../shared/agent-lab";
 import { safeText, stringField, type Tool, type ToolSource } from "./tools";
@@ -63,12 +64,44 @@ function readSkills(root: string, layer: SkillInfo["layer"]): Skill[] {
   return result;
 }
 
+/** An admitted project owns its guides. An earlier release may have none. */
+function frameworkSkills(root: string) {
+  try {
+    const { framework } = resolveProjectInstallation(root);
+    return readSkills(path.join(framework, "docs", "skills"), "framework");
+  } catch {
+    return [];
+  }
+}
+
 export function availableSkills({ snapshot, mode }: ToolSource) {
-  return readSkills(host, "studio").filter(
-    (skill) =>
-      !["debug-a-request", "local-runtime"].includes(skill.name) ||
-      (mode === "dev" && snapshot.models.dev.targets.some((target) => target.lanes.local)),
-  );
+  const model = snapshot.models[mode];
+  const auth = model.routes.some((r) => r.auth || r.authorizer) || !!model.cognitoAuthorizerResource;
+  const used: Record<string, boolean> = {
+    declarations: true,
+    "auth-flows": auth,
+    "database-changes": !!model.managedDatabase,
+    "typed-contracts": model.routes.some((r) => r.path === "/graphql" || r.path.endsWith("/graphql")),
+    "feature-across-workloads": model.targets.length > 1,
+    "dev-deployment": mode === "dev",
+    "prod-deployment": mode === "prod",
+    agentcore:
+      model.targets.some((t) => t.kind === "agent") ||
+      !!model.gateways?.some((g) => g.protocol === "agentcore"),
+    "network-and-egress": !!model.networks?.length,
+    "workflows-and-events": !!(model.workflows.length || model.triggers?.length),
+    "inputs-and-secrets": model.resources.some((r) => r.kind === "input" || r.kind === "secret"),
+  };
+  const studio = readSkills(host, "studio").filter((skill) => {
+    if (["debug-a-request", "local-runtime"].includes(skill.name))
+      return mode === "dev" && model.targets.some((t) => t.lanes.local);
+    if (skill.name === "review-access") return auth || model.targets.length > 0;
+    return true;
+  });
+  return [
+    ...studio,
+    ...frameworkSkills(snapshot.repositoryRoot).filter((skill) => used[skill.name] === true),
+  ];
 }
 
 export function skillTool(skills: Skill[]): Tool {
