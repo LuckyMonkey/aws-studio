@@ -280,7 +280,7 @@ All prefixes in this table are relative to `/api`.
 | `/stateful-resources` | `server/stateful-resources.ts`: lifecycle inventory, reviews and operations |
 | `/websockets/defaults` | Starting endpoint URLs; not a proxy for WebSocket traffic |
 | `/commands/:name` | Fixed allowlisted commands with bounded output and runtime |
-| `/agent-lab` | `/status` checks native CLI login; `/models?provider=codex\|claude` discovers the CLI's model choices without inference; `/chat` answers a bounded conversation with optional validated model selection, fixed product context and cancellation on disconnect. See [local coding agents](../../framework-studio/local-agent-lab.md) |
+| `/agent-lab` | `/status` checks native CLI login; `/models?provider=codex\|claude` discovers the CLI's model choices without inference; `/chat` answers a bounded conversation with optional validated model selection, optional captured context and cancellation on disconnect. `/gateway?mode=dev` or `prod` lists available read-only tools and skills. Tool-enabled chats stream NDJSON and support in-memory replay. See [local coding agents](../../framework-studio/local-agent-lab.md) |
 | `/agent-tasks` | Durable Coding list/submission; `/:id/events?after=<seq>` replay; proposal, cancel/resume, permission, reject, digest-bound contract continue/approve/refresh/activate and terminal cleanup; `/recovery` inspection and explicit typed restore/keep; `/runtime-upgrade` inspected host status and explicit UUID-bound host restart |
 
 Unknown API routes return JSON 404. There are no `/edits/undo` or `/edits/redo` routes.

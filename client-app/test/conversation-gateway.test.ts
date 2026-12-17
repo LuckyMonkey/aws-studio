@@ -1,0 +1,153 @@
+import { test } from "node:test";
+import assert from "./support/assert";
+import { randomUUID } from "node:crypto";
+import { taskBoard, capture } from "./conversation/fixture";
+import { questions, score } from "./conversation/questions";
+import { conversationPrompt as packed } from "./conversation/packed";
+import { AgentLabService, conversationPrompt } from "../server/agent-lab";
+import { ConversationGateway, RESULT_LIMIT } from "../server/conversation/gateway";
+import { safeText } from "../server/conversation/tools";
+import type { AgentStreamEvent } from "../shared/agent-lab";
+
+test("Task Board inventory, bounded evidence and replay", async (t) => {
+  const { snapshot, dispose } = await taskBoard();
+  t.after(dispose);
+  const context = capture(snapshot);
+  let current: typeof snapshot | undefined = snapshot;
+  const owner = { snapshot: () => current };
+  const gateway = new ConversationGateway(owner);
+  const catalog = gateway.catalog("dev");
+  assert.deepEqual(
+    catalog.skills.filter((s) => s.layer === "studio").map((s) => s.name),
+    ["debug-a-request", "explain-the-project", "studio-navigation"],
+  );
+  assert.ok(!gateway.catalog("prod").skills.some((s) => s.name === "debug-a-request"));
+  const selection = { requestId: randomUUID(), groups: ["map"], skills: ["debug-a-request"] };
+  const signal = new AbortController().signal;
+  const events: AgentStreamEvent[] = [];
+  const messages = [{ role: "user" as const, content: questions[0]!.question }];
+  const session = gateway.open(selection, context, messages, signal, (e) => events.push(e));
+  assert.deepEqual(session.tools.map((t) => t.name).sort(), [
+    "connections",
+    "describe",
+    "issues",
+    "load_skill",
+    "overview",
+    "search",
+  ]);
+  const read = async (name: string, args: unknown = {}) => {
+    const result = (await session.call(name, args)) as any;
+    assert.ok(JSON.stringify(result).length <= RESULT_LIMIT);
+    assert.equal(result.provenance, "declared");
+    return result;
+  };
+  const overview = await read("overview");
+  assert.deepEqual(overview.data[0].counts.workloads, 31);
+  assert.equal(overview.data[0].counts.routes, 19);
+  assert.equal(overview.data[0].counts.resources, 125);
+  assert.equal((await read("describe", { ids: ["lambda:sign-in"] })).data[0].compute.memoryMiB, 128);
+  assert.ok(
+    (await read("connections", { id: "lambda:sign-in", direction: "outgoing" })).data.some(
+      (r: any) => r.to === "resource:cognito.trustedOriginsCsv",
+    ),
+  );
+  const page = await read("search", { query: "resource" });
+  assert.ok(page.truncated && page.cursor);
+  const next = await read("search", { cursor: page.cursor, query: "resource" });
+  assert.notEqual(next.data[0].id, page.data[0].id);
+  assert.ok((await read("search", { cursor: page.cursor, query: "changed" })).error);
+  assert.match((await read("load_skill", { name: "debug-a-request" })).data[0].body, /olderErrorsUnread/);
+  assert.ok((await read("load_skill", { name: "studio-navigation" })).error);
+  await assert.rejects(session.call("overview", {}), /limit/);
+  assert.equal(events.length, 16);
+  assert.equal(questions.length, 30);
+  const prompt = conversationPrompt(messages, context, session);
+  assert.ok(prompt.length < 3500);
+  assert.ok(prompt.length < packed(messages, context).length / 2);
+  assert.ok(!prompt.includes("Signs users in with Cognito"));
+  assert.deepEqual(score(1, "128 MiB", ""), { correct: true, grounded: false });
+  current = undefined;
+  const retry = gateway.open({ ...selection, replay: true }, context, messages, signal, (e) =>
+    events.push(e),
+  );
+  assert.deepEqual(await retry.call("overview", {}), overview);
+  assert.match(JSON.stringify(events.at(-1)), /"replayed":true/);
+  assert.match(JSON.stringify(await retry.call("issues", {})), /No recorded result/);
+  assert.throws(() => gateway.open({ ...selection, replay: true }, context, [], signal), /unavailable/);
+  gateway.clear();
+  assert.throws(() => gateway.open({ ...selection, replay: true }, context, messages, signal), /unavailable/);
+});
+
+test("Privacy canaries, capability filtering and both service paths", async (t) => {
+  const { snapshot, dispose } = await taskBoard();
+  t.after(dispose);
+  const model = snapshot.models.dev;
+  const id = model.targets[0]!.ref;
+  const poison = "PRIVATE_CANARY";
+  const data = {
+    ...snapshot,
+    descriptions: { values: { [id]: "password=" + poison + " /Users/" + poison + " 123456789012" } },
+    models: {
+      ...snapshot.models,
+      dev: {
+        ...model,
+        edges: [],
+        routes: [],
+        networks: [],
+        gateways: [],
+        targets: [
+          {
+            ...model.targets[0]!,
+            environment: [{ name: "SAFE", value: { kind: "literal" as const, value: poison } }],
+          },
+        ],
+        resources: model.resources.map((r) => ({ ...r, default: poison, authoredValue: poison })),
+        diagnostics: [{ severity: "error" as const, stage: "load" as const, message: poison }],
+      },
+    },
+  };
+  const context = capture(data);
+  const selection = { requestId: randomUUID(), groups: ["map"], skills: [] };
+  const events: AgentStreamEvent[] = [];
+  const service = new AgentLabService({
+    owner: { snapshot: () => data },
+    runProvider: async ({ gateway, prompt }) => {
+      assert.doesNotMatch(prompt, /PRIVATE_CANARY|123456789012/);
+      assert.ok(
+        !gateway.tools.some((t) => ["connections", "load_skill", "routes", "network"].includes(t.name)),
+      );
+      await gateway.call("describe", { ids: [id, model.resources[0]!.id] });
+      await gateway.call("issues", {});
+      await gateway.call("search", { query: "password=" + poison });
+      await gateway.call("describe", { ids: [id], path: poison });
+      return { answer: "Done" };
+    },
+  });
+  t.after(() => service.dispose());
+  for (const provider of ["claude", "codex"]) {
+    const payload = {
+      provider,
+      tools: { ...selection, requestId: randomUUID() },
+      context: JSON.stringify(context),
+      messages: [{ role: "user", content: "Describe this." }],
+    };
+    assert.equal((await service.chat(payload, undefined, (e) => events.push(e))).answer, "Done");
+    await assert.rejects(service.chat({ ...payload, context: undefined }), /Include Studio context/);
+    await assert.rejects(
+      service.chat({ ...payload, tools: { ...selection, groups: ["shell"] } }),
+      /unavailable/,
+    );
+    await assert.rejects(
+      service.chat({
+        ...payload,
+        context: JSON.stringify({ ...context, source: { ...context.source, revision: "stale" } }),
+        tools: selection,
+      }),
+      /Source changed/,
+    );
+  }
+  assert.equal(events.length, 16);
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE_CANARY|123456789012/);
+  assert.equal(safeText("https://docs.aws.amazon.com/"), "https://docs.aws.amazon.com/");
+  assert.doesNotMatch(safeText("C:\\private\\PRIVATE_CANARY"), /CANARY/);
+});

@@ -308,7 +308,7 @@ async function configureServer(
   const graphqlChain = new GraphQLChainService(repositoryRoot);
   defer(() => graphqlChain.dispose());
   defer(() => commands.dispose());
-  const agentLab = new AgentLabService();
+  const agentLab = new AgentLabService({ owner: { snapshot: () => builder.current?.snapshot } });
   defer(() => agentLab.dispose());
   const agentTasks = new AgentTaskClient(repositoryRoot, process.env.FRAMEWORK_STUDIO_AGENT_STATE_DIRECTORY, () => ({
     id: runtimeId, identity: processIdentity(runtimeId), port, token, protocol: STUDIO_PROTOCOL_VERSION, restartKey,

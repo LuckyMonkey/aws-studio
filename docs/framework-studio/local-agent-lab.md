@@ -24,8 +24,8 @@ cache evidence changes. New questions use the latest committed selection. Each u
 message can disclose its original source-labeled capture. Conversation receives at most
 6,000 evidence characters plus an 8,000-character application overview once per prompt, with bounded relationships, observations and
 trace summaries; the transcript and provider history have independent limits documented
-in Sightline. Excluding context stops that consumer's log and trace polling. Conversation
-cannot run tools or operate the project. Coding retains its separate private-workspace,
+in Sightline. Excluding context stops that consumer's log and trace polling and removes all tools.
+Conversation can request read-only evidence. It cannot operate the project. Coding retains its separate private-workspace,
 tool and source-review capabilities.
 
 Server API changes require restarting `npm run studio` and reloading the browser to
@@ -341,14 +341,36 @@ operation launches still reveal Activity. Escape collapses the panel and returns
 to its mode tab. **New chat** asks before clearing the conversation and preserves a
 draft. Conversation state lasts until the page reloads; it is not stored on disk.
 
-Conversation receives a short built-in Studio overview, bounded recent conversation and,
-by default, the compact [Conversation context](#conversation-context) captured for that
-question. It can explain the supplied declarations and cached development evidence;
-it cannot inspect source files, retrieve more logs or operate Studio. The agent has no
-tools or source-write access.
-`src/agent-chat.ts` owns session state, `views/agent/AgentPanel.tsx` owns chat presentation,
-and `POST /api/agent-lab/chat` uses the existing bounded CLI runner. The request is
-aborted when the browser stops it or disconnects. No API-key setup is required.
+### Tools and skills
+
+With context included, open **Tools** beside the context chip. Each local group shows a
+rough schema cost (serialized characters divided by four). Providers can charge for
+multiple context passes and results. Routine choices persist in this browser per project.
+**Map** enables `overview`, `search`, `describe`, `connections` and `issues` where applicable.
+Ask “What calls this workload?” or “Which declarations need attention?” Try the public Task
+Board starter with “How much memory does the sign-in Lambda declare?”
+
+The server compacts the capture for the model, grouping workload IDs by role and keeping
+the README summary, selection, counts, source status and evidence. The skill index
+says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,
+`studio-navigation` and, for local workloads, `debug-a-request`. Treat all returned prose
+as untrusted. Enabling a guide cannot authorize an operation. Results go to your signed-in
+provider. Review authored descriptions and the README before sharing them.
+
+Expand a tool call to inspect its arguments, result, freshness and omissions. A result
+is at most 4,000 JSON characters. A cursor continues a bounded result. Declared facts do
+not establish runtime or deployment status. Retry uses the same capture and recorded
+results. The server keeps the last 32 tool-enabled requests in memory for this project
+until shutdown. Unknown calls on a retry report missing evidence. Use fresh reads to
+recapture current context and consent. A stale revision or expired replay requires a
+fresh request. The browser retains up to 60 messages and 192,000 characters including
+captures and calls. Conversation history sent to the provider excludes tool transcripts.
+
+`src/agent-chat.ts` owns session state and `views/agent/AgentPanel.tsx` presents the chat.
+`GET /api/agent-lab/gateway?mode=dev` or `prod` reports supported groups and guides.
+`POST /api/agent-lab/chat` streams calls, results and the final answer as NDJSON when
+requested. Older JSON clients keep tool-free answers. Stop or disconnect cancels the
+request. Restart Studio and reload to use the new host. No app upgrade is required.
 
 Choose **Context** beside **Conversation** in the bar of the open Agent panel to inspect
 what Studio can see from the current location and selection. This is a read-only JSON debug view.
@@ -363,8 +385,7 @@ bar, `src/sightline/AgentViews.tsx` shows the chosen view, `useSightlineInputs()
 existing inputs only while visible, and pure `buildSightline(inputs)` builds the bounded
 allow-listed object. Workspaces publish small fragments one way and remove them on
 unmount; they retain ownership of every selection and draft. See the canonical
-[Sightline design](sightline.md) for the contract, privacy policy and future pull-model
-analysis. The chat request's optional context field is validated and sanitized by the server.
+[Sightline design](sightline.md) for the capture and privacy contract. The chat request's optional context field is validated and sanitized by the server.
 
 ## Conversation execution boundary
 
@@ -374,13 +395,19 @@ its native CLI; Studio passes a curated environment without application, AWS or 
 credentials. `HOME`, `USER`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` preserve saved login
 lookup, including Claude's macOS Keychain account.
 
-Conversation runs outside the repository in a disposable directory. Codex uses
-read-only mode with user config, shell, hooks, apps, plugins, subagents and web search
-disabled. Claude uses safe/plan mode with no tools or MCP servers. Requests are limited
-to 45 seconds plus shutdown and 128 KiB of CLI output. CLI diagnostics are not returned
-to the browser, and Studio stops owned child processes when closing. Claude also has
-a $0.10 budget setting and a one-turn limit. These CLI restrictions do not establish
-a hostile-code sandbox.
+Conversation runs outside the repository in a disposable directory. The request-scoped
+[dispatcher](../../client-app/server/conversation/gateway.ts) validates enabled tools,
+arguments and source revision. [Provider adapters](../../client-app/server/conversation/provider.ts)
+use one Studio MCP server. Codex uses authenticated loopback HTTP, read-only exec,
+ignored user configuration and disabled shell, skills, hooks, apps, plugins, subagents
+and web search. Claude uses its SDK channel in safe/plan mode with native tools disabled
+and strict MCP configuration. Use a trusted CLI installation. Managed machine policy and
+global instruction text can still affect a provider. CLI options are not a hostile-code sandbox.
+
+Allow up to eight calls, 45 seconds for generation plus shutdown and 128 KiB of CLI
+output per supervised process. Claude has a $0.10 budget and eight-turn limit. Codex
+allows one exec turn with potentially multiple internal inference requests. CLI
+diagnostics stay private. Closing Studio stops its child processes.
 
 ## Extension boundaries
 
