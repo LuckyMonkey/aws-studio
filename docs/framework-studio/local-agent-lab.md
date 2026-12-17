@@ -381,6 +381,29 @@ guide requires an agent or agent gateway. Existing pins without that directory k
 Studio guides and tools. Choose a reviewed framework upgrade only when you need its
 guidance. Rolling back to a supported older pin removes that layer automatically.
 
+**Project skills** are optional. Add a regular file at
+`framework-config/studio/skills/board-guide/SKILL.md` in your own project.
+
+```markdown
+---
+name: board-guide
+description: Explain how to read the task board.
+---
+Use routes to find the board entry point. Check the declared authorization and
+describe the handler before explaining which part of the project serves the board.
+```
+
+Review project-supplied text before enabling it. Its name and description appear
+in the panel. Enabling it shares its index entry and permits the provider to read
+the body with `load_skill`. Never put private values in skills. The name must match the
+directory (1–64 lowercase letters, digits or single internal hyphens). Use a nonempty
+description up to 1,024 characters, at most 2,048 characters of YAML front matter and
+a prose body up to 3,000 characters. Files are limited to 8 KiB. Studio lists up to
+12 project guides from the first 64 sorted entries. Studio and framework names are
+reserved. Invalid files, aliases, symlinks, hard links, tool permissions and scripts
+are ignored. Disable or remove a guide to opt out. Refresh the panel after changing
+the catalog. The next fresh request captures the current version.
+
 Expand a tool call to inspect its arguments, result, freshness and omissions. A result
 is at most 4,000 JSON characters. A cursor continues a bounded result. Declared facts do
 not establish runtime or deployment status. Retry uses the same capture and recorded

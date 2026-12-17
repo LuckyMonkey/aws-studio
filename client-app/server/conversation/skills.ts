@@ -17,7 +17,7 @@ const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 function readSkills(root: string, layer: SkillInfo["layer"]): Skill[] {
   const result: Skill[] = [];
   try {
-    if (path.relative(root, realpathSync(root)) !== "") return result;
+    if (!lstatSync(root).isDirectory() || path.relative(root, realpathSync(root)) !== "") return result;
     for (const name of readdirSync(root).sort().slice(0, 64)) {
       if (name.length > 64 || !namePattern.test(name)) continue;
       try {
@@ -92,7 +92,15 @@ export function availableSkills({ snapshot, mode }: ToolSource) {
     "workflows-and-events": !!(model.workflows.length || model.triggers?.length),
     "inputs-and-secrets": model.resources.some((r) => r.kind === "input" || r.kind === "secret"),
   };
-  const studio = readSkills(host, "studio").filter((skill) => {
+  const studioGuides = readSkills(host, "studio");
+  const reserved = new Set([...studioGuides.map((guide) => guide.name), ...Object.keys(used)]);
+  const project = readSkills(
+    path.join(snapshot.repositoryRoot, "framework-config", "studio", "skills"),
+    "project",
+  )
+    .filter((skill) => !reserved.has(skill.name))
+    .slice(0, 12);
+  const studio = studioGuides.filter((skill) => {
     if (["debug-a-request", "local-runtime"].includes(skill.name))
       return mode === "dev" && model.targets.some((t) => t.lanes.local);
     if (skill.name === "review-access") return auth || model.targets.length > 0;
@@ -101,6 +109,7 @@ export function availableSkills({ snapshot, mode }: ToolSource) {
   return [
     ...studio,
     ...frameworkSkills(snapshot.repositoryRoot).filter((skill) => used[skill.name] === true),
+    ...project,
   ];
 }
 

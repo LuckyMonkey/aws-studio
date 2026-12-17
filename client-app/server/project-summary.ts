@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import path from "node:path";
 
 /** Long enough for a README's opening paragraph, short enough to sit in every Conversation capture. */
@@ -48,8 +48,8 @@ export function readProjectSummary(root: string): { readonly text: string; reado
     const file = readdirSync(root).find((name) => /^readme\.md$/i.test(name));
     if (!file) return undefined;
     const absolute = path.join(root, file);
-    const stats = statSync(absolute);
-    if (!stats.isFile() || stats.size > README_READ_LIMIT) return undefined;
+    const stats = lstatSync(absolute);
+    if (!stats.isFile() || stats.nlink !== 1 || stats.size > README_READ_LIMIT) return undefined;
     const text = projectSummaryFrom(readFileSync(absolute, "utf8"));
     return text ? { text, file } : undefined;
   } catch {
