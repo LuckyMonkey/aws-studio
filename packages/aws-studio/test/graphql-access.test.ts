@@ -198,8 +198,22 @@ function teams() {
     access: { model: "Note" },
     fields: (t) => ({ id: t.exposeID("id"), title: t.exposeString("title") }),
   });
+  const user = builder.objectRef<{ id: string }>("User").implement({
+    access: { model: "User" },
+    fields: (t) => ({ id: t.exposeID("id") }),
+  });
   builder.queryType({ fields: (t) => ({
     notes: t.field({ type: [note], resolve: () => { log.push("resolve notes"); return store.Note; } }),
+    // First sign-in: the session has no application user until this creates one.
+    provision: t.field({
+      type: user, nullable: true, args: { identify: t.arg.boolean({ required: true }) },
+      resolve: (_, args, context) => {
+        const created = { id: "b" };
+        store.User.push(created);
+        if (args.identify) context.access.identify?.(created);
+        return created;
+      },
+    }),
   }) });
   builder.mutationType({ fields: (t) => ({
     // Renames a note and leaves its team: the write changes the facts the payload is judged on.
@@ -221,13 +235,16 @@ function teams() {
     copy: t.field({
       type: note, args: { id: t.arg.id({ required: true }), team: t.arg.string({ required: true }), skipSecond: t.arg.boolean() },
       access: { model: "Note", verb: "create" },
-      resolve: (_, { id, team, skipSecond }, context, info) =>
-        withGraphQLAccessMutation(context, info, { row: { id, teamId: "T", title: "Copy" }, assigned: { title: "Copy" }, runtime }, async () => {
+      resolve: (_, { id, team, skipSecond }, context, info) => {
+        log.push("resolve copy");
+        return withGraphQLAccessMutation(context, info, { row: { id, teamId: "T", title: "Copy" }, assigned: { title: "Copy" }, runtime }, async () => {
+          log.push("write copy");
           if (!skipSecond) await authorizeGraphQLAccessWrite(context, info, { model: "Note", verb: "create", row: { id: `${id}-b`, teamId: team, title: "Copy" }, assigned: { title: "Copy" }, runtime });
           const created = { id, teamId: "T", title: "Copy" };
           store.Note.push(created);
           return created;
-        }),
+        });
+      },
     }),
   }) });
   const schema = builder.toSchema();
@@ -239,16 +256,36 @@ function teams() {
   return { schema, store, log, context, snapshots: () => snapshots };
 }
 
-test("the viewer is loaded where a check needs it, after a root resolver has run", async () => {
+test("the viewer is loaded once, before a bound field resolves, never inside a write", async () => {
   const world = teams();
-  const listed = await graphql({ schema: world.schema, source: "{ notes { id } }", contextValue: world.context() });
+  const listed = await graphql({ schema: world.schema, source: "{ notes { id title } }", contextValue: world.context() });
   assert.equal(listed.errors, undefined);
-  assert.deepEqual(world.log, ["resolve notes", "viewer"]);
+  assert.deepEqual(world.log, ["viewer", "resolve notes"]);
+  world.log.length = 0;
+  const copied = await graphql({ schema: world.schema, source: 'mutation { copy(id: "N3", team: "T") { id } }', contextValue: world.context() });
+  assert.equal(copied.errors, undefined);
+  // A check inside the repository transaction reads no session.
+  assert.deepEqual(world.log, ["viewer", "resolve copy", "write copy"]);
   world.log.length = 0;
   const failing = { access: createGraphQLAccessContext(world.context().access.runtime, async () => { throw new GraphQLError("User not found"); }) };
-  const refused = await graphql({ schema: world.schema, source: 'mutation { copy(id: "N3", team: "T") { id } }', contextValue: failing });
+  const refused = await graphql({ schema: world.schema, source: 'mutation { copy(id: "N4", team: "T") { id } }', contextValue: failing });
   assert.equal(refused.errors?.[0]?.message, "User not found");
-  assert.equal(world.store.Note!.length, 2, "nothing was written");
+  assert.deepEqual(world.log, [], "an unidentified request never reaches the resolver");
+  assert.equal(world.store.Note!.some((note) => note.id === "N4"), false, "nothing was written");
+});
+
+test("a resolver that provisions the session's user identifies it for the rest of the request", async () => {
+  const world = teams();
+  const source = "query($identify: Boolean!) { provision(identify: $identify) { id } }";
+  // The session matches no row until its user exists, so without identify the new row stays hidden.
+  const hidden = await graphql({ schema: world.schema, source, variableValues: { identify: false }, contextValue: world.context("nobody") });
+  assert.deepEqual(JSON.parse(JSON.stringify(hidden.data)), { provision: null });
+  const shown = await graphql({ schema: world.schema, source, variableValues: { identify: true }, contextValue: world.context("nobody") });
+  assert.equal(shown.errors, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(shown.data)), { provision: { id: "b" } });
+  // The identity is the resolver's to set for its own request only.
+  const other = world.context("nobody");
+  assert.deepEqual(await other.access.viewer(), { id: "nobody" });
 });
 
 test("a runtime factory gives the payload of a committed write fresh access facts", async () => {

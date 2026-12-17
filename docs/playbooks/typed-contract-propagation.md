@@ -165,6 +165,8 @@ outages into NOT_FOUND or unauthorized responses.
 User is the existing exception: `currentUser` may provision from a verified Cognito
 identity, and `updateCurrentUser` writes by session sub. It exposes a CurrentUser view,
 not a generic owner CRUD model. Do not copy its provisioning into new model resolvers.
+With Access Graph, the session's viewer matches no row until that user exists; the
+provisioning resolver calls `context.access.identify(viewer)` once it has created them.
 
 ## 5. Frontend rules
 

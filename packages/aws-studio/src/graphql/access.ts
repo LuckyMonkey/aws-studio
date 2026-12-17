@@ -64,12 +64,23 @@ export interface GraphQLAccessContext {
    * plugin calls it after each authorized write completes.
    */
   readonly refresh?: () => void;
+  /**
+   * Present when the context came from `createGraphQLAccessContext`: points the
+   * request at the application user a resolver has just created for this
+   * session (first sign-in provisioning). The field's result, its payload's
+   * fields and later writes are judged as that user.
+   */
+  readonly identify?: (viewer: AccessViewer) => void;
 }
 
 /**
  * Use a request snapshot and a viewer lookup derived from the verified session.
- * The viewer is loaded once, when a check first needs it. Pass a factory such
- * as `() => database.access.forRequest()` instead of a snapshot so a mutation's
+ * The viewer is loaded once, before the first bound field resolves, so an
+ * unauthenticated request never reaches a resolver and a write's check never
+ * reads the session inside the write's transaction. A session without an
+ * application user yet loads a viewer that matches no row; the resolver that
+ * creates the user calls `identify`. Pass a factory such as
+ * `() => database.access.forRequest()` instead of a snapshot so a mutation's
  * payload is judged against the facts its write changed (a membership it
  * created or removed), not the ones the request read before it.
  */
@@ -79,11 +90,13 @@ export function createGraphQLAccessContext(
 ): GraphQLAccessContext {
   let viewer: Promise<AccessViewer> | undefined;
   const load = () => viewer ??= Promise.resolve().then(loadViewer);
-  if (typeof runtime !== "function") return { runtime, viewer: load };
+  const identify = (next: AccessViewer) => { viewer = Promise.resolve({ ...next }); };
+  if (typeof runtime !== "function") return { runtime, viewer: load, identify };
   let current = runtime();
   return {
     get runtime() { return current; },
     viewer: load,
+    identify,
     refresh: () => { current = runtime(); },
   };
 }
@@ -254,15 +267,13 @@ class AccessGraphPlugin<Types extends SchemaTypes> extends BasePlugin<Types> {
     const column = field && parent ? this.policyOptions().policy.models[parent]?.fields[field] : undefined;
     return async (source, args, context, info) => {
       const access = requestAccess(context);
-      // The viewer is loaded where a check needs it: before a parent's field is
-      // resolved, after a root field has resolved, and inside a write's check.
+      // Loaded before the resolver runs, and memoized: a write's check inside
+      // the repository transaction reads no session.
+      const viewer = await access.viewer();
       if (parent) {
         const row = accessRow(source);
-        if (permission || column) {
-          const viewer = await access.viewer();
-          if (permission && !(await access.runtime.can(parent, row, viewer, permission))) return null;
-          if (column && !(await access.runtime.readable(parent, field!, row, viewer))) return null;
-        }
+        if (permission && !(await access.runtime.can(parent, row, viewer, permission))) return null;
+        if (column && !(await access.runtime.readable(parent, field!, row, viewer))) return null;
       }
       const write: WriteState | undefined = mutation ? { binding: mutation, access } : undefined;
       if (write) writes.set(info, write);
@@ -279,8 +290,9 @@ class AccessGraphPlugin<Types extends SchemaTypes> extends BasePlugin<Types> {
         if (write) writes.delete(info);
       }
       if (!resultModel || result == null) return result;
-      const viewer = await access.viewer();
-      if (!list) return await access.runtime.visible(resultModel, accessRow(result), viewer) ? result : null;
+      // The resolver may have identified the user it provisioned.
+      const judged = await access.viewer();
+      if (!list) return await access.runtime.visible(resultModel, accessRow(result), judged) ? result : null;
       if (!Array.isArray(result)) throw new GraphQLError("Access Graph requires a list of model rows.");
       const visible = await visibleGraphQLRows(access, resultModel, result.map(accessRow));
       if (!page) return visible;
