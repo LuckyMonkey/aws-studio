@@ -1,5 +1,6 @@
-import { lstatSync, readFileSync, realpathSync, readdirSync } from "node:fs";
+import { lstatSync, realpathSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { readConversationText } from "./read-text";
 import { fileURLToPath } from "node:url";
 import { resolveProjectInstallation } from "../project-release";
 import { parseDocument } from "yaml";
@@ -23,11 +24,8 @@ function readSkills(root: string, layer: SkillInfo["layer"]): Skill[] {
       try {
         const file = path.join(root, name, "SKILL.md");
         if (!lstatSync(path.dirname(file)).isDirectory()) continue;
-        const stat = lstatSync(file);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8192 || path.relative(file, realpathSync(file)))
-          continue;
-        const source = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-        if (!source.startsWith("---\n") || source.includes("\0")) continue;
+        const source = readConversationText(file, 8192)?.replaceAll("\r\n", "\n");
+        if (!source?.startsWith("---\n") || source.includes("\0")) continue;
         const end = source.indexOf("\n---\n", 4);
         if (end < 0 || end > 2048) continue;
         const doc = parseDocument(source.slice(4, end), { schema: "failsafe", strict: true });

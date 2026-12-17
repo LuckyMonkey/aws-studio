@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { readConversationText } from "./read-text";
 import ts from "typescript";
 import type { EntitySource, Snapshot } from "../../shared/model";
 import { assertWritable, sha256 } from "../files";
@@ -48,28 +48,8 @@ function publicConfig(file: string) {
 /** A read-only subset of Studio's configuration path authority, bound to the accepted snapshot. */
 function verifiedFile(snapshot: Snapshot, file: string) {
   const absolute = assertWritable(snapshot.repositoryRoot, file);
-  const info = lstatSync(absolute);
-  if (!info.isFile() || info.nlink !== 1 || info.size > limit) return;
-  const fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const opened = fstatSync(fd);
-    if (
-      !opened.isFile() ||
-      opened.nlink !== 1 ||
-      opened.dev !== info.dev ||
-      opened.ino !== info.ino ||
-      opened.size !== info.size
-    )
-      return;
-    const bytes = Buffer.alloc(info.size + 1);
-    if (readSync(fd, bytes, 0, bytes.length, 0) !== info.size) return;
-    const after = fstatSync(fd);
-    if (after.nlink !== 1 || after.size !== info.size || after.ctimeMs !== opened.ctimeMs) return;
-    const text = bytes.subarray(0, info.size).toString("utf8");
-    if (sha256(text) === snapshot.files[file]) return parse(file, text);
-  } finally {
-    closeSync(fd);
-  }
+  const text = readConversationText(absolute, limit);
+  if (text !== undefined && sha256(text) === snapshot.files[file]) return parse(file, text);
 }
 
 // Render only allowlisted names and syntax. Redacting raw source lines would also

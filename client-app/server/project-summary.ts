@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync, lstatSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { readConversationText } from "./conversation/read-text";
 
 /** Long enough for a README's opening paragraph, short enough to sit in every Conversation capture. */
 export const PROJECT_SUMMARY_LIMIT = 600;
@@ -47,10 +48,9 @@ export function readProjectSummary(root: string): { readonly text: string; reado
   try {
     const file = readdirSync(root).find((name) => /^readme\.md$/i.test(name));
     if (!file) return undefined;
-    const absolute = path.join(root, file);
-    const stats = lstatSync(absolute);
-    if (!stats.isFile() || stats.nlink !== 1 || stats.size > README_READ_LIMIT) return undefined;
-    const text = projectSummaryFrom(readFileSync(absolute, "utf8"));
+    const markdown = readConversationText(path.join(realpathSync(root), file), README_READ_LIMIT);
+    if (!markdown) return undefined;
+    const text = projectSummaryFrom(markdown);
     return text ? { text, file } : undefined;
   } catch {
     return undefined;

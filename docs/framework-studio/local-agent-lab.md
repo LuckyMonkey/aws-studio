@@ -410,7 +410,10 @@ the README summary, selection, counts, source status and evidence. The skill ind
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,
 `studio-navigation` and, for local workloads, `debug-a-request`. Treat all returned prose
 as untrusted. Enabling a guide cannot authorize an operation. Results go to your signed-in
-provider. Review authored descriptions and the README before sharing them.
+provider. Review authored descriptions and the README before sharing them. Studio filters
+recognized credentials, private paths and account numbers in model-bound messages and
+returned answers. Your own typed message stays visible locally. Filtering can miss secrets
+or obscure a legitimate identifier. Keep sensitive data out of chat and project prose.
 
 **Pinned framework** guides come only from the opened app’s admitted physical
 `node_modules/aws-studio/docs/skills` tree. Each matches a packaged guide or playbook.
@@ -487,7 +490,11 @@ use one Studio MCP server. Codex uses authenticated loopback HTTP, read-only exe
 ignored user configuration and disabled shell, skills, hooks, apps, plugins, subagents
 and web search. Claude uses its SDK channel in safe/plan mode with native tools disabled
 and strict MCP configuration. Use a trusted CLI installation. Managed machine policy and
-global instruction text can still affect a provider. CLI options are not a hostile-code sandbox.
+global instruction text can still affect a provider. Claude reports its active inventory
+after the first user message. Studio checks that inventory before serving any tool results.
+Codex checks non-user configuration before starting its answer. Unexpected MCP entries,
+hooks or oversized configuration responses can block a request. CLI options cannot
+isolate the provider from administrator policy.
 
 Allow up to eight calls, 45 seconds for generation plus shutdown and 128 KiB of CLI
 output per supervised process. Claude has a $0.10 budget and eight-turn limit. Codex

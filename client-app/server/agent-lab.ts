@@ -24,7 +24,7 @@ import {
   type GatewayOwner,
   type GatewaySession,
 } from "./conversation/gateway";
-import { clean } from "./conversation/tools";
+import { clean, safeText } from "./conversation/tools";
 import { runConversationProvider } from "./conversation/provider";
 
 type Provider = AgentLabProvider;
@@ -116,7 +116,7 @@ Return only JSON with one answer string of at most 12000 characters.
 Captured Studio context (JSON)
 ${JSON.stringify(clean(capture))}
 Conversation (JSON)
-${JSON.stringify(messages)}`;
+${JSON.stringify(messages.map(({ role, content }) => ({ role, content: safeText(content, role === "user" ? 4000 : 12000) })))}`;
 }
 const fail = (status: number, message: string): never => {
   throw new EditError(status, message);
@@ -617,7 +617,10 @@ export class AgentLabService {
           "The agent returned an unreadable answer. Please try again.",
         );
       }
-      return { answer: result.answer };
+      const answer = safeText(result.answer, 12000);
+      if (!answer.trim())
+        return fail(502, "The agent returned no readable answer.");
+      return { answer };
     } finally {
       this.working = false;
     }

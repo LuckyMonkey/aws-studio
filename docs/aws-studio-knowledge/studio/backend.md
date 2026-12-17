@@ -29,6 +29,8 @@ source:
   - client-app/src/operations/live.ts
   - client-app/src/operations/queries.ts
   - client-app/server/agent-runtime/
+  - client-app/server/conversation/
+  - client-app/shared/agent-cloud.ts
   - packages/aws-studio/scripts/source/source-gate.ts
   - client-app/server/evaluator/restricted.ts
   - client-app/server/graphql-chain/service.ts

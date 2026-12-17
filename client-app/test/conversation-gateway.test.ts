@@ -289,3 +289,26 @@ test("Only the opened release supplies framework guides, gated by model features
   assert.ok(without.every((s) => s.layer === "studio"));
   assert.ok(without.some((s) => s.name === "studio-navigation"));
 });
+
+test("Conversation redacts recognizable credentials and private paths in answers and subsequent turns", async (t) => {
+  const privateText = "Bearer PRIVATE_CANARY at /Users/PRIVATE_CANARY/file for 123456789012";
+  const service = new AgentLabService({
+    owner: { snapshot: () => undefined },
+    runProvider: async ({ prompt }) => {
+      assert.doesNotMatch(prompt, /PRIVATE_CANARY|123456789012/);
+      assert.match(prompt, /Which route/);
+      return { answer: "Use routes. " + privateText };
+    },
+  });
+  t.after(() => service.dispose());
+  const { answer } = await service.chat({
+    provider: "codex",
+    messages: [
+      { role: "user", content: "Which route? " + privateText },
+      { role: "assistant", content: privateText },
+      { role: "user", content: "Continue." },
+    ],
+  });
+  assert.match(answer, /^Use routes/);
+  assert.doesNotMatch(answer, /PRIVATE_CANARY|123456789012/);
+});
