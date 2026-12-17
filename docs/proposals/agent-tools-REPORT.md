@@ -12,6 +12,47 @@ The first commit, `5833d31`, records only the 15 requested overview files. Later
 - **Guidance.** `load_skill` serves five host guides, up to eleven capability-filtered guides from the app’s installed framework and up to twelve optional guides from `framework-config/studio/skills/<name>/SKILL.md`. Project guides start disabled. Studio reads bounded text only. Earlier framework releases without guides keep the host tools and Studio guides. The framework packer adds guidance to a future release. Existing archives and starter pins stay intact.
 - **AWS.** Each AWS option starts disabled. `aws_docs` sends fixed service and topic terms to the unsigned documentation endpoint. `cloud_stack`, `cloud_logs` and `cloud_metrics` use the selected profile and a matching recent Deploy observation. The host signs fixed AWS MCP requests, verifies ownership and exposes status, event metadata, eligible log timestamps and severity hints, and Lambda metric sums. No provider-written code, arbitrary API, raw cloud messages or generic IAM explorer. Use a scoped read-only role. See the [permissions, supported Regions and limits](../framework-studio/local-agent-lab.md#tools-and-skills).
 
+## Project introductions follow-up
+
+The Studio host now offers **Application** by default, including `project_brief` and a capability-gated `data_model`. The brief combines authored descriptions with representative actions, explicit handoffs, logical data relationships and available GraphQL root operations. It distinguishes client selections from other saved schema fields. Optional **Project documents** enables `project_docs` for this chat and selection only. An older framework pin needs no change. [The design comparison](agent-gateway-design.md#explaining-unfamiliar-projects) explains how the evidence sources complement each other.
+
+For a recognized introduction, the prompt asks both providers to explain a problem and walk through a concrete outcome. It replaces inventory and runtime context with a few relevant details from the validated capture. Both CLIs must still pass their checks before they can retrieve additional evidence. A narrow English matcher optimizes obvious questions. Other phrasings and languages retain the same tools. A model can still skip a requested lookup. Direct questions about implementation retain the technical context.
+
+### What changed on the pinned starter
+
+From `client-app`, run the offline introduction check with the same starter override as the main evaluation.
+
+```sh
+node ../scripts/with-test-project.mjs node --conditions=development --import ./test/support/register-css.mjs --import tsx test/conversation/introductions.ts
+```
+
+For “Tell me about Task Board”, the check follows the requested lookups locally. It checks four specific details beyond the generic README opening and inventory. The baseline lacked all four. The application brief linked tasks to projects, identified project archiving in client selections and found a task update in the saved schema outside those selections. The documents lookup added the README's active project role requirement.
+
+| Variant | Opening characters | Result characters | Local reads in one run | Details supported |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen packed prompt | 11,338 | 0 | 0 ms | 0/4 |
+| Application | 2,565 | 1,349 | 20 ms | 3/4 |
+| Application and Project documents | 2,492 | 3,274 | 6 ms | 4/4 |
+
+The runs shared a workspace cache in that order. The prompt can be slightly shorter with documents enabled because the optional suggestion to enable them disappears. These figures exclude provider overhead, schemas and generation. They measure access to those four pieces of evidence. The original prompt could support other facts. An example of the intended answer style, written for this report, follows.
+
+> Task Board helps people organize work by project. A project member can look up the tasks their role lets them see. Two people on the same project may see different lists. The sample API applies that same visibility check to the task count, so the total reflects what each person can actually browse. The client includes project creation and archiving. The saved API also describes task edits, though the inspected client operations don’t establish an editing screen.
+
+### Follow-up verification
+
+- **Unit and gateway contracts.** The focused command below passed 104/104 with no skips, including the new introduction, schema, API, document, replay, consent and bounded-assert checks. One new prompt test initially caught references to runtime evidence in product guidance. The next caught the ranker filling a spare slot with a generic handler. Both implementations were corrected and the checks stayed in place. The model-free tests cover both provider paths.
+- **Integration.** `npm --workspace framework-studio run test:external-project` passed against a separate disposable checkout. The wrapped `--test --test-name-pattern="pinned host starts" test/agent-runtime-release.test.ts` passed the standalone host and tamper check.
+- **Browser.** `npm run test:browser -- agent-tools.spec.ts --project=chromium-light --project=chromium-dark` from `client-app` passed 24/24. Playwright and Chrome DevTools covered the keyboard, temporary grant, persistence, streaming and transcript on fixtures at 390 and 1,440 pixels. DevTools reported no failed requests, console warnings, errors or horizontal overflow in the flow.
+- **Static and startup.** `npm run test:quick` passed 24/24. `npm run lockfile:check`, `npm run build`, `npm run typecheck`, `node docs/aws-studio-knowledge/check.mjs` and its 11-fixture `--self-test` passed. Vite still warns about large chunks. The separate server TypeScript check passed after the introduction benchmark was added.
+- **Evaluation.** Rerunning `test/conversation/evaluate.ts` offline gave 11,359 versus 3,347 mean opening characters across 30 questions. The gateway still supported 14 facts directly and 16 through lookups. No further paid generation was run. The earlier paid sample below predates the introduction changes. The quality of actual generated introductions still needs a blind review.
+- **Database, synthesis and deployment.** Static schema reads and offline fixtures only for this follow-up. No database application, new synthesis, live AWS request, release qualification or publication. The full earlier verification and browser exceptions below remain on record. The two-hour aggregate gate was not repeated for this host-only change. The earlier local archive digest does not cover this follow-up.
+
+From `client-app` the focused command is
+
+```sh
+node ../scripts/with-test-project.mjs node --conditions=development --import ./test/support/register-css.mjs --import tsx --test --test-concurrency=2 test/conversation*.test.ts test/agent-{context,tool-panel,lab}.test.ts test/project-summary.test.ts test/execution-evidence.test.ts test/deploy-observe.test.ts test/bounded-assert.test.ts
+```
+
 ## Task Board evaluation
 
 The sibling starter checkout is detached at `dac4776d63fb7d5498b3967d03f0cef0c934ee0e` from `scripts/starters.json`. All model and file tests use public, disposable fixtures. The harness freezes the prior packed prompt at the overview commit. Both variants use the same provider transport. The baseline has no tools. The fixture supplies local model reads and packaged guides, with no active log collector or cloud target.
@@ -22,7 +63,7 @@ From `client-app`, run the following offline. Appending a provider, sample size 
 node ../scripts/with-test-project.mjs node --conditions=development --import ./test/support/register-css.mjs --import tsx test/conversation/evaluate.ts
 ```
 
-**Final offline result.** The 30-question mean fell from 11,359 to 3,217 prompt characters, a 72% reduction before provider overhead, tool schemas and results. A deterministic evidence check supported 18 reference answers in the packed capture, including four handler mappings. The slim prompt supported 14 directly and all 16 remaining facts were retrievable through scoped calls. This measures availability of evidence. It does not predict how often a model finds or interprets it correctly.
+**Initial offline result.** The 30-question mean fell from 11,359 to 3,217 prompt characters, a 72% reduction before provider overhead, tool schemas and results. A deterministic evidence check supported 18 reference answers in the packed capture, including four handler mappings. The slim prompt supported 14 directly and all 16 remaining facts were retrievable through scoped calls. This measures availability of evidence. It does not predict how often a model finds or interprets it correctly.
 
 **Signed-in sample.** The same command with `codex 2` used the default model during stage 1, before the later groups and prompt refinements. Measurements include process startup. Input tokens come from the CLI. Each row is one run.
 
@@ -80,5 +121,5 @@ The completed implementation passed the separate full typecheck and both failing
 1. Decide whether the lookup quality gain warrants a larger paid sample with both providers and small and large models. Set allowable token and latency regressions before drawing a shipment conclusion.
 2. Confirm supported CLI versions and managed-machine policy. Claude enforces eight native turns and a $0.10 budget. Codex exposes one top-level exec turn and no documented internal model-request cap. Both share the call and time limits. Native tools and skill discovery are disabled, but administrator policy can still run outside Studio’s control. Claude reports the active inventory only after the first prompt. The Codex probe observed global instruction text even with user config ignored. Unexpected non-user servers, hooks and oversized config output can block startup. Use trusted installations.
 3. Review the IAM role, account and cost envelope before any live AWS trial. Public documentation research was authorized. Product transports were exercised against fakes only. Managed AWS MCP response formats, signing and end-to-end account behavior remain unverified in production. Live pricing, broader metrics, log bodies and unrestricted search need separate privacy and cost decisions.
-4. The handoff’s staged build omitted the first proposal’s data-model, GraphQL, stored activity, plan, drift and cost tools. These need their own projections and tests. Custom MCP, redistribution of AWS skills, full source access and Coding integration remain future work. The dispatcher is reusable without granting Coding any new authority.
+4. The introduction follow-up covers logical data relationships and a narrow GraphQL projection. Deeper API inspection, stored activity, plan, drift and cost tools still need their own projections and tests. Custom MCP, redistribution of AWS skills, full source access and Coding integration remain future work. The dispatcher is reusable without granting Coding any new authority.
 5. Release decisions remain separate for Studio and the framework. Before publication authorize exact-archive qualification, including retained and upgraded apps, native platforms, installed-host flows and UI comparisons. No version bump, release qualification, tag, push, merge or publication was performed.
