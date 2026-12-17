@@ -15,7 +15,7 @@ Everything you build ships to every AWS Studio user, on any project, with Claude
   `framework-config/studio/descriptions.ts`, inputs, the local runtime, deployments, and
   the framework docs the release packs into each project (`scripts/pack.ts`).
 - Use the pinned starter (`scripts/starters.json`, task-board) or neutral examples.
-- Matt's own app, LawStruct (`../aws-studio-projects/lawstruct`), may be used only as a
+- The maintainer’s private project may be used only as a
   read-only manual smoke test. Never use it as a justification. Never put its name,
   domain or examples into Studio code, tests, prompts or docs.
 
