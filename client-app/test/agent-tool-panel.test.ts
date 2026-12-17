@@ -69,5 +69,17 @@ test("only routine toggles and layer-specific skill choices persist, scoped to t
     assert.deepEqual(JSON.parse(storage.get(key)!), { map: false, "skill:project:conventions": true });
     storage.set(key, '{"map":0,"source":true,"docs":true,"cloud":true,"skill:framework:conventions":true}');
     assert.deepEqual(selectedTools(catalog, readToolChoices("one"), scope, cloud), { groups: ["map"], skills: ["help"] });
+
+    const application = { ...group, id: "application" }, documents = { ...group, id: "project-docs" };
+    const local = { ...catalog, groups: [application, documents] };
+    storage.set(key, '{"project-docs":true}');
+    choices = readToolChoices("one");
+    assert.deepEqual(selectedTools(local, choices, scope).groups, ["application"]);
+    choices = updateToolChoices(choices, scope, documents, true);
+    choices = updateToolChoices(choices, scope, application, false);
+    assert.deepEqual(selectedTools(local, choices, scope).groups, ["project-docs"]);
+    assert.deepEqual(selectedTools(local, choices, "other-selection").groups, []);
+    assert.deepEqual(JSON.parse(storage.get(key)!), { application: false });
+    assert.deepEqual(selectedTools(local, readToolChoices("one"), scope).groups, []);
   } finally { Reflect.deleteProperty(globalThis, "localStorage"); }
 });

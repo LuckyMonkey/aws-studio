@@ -11,8 +11,9 @@ export interface AgentToolChoices {
   storageError?: boolean;
 }
 
-// Only known local settings may persist. Adding an AWS operation must never imply consent.
-const persistent = (group: Group) => group.scope === "local" && ["map", "security", "runtime"].includes(group.id);
+// Sharing document or source excerpts and using AWS always require fresh grants.
+const savedGroups = new Set(["application", "map", "security", "runtime"]);
+export const needsToolGrant = (group: Group) => group.scope !== "local" || !savedGroups.has(group.id);
 const storageKey = (projectKey: string) => `aws-studio:conversation-tools:v1:${projectKey}`;
 const skillKey = (skill: Skill) => `skill:${skill.layer}:${skill.name}`;
 
@@ -22,14 +23,14 @@ export function readToolChoices(projectKey: string): AgentToolChoices {
     const stored: unknown = JSON.parse(localStorage.getItem(storageKey(projectKey)) ?? "null");
     if (stored && typeof stored === "object" && !Array.isArray(stored))
       for (const [key, value] of Object.entries(stored))
-        if (/^(map|security|runtime|skill:(studio|framework|project):[a-z0-9-]{1,64})$/.test(key) && typeof value === "boolean")
+        if ((savedGroups.has(key) || /^skill:(studio|framework|project):[a-z0-9-]{1,64}$/.test(key)) && typeof value === "boolean")
           saved[key] = value;
   } catch { /* Storage is optional. */ }
   return { projectKey, saved };
 }
 
 export function updateToolChoices(current: AgentToolChoices, scope: string, item: Group | Skill, enabled: boolean): AgentToolChoices {
-  if ("id" in item && !persistent(item)) {
+  if ("id" in item && needsToolGrant(item)) {
     const groups = current.grant?.scope === scope ? current.grant.groups.filter(id => id !== item.id) : [];
     if (enabled) groups.push(item.id);
     return { ...current, grant: { scope, groups } };
@@ -45,7 +46,7 @@ export function selectedTools(catalog: AgentGatewayCatalog, choices: AgentToolCh
   cloud?: AgentToolSelection["cloud"]): Omit<AgentToolSelection, "requestId"> {
   const groups = catalog.groups.filter(group => {
     if (group.unavailable || (group.id === "cloud" && !cloud)) return false;
-    if (persistent(group)) return choices.saved[group.id] ?? group.defaultEnabled;
+    if (!needsToolGrant(group)) return choices.saved[group.id] ?? group.defaultEnabled;
     return choices.grant?.scope === scope && choices.grant.groups.includes(group.id);
   }).map(group => group.id);
   const skills = catalog.skills.filter(skill => choices.saved[skillKey(skill)] ?? skill.defaultEnabled ?? (skill.layer !== "project"))

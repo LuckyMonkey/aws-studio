@@ -128,7 +128,13 @@ messages. Only the latest question's snapshot enters a prompt; old JSON is not r
 resent. The local transcript retains at most 60 messages / 192,000 characters including
 snapshots and reports eviction. Provider history keeps its existing 12-message / 30,000
 character ceiling. The server validates the closed context shape, repeats credential text
-redaction and supplies explicit untrusted-evidence instructions. The provider receives a compact role index in place of the full workload prose.
+redaction and supplies explicit untrusted-evidence instructions. The provider usually receives a compact role index. For recognized whole-project
+questions with Application or Project documents enabled, the server omits the
+inventory and runtime window from the initial message. It keeps the name, source
+freshness, README summary and up to two existing description sentences when
+Application is enabled. The saved capture stays intact for inspection and retry.
+Mapped data relationships, saved API names and additional project prose reach the
+provider through explicit gateway calls under the corresponding tool choices.
 Opting into context also permits the enabled read-only [Conversation tools](local-agent-lab.md#tools-and-skills).
 Tool events count against local transcript retention and stay separate from provider history. Tests use model-free provider fixtures; they do
 not establish paid-model quality or availability.

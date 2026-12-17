@@ -111,7 +111,7 @@ export function mapTools({ snapshot, mode }: ToolSource): Tool[] {
   const tools: Tool[] = [
     {
       name: "overview",
-      description: "Project purpose, model status, counts, gateways and networks.",
+      description: "Technical overview with model status, counts, gateways and networks.",
       properties: {},
       read: () => ({
         rows: [

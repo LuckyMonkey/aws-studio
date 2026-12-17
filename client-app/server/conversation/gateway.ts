@@ -12,6 +12,9 @@ import type { LocalRunView } from "../../shared/deploy";
 import { securityTools } from "./security";
 import { sourceTools } from "./source";
 import { mapTools } from "./map";
+import { projectBrief } from "./application";
+import { domainTools } from "./domain";
+import { projectDocs } from "./project-docs";
 import {
   CALL_LIMIT,
   clean,
@@ -77,6 +80,12 @@ function group(id: string, label: string, description: string, tools: Tool[], op
 function inventory(source: ToolSource, owner: GatewayOwner) {
   const model = source.snapshot.models[source.mode];
   const groups = [
+    group(
+      "application",
+      "Application",
+      "Explain what people can do using descriptions, entry points, logical data models and GraphQL operation names.",
+      [projectBrief(source), ...domainTools(source)],
+    ),
     group("map", "Map", "Look up declarations, descriptions, connections and issues.", mapTools(source)),
     group(
       "security",
@@ -90,6 +99,13 @@ function inventory(source: ToolSource, owner: GatewayOwner) {
       "Read cached collector, service, execution, log and trace evidence.",
       runtimeTools(source, owner.logs, owner.cachedLocal),
       { devOnly: true },
+    ),
+    group(
+      "project-docs",
+      "Project documents",
+      "Find purpose, usage, examples and plans in README sections and other project guides.",
+      projectDocs(source),
+      { defaultEnabled: false },
     ),
     group(
       "source",
@@ -179,6 +195,7 @@ interface RecordSet {
   skills: SkillInfo[];
   tools: Descriptor[];
   workloads: { id: string; role: string }[];
+  canOfferDocs: boolean;
   results: Map<string, unknown>;
 }
 /** Keep only bounded, already sanitized results and descriptors. Never retain closures over project state. */
@@ -253,6 +270,7 @@ export class ConversationGateway {
         binding: { mode, revision: snapshot.revision, stale: !!model.stale || context.source.stale },
         skills: selected.map(publicInfo),
         tools: [...readers.values()].map(descriptor),
+        canOfferDocs: groups.some((g) => g.info.id === "project-docs") && !readers.has("project_docs"),
         workloads: clean(model.targets.slice(0, 48).map((t) => ({ role: t.role, id: t.ref }))),
         results: new Map(),
       };
@@ -314,7 +332,13 @@ export class ConversationGateway {
       emit({ type: "result", id, result, replayed: !!replay });
       return result;
     };
-    return { call, tools: record.tools, skills: record.skills, workloads: record.workloads };
+    return {
+      call,
+      tools: record.tools,
+      skills: record.skills,
+      workloads: record.workloads,
+      canOfferDocs: record.canOfferDocs,
+    };
   }
 }
 export type GatewaySession = ReturnType<ConversationGateway["open"]>;

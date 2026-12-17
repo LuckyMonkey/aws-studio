@@ -7,11 +7,11 @@ Open **Agent** in the bottom bar of the installed Studio to choose **Conversatio
 **Agent → Conversation** answers questions using recent chat and an inspectable compact
 [Sightline](sightline.md) capture. The context chip above the composer's top-right corner opens its preview
 and the inclusion setting. New questions include current Studio context by default.
-With nothing selected, the capture describes the whole application: its name, its README's
-opening paragraph and each workload with the first sentence of its Studio description, so
-"tell me about this project" is answered from what the app does rather than from counts.
-Resource identity, declared dependencies and timestamped sanitized runtime evidence are
-separate facts; the prompt must acknowledge unavailable or partial observations.
+With nothing selected, the capture describes the whole application with its name, the
+opening paragraph of the README and a bounded list of workloads and authored descriptions.
+Try “What does this project do?” or “Walk me through an example of how someone uses it.”
+For technical questions, name the part or select it in Studio. Conversation distinguishes
+declared relationships from observed behavior and flags gaps that affect the answer.
 Safe status metadata distinguishes a returned handler result from an observed HTTP
 response, including error statuses from normally completed handlers. Runtime evidence
 arrives as one digest per invocation or request, so a failed execution and a later
@@ -23,7 +23,7 @@ A question keeps its captured context/provider/model when retried, even if selec
 cache evidence changes. New questions use the latest committed selection. Each user
 message can disclose its original source-labeled capture. Studio accepts up to 6,000
 evidence characters and an 8,000-character application overview. It compacts this capture
-before sending the question, keeping IDs and fetching detailed descriptions on demand.
+before sending the question and can look up details through enabled tools.
 The transcript and provider history have independent limits documented in Sightline. Excluding context stops that consumer's log and trace polling and removes all tools.
 Conversation can request read-only evidence. It cannot operate the project. Coding retains its separate private-workspace,
 tool and source-review capabilities.
@@ -346,6 +346,41 @@ draft. Conversation state lasts until the page reloads; it is not stored on disk
 With context included, open **Tools** beside the context chip. Each group shows a
 rough schema cost (serialized characters divided by four). Providers can charge for
 multiple context passes and results. Routine choices persist in this browser per project.
+
+**Application** is on by default. For broad introductions Studio asks the provider to
+use `project_brief` to identify who the app serves, what they do and what changes for
+them. A background service might instead be explained through the event it receives,
+the work it starts and the result. The tool selects descriptions, route names,
+triggers and directed handoffs. A topic query can find less prominent examples.
+It works without a README, database or web client. If evidence is sparse, expect a
+qualified interpretation or a question about the missing detail.
+
+- When Studio has a declared schema, `data_model` can look up logical names and
+  relationships in either direction. It reads no rows, columns, connection strings
+  or default values.
+- For a current model with a recognizable HTTP GraphQL declaration, the brief can
+  use Studio's existing local GraphQL workspace. It shares a sample of root field
+  names, distinguishing selections found in client documents from other saved schema
+  fields. A topic search can retrieve additional names. Arguments, code and nested
+  selections stay local. A saved contract may be stale. It cannot establish what
+  people see on screen, who has permission or which features are running.
+
+**Project documents** starts off. Enable it for this chat and selection when a
+walkthrough or product guide explains more than the README introduction. The
+`project_docs` tool can send your provider Markdown excerpts, relative file names,
+headings and line numbers. For example, try asking which features the project
+describes as planned. Studio searches locally across root and workspace READMEs,
+guide folders and direct local Markdown links in the root README. It favors
+purpose, scope and usage. A follow-up lookup can search by phrase or expand a
+section by its returned ID. It accepts no arbitrary path and never fetches links.
+
+Discovery checks directory entries. Reading is limited to 32 files, 128 KiB per
+file and 1 MiB in total. Unusual layouts and large documents can be missed.
+The reader skips linked filesystem entries, common private paths and code blocks.
+Sensitive prose can survive filtering. Review the documents before enabling access.
+A new chat or selection clears the grant. A previous answer may still contain
+information from earlier reads until you start a new chat.
+
 **Map** enables `overview`, `search`, `describe`, `connections` and `issues` where applicable.
 Ask “What calls this workload?” or “Which declarations need attention?” Try the public Task
 Board starter with “How much memory does the sign-in Lambda declare?”
@@ -405,8 +440,11 @@ separately because it allows broader metric reads. The gateway also checks STS
 [AWS MCP access controls](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/security_iam_service-with-iam.html)
 before enabling this option. The Studio allowlist alone cannot restrict the role.
 
-The server compacts the capture for the model, grouping workload IDs by role and keeping
-the README summary, selection, counts, source status and evidence. The skill index
+For technical questions the server groups workload IDs by role and keeps selection,
+counts and relevant observations. For recognized whole-project questions with
+Application or Project documents enabled, the opening prompt keeps source freshness,
+name and README summary. Application can include up to two short descriptions from
+the original capture. The provider requests details through the gateway. The skill index
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,
 `studio-navigation` and, for local workloads, `debug-a-request`. Treat all returned prose
 as untrusted. Enabling a guide cannot authorize an operation. Results go to your signed-in

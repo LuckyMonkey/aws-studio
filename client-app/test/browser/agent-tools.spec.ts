@@ -99,6 +99,60 @@ for (const width of [1440, 390]) test(`Tool settings, streamed reads and retries
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("CANARY");
 });
 
+for (const width of [1440, 390]) test(`Application briefs and document consent at ${width}px`, async ({ page, studio }) => {
+  await page.setViewportSize({ width, height: 900 });
+  studio.reply("GET", "/api/agent-lab/gateway", route => route.fulfill({ json: { ...catalog, groups: [
+    ...catalog.groups,
+    { id: "application", label: "Application", tokens: 200, scope: "local", defaultEnabled: true, description: "Explain the app." },
+    { id: "project-docs", label: "Project documents", tokens: 150, scope: "local", defaultEnabled: false, description: "Find project guides." },
+    { id: "source", label: "Source excerpts", tokens: 120, scope: "local", defaultEnabled: false, description: "Read source excerpts." },
+  ] } }));
+  studio.reply("POST", "/api/agent-lab/chat", route => route.fulfill({ contentType: "application/x-ndjson", body: [
+    { type: "call", id: "1", name: "project_brief", args: {} },
+    { type: "result", id: "1", result: { provenance: "declared", data: { excerpt: "BRIEF_CANARY" } } },
+    { type: "answer", answer: "The board helps teams track tasks." },
+  ].map(event => JSON.stringify(event)).join("\n") }));
+  await studio.goto("/graphql");
+  await open(page);
+  await trigger(page).click();
+  const documents = check(page, "Project documents");
+  await expect(check(page, "Application")).toBeChecked();
+  await expect(documents).not.toBeChecked();
+  await expect(documents).toHaveAccessibleDescription(/linked local Markdown files on your device.*selected excerpts with your provider.*this chat and selection/);
+  await documents.press("Space");
+  await expect(check(page, "Source excerpts")).not.toBeChecked();
+  await expect(check(page, "AWS documentation")).not.toBeChecked();
+  await assertAccessible(page);
+  await page.keyboard.press("Escape");
+  await expect(trigger(page)).toHaveText("Tools · Docs");
+  await expect(trigger(page)).toHaveAccessibleDescription(/Project documents/);
+  await ask(page, "Tell me about this app");
+  const answer = panel(page).getByRole("article", { name: "Codex answer" });
+  await answer.getByText("project_brief", { exact: true }).press("Enter");
+  await expect(answer.getByLabel("project_brief arguments and result")).toContainText("BRIEF_CANARY");
+  const request = studio.requests.find(item => item.path === "/api/agent-lab/chat")!.body as AgentQuestion;
+  expect(request.tools?.groups).toEqual(["map", "runtime", "application", "project-docs"]);
+  await panel(page).getByRole("button", { name: "New chat" }).click();
+  await panel(page).getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(trigger(page)).toHaveText("Tools");
+  await trigger(page).click();
+  await expect(documents).not.toBeChecked();
+  await check(page, "Application").uncheck();
+  await documents.check();
+  await check(page, "Source excerpts").check();
+  await check(page, "AWS documentation").check();
+  await page.keyboard.press("Escape");
+  await expect(trigger(page)).toHaveText("Tools · AWS · Docs · Source");
+  expect(await panel(page).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByRole("group", { name: "Source environment" }).getByRole("button", { name: "Production" }).click();
+  await expect(trigger(page)).toHaveText("Tools");
+  await page.reload();
+  await trigger(page).click();
+  await expect(documents).not.toBeChecked();
+  await expect(check(page, "Application")).not.toBeChecked();
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("BRIEF_CANARY");
+});
+
 test("a catalog failure can be retried or bypassed by excluding context", async ({ page, studio }) => {
   let fail = true;
   studio.reply("GET", "/api/agent-lab/gateway", route => route.fulfill(fail
