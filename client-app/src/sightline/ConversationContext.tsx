@@ -32,6 +32,11 @@ export function ConversationContext({ chat }: { readonly chat: AgentChat }) {
         buildSightline(inputs),
         trace.data,
         inputs.snapshot.models[inputs.mode],
+        {
+          name: inputs.snapshot.application?.name,
+          summary: inputs.snapshot.projectSummary?.text,
+          descriptions: inputs.snapshot.descriptions.values,
+        },
       ),
     [inputs, trace.data],
   );

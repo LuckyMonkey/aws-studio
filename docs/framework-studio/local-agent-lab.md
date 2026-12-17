@@ -7,6 +7,9 @@ Open **Agent** in the bottom bar of the installed Studio to choose **Conversatio
 **Agent → Conversation** answers questions using recent chat and an inspectable compact
 [Sightline](sightline.md) capture. The context chip above the composer's top-right corner opens its preview
 and the inclusion setting. New questions include current Studio context by default.
+With nothing selected, the capture describes the whole application: its name, its README's
+opening paragraph and each workload with the first sentence of its Studio description, so
+"tell me about this project" is answered from what the app does rather than from counts.
 Resource identity, declared dependencies and timestamped sanitized runtime evidence are
 separate facts; the prompt must acknowledge unavailable or partial observations.
 Safe status metadata distinguishes a returned handler result from an observed HTTP
@@ -19,7 +22,7 @@ evidence that anything succeeded.
 A question keeps its captured context/provider/model when retried, even if selection or
 cache evidence changes. New questions use the latest committed selection. Each user
 message can disclose its original source-labeled capture. Conversation receives at most
-6,000 context characters once per prompt, with bounded relationships, observations and
+6,000 evidence characters plus an 8,000-character application overview once per prompt, with bounded relationships, observations and
 trace summaries; the transcript and provider history have independent limits documented
 in Sightline. Excluding context stops that consumer's log and trace polling. Conversation
 cannot run tools or operate the project. Coding retains its separate private-workspace,

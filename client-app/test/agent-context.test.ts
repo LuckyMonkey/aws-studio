@@ -4,7 +4,11 @@ import { buildSightline } from "../src/sightline/build";
 import { buildConversationContext } from "../src/sightline/agent-context";
 import {
   parseConversationContext,
+  conversationEnvelopes,
+  CONVERSATION_APPLICATION_LIMIT,
   CONVERSATION_CONTEXT_LIMIT,
+  CONVERSATION_SERIALIZED_LIMIT,
+  CONVERSATION_WORKLOAD_LIMIT,
 } from "../shared/agent-context";
 import { AgentLabService, conversationPrompt } from "../server/agent-lab";
 import type { SightlineInputs } from "../src/sightline/types";
@@ -137,7 +141,10 @@ test("Conversation bounds application overviews and traces and rejects unrelated
     model,
   );
   assert.equal(overview.application?.counts.workloads, model.targets.length);
-  assert.ok((overview.application?.workloads.length ?? 0) <= 6);
+  assert.ok(
+    (overview.application?.workloads.length ?? 0) <=
+      CONVERSATION_WORKLOAD_LIMIT,
+  );
   const trace = buildDevelopmentTrace({
     ...logPage(
       Array.from({ length: 80 }, (_, index) =>
@@ -155,7 +162,10 @@ test("Conversation bounds application overviews and traces and rejects unrelated
   });
   const context = buildConversationContext(sightline, trace, model);
   assert.ok((context.trace?.spans.length ?? 0) <= 8);
-  assert.ok(JSON.stringify(context).length <= 6000);
+  assert.ok(conversationEnvelopes(context).evidence <= CONVERSATION_CONTEXT_LIMIT);
+  assert.ok(
+    conversationEnvelopes(context).application <= CONVERSATION_APPLICATION_LIMIT,
+  );
   assert.equal(context.trace?.complete, false);
   assert.deepEqual(parseConversationContext(JSON.stringify(context)), context);
   assert.equal(
@@ -228,7 +238,7 @@ test("Conversation provider receives bounded sanitized evidence and explicit evi
   );
   for (const invalid of [
     "{",
-    "x".repeat(6001),
+    "x".repeat(CONVERSATION_SERIALIZED_LIMIT + 1),
     JSON.stringify({ ...context, tools: ["shell"] }),
     JSON.stringify({
       ...context,
@@ -243,4 +253,81 @@ test("Conversation provider receives bounded sanitized evidence and explicit evi
       (error) => (error as { status?: number }).status === 400,
     );
   }
+});
+test("Conversation overview says what the application is: its name, README summary and described workloads", () => {
+  const value = inputs(),
+    model = value.snapshot.models.dev,
+    sightline = buildSightline({ ...value, selected: undefined });
+  const [first, second] = model.targets;
+  const project = {
+    name: "acme",
+    summary: "Acme is a case management service for small law firms.",
+    descriptions: {
+      [first.ref]:
+        "Signs users in with Cognito.\nIt also handles sign-in challenges.",
+    },
+  };
+  const overview = buildConversationContext(sightline, undefined, model, project);
+  assert.equal(overview.application?.name, "acme");
+  assert.equal(overview.application?.summary, project.summary);
+  assert.equal(overview.application?.workloads.length, model.targets.length);
+  assert.equal(
+    overview.application?.workloads[0]?.description,
+    "Signs users in with Cognito.",
+  );
+  assert.equal(
+    overview.application?.workloads.find((item) => item.id === second.ref)
+      ?.description,
+    undefined,
+  );
+  assert.deepEqual(parseConversationContext(JSON.stringify(overview)), overview);
+  // A selection keeps the application's identity but not the workload list.
+  const focused = buildConversationContext(buildSightline(value), undefined, model, project);
+  assert.equal(focused.application?.summary, project.summary);
+  assert.deepEqual(focused.application?.workloads, []);
+});
+test("Conversation overview keeps every workload's name before any description under budget pressure", () => {
+  const value = inputs(),
+    base = value.snapshot.models.dev;
+  const targets = Array.from({ length: CONVERSATION_WORKLOAD_LIMIT + 4 }, (_, index) => ({
+    ...base.targets[0],
+    ref: `lambda:workload-${String(index).padStart(2, "0")}-${"n".repeat(40)}`,
+    title: `POST /workload/${index}/${"p".repeat(40)}`,
+  }));
+  const model = { ...base, targets };
+  const descriptions = Object.fromEntries(
+    targets.map((target) => [target.ref, `${"d".repeat(400)}. Second sentence.`]),
+  );
+  const overview = buildConversationContext(
+    buildSightline({ ...value, selected: undefined }),
+    undefined,
+    model,
+    { name: "acme", summary: "s".repeat(2000), descriptions },
+  );
+  const workloads = overview.application?.workloads ?? [];
+  assert.ok(
+    conversationEnvelopes(overview).application <= CONVERSATION_APPLICATION_LIMIT,
+  );
+  assert.ok(conversationEnvelopes(overview).evidence <= CONVERSATION_CONTEXT_LIMIT);
+  assert.equal(overview.application?.summary?.length, 600);
+  assert.ok(workloads.length > 0 && workloads.length <= CONVERSATION_WORKLOAD_LIMIT);
+  assert.ok(workloads.some((item) => !item.description));
+  // Descriptions yield from the end, so no described workload follows an undescribed one.
+  const firstBare = workloads.findIndex((item) => !item.description);
+  assert.ok(workloads.slice(firstBare).every((item) => !item.description));
+  assert.ok(workloads.every((item) => (item.description?.length ?? 0) <= 180));
+  assert.ok(overview.omitted.includes("additional workloads outside this overview"));
+  assert.ok(overview.omitted.includes("additional workload descriptions omitted"));
+  assert.deepEqual(parseConversationContext(JSON.stringify(overview)), overview);
+});
+test("Conversation prompt leads a whole-project answer with what the application does", () => {
+  const prompt = conversationPrompt([
+    { role: "user", content: "can you tell me about this project?" },
+  ]);
+  assert.match(prompt, /first say what the application is and does/);
+  assert.match(prompt, /Counts are supporting detail, not the answer/);
+  assert.match(
+    prompt,
+    /Mention missing runtime observations only when the question concerns runtime behavior/,
+  );
 });

@@ -12,6 +12,7 @@ import { frameworkSettingOwnership, withDeploymentInputs } from "./deployment-in
 import { EMPTY_INPUT_METADATA } from "./evaluator/input-metadata";
 import { withSourceStacks } from "./source/export-stacks";
 import { readDescriptions } from "./descriptions";
+import { readProjectSummary } from "./project-summary";
 import { namingCapabilities, readDisplayNames } from "./naming-metadata";
 import { disposeNamingWorkers } from "./naming-service";
 import { withConnectionEvidence } from "./source/evidence";
@@ -272,6 +273,7 @@ export class SnapshotBuilder {
     const ownership = mergeDeclaredOwnership(Object.entries(records));
     const ownershipContext = { stackFiles, databaseOverrideOwner: prod.managedDatabase && `database:${prod.managedDatabase.id}` };
     const models = { dev: withOwnership(enriched.dev, ownership, ownershipContext), prod: withOwnership(enriched.prod, ownership, ownershipContext) };
+    const projectSummary = readProjectSummary(this.repositoryRoot);
     const snapshot: Snapshot = {
       displayNames: readDisplayNames(this.repositoryRoot),
       namingCapabilities: namingCapabilities(Object.values(models)),
@@ -282,6 +284,7 @@ export class SnapshotBuilder {
       generatedAt: new Date().toISOString(),
       repositoryRoot: this.repositoryRoot,
       application: applicationSummary(this.repositoryRoot),
+      ...(projectSummary ? { projectSummary } : {}),
       models,
       source: built.index,
       files,

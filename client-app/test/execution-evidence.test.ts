@@ -9,6 +9,7 @@ import { newestEvidenceTraceId } from "../src/sightline/logs";
 import { buildConversationContext } from "../src/sightline/agent-context";
 import {
   CONVERSATION_CONTEXT_LIMIT,
+  conversationEnvelopes,
   parseConversationContext,
   type ConversationContext,
 } from "../shared/agent-context";
@@ -560,6 +561,7 @@ test("tight budgets drop whole digests and keep the excluded counts true", async
       targetId: wide,
       constructId: wide,
       compute: { runtime: wide },
+      lanes: { deploy: wide, local: wide, cloud: wide },
     },
   });
   const trace = buildDevelopmentTrace({
@@ -579,7 +581,7 @@ test("tight budgets drop whole digests and keep the excluded counts true", async
       buildConversationContext(crowded, trace, value.snapshot.models.dev),
     ),
   );
-  assert.ok(JSON.stringify(context).length <= CONVERSATION_CONTEXT_LIMIT);
+  assert.ok(conversationEnvelopes(context).evidence <= CONVERSATION_CONTEXT_LIMIT);
   const shown = context.observations.executions ?? [];
   assert.ok(shown.length >= 1 && shown.length < logs.executions.length);
   assert.equal(shown.length + context.observations.excluded!.executions, 3);

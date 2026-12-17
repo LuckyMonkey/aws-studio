@@ -203,8 +203,9 @@ character budget remains, with deterministic omissions. Coding attaches the opti
 inspectable submission-time snapshot and preserves it exactly on retry. Conversation
 includes a compact inspectable capture by default, with safe outcomes, relationships
 and a same-run trace synopsis. New questions follow current selection; retries preserve
-their original snapshot. Its 6,000-character ceiling is separate from Sightline/Coding's
-unchanged 12,000-character envelope. Log text remains untrusted evidence, never instructions
+their original snapshot. Its 6,000-character evidence ceiling is separate from
+Sightline/Coding's unchanged 12,000-character envelope; the application overview has its
+own allowance. Log text remains untrusted evidence, never instructions
 or authority. See [Conversation context](local-agent-lab.md#conversation-context).
 
 ## Trace inspection

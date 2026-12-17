@@ -96,10 +96,15 @@ browser glue, not a second application state store or an API for workspaces to d
 
 Conversation uses `buildConversationContext` over the same privacy-reviewed Sightline
 projection, plus an allow-listed public model overview and a same-run resource-anchored
-trace synopsis. Its separate ceiling is **6,000 compact JSON characters**. It includes
+trace synopsis. Its evidence envelope is **6,000 compact JSON characters**. It includes
 selected identity, declared relationships, source freshness, at most three execution
-digests, four records outside them and eight trace spans. No selection supplies workload
-counts and at most six workload names/identities. HTTP status, status provenance, duration
+digests, four records outside them and eight trace spans. The `application` overview has
+its own **8,000-character allowance**, so describing the app never displaces evidence; the
+server accepts at most 14,000 in total. Every capture names the app (`framework:app`) and
+carries the opening prose paragraph of the project's README, at most 600 characters, read
+by the server as text. No selection adds workload counts and up to 48 workloads, each with
+the first sentence of its authored Studio description. Within the allowance, descriptions
+yield from the end of the list before any workload is dropped. HTTP status, status provenance, duration
 and cold/warm metadata remain available independently of omitted authentication payloads.
 Outside records keep their `level` and `attribution`, so log severity and worker-level
 output are not mistaken for an execution's outcome. `window`, `excluded` and `gapReasons`
