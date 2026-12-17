@@ -19,10 +19,12 @@ async function main() {
     const gateway = new ConversationGateway({ snapshot: () => snapshot });
     const catalog = gateway.catalog("dev");
     const totals = { packed: 0, gateway: 0 };
-    for (const [index, { question, lookup }] of questions.slice(0, count).entries()) {
+    let packedCoverage = 0;
+    const verified = { noLookup: 0, lookup: 0 };
+    for (const [index, { question, lookup, evidence, reference }] of questions.slice(0, count).entries()) {
       const messages = [{ role: "user" as const, content: question }];
       const calls: string[] = [],
-        results: string[] = [];
+        results: unknown[] = [];
       const session = gateway.open(
         {
           requestId: randomUUID(),
@@ -34,7 +36,7 @@ async function main() {
         AbortSignal.timeout(120000),
         (event) => {
           if (event.type === "call") calls.push(event.name);
-          if (event.type === "result") results.push(JSON.stringify(event.result));
+          if (event.type === "result") results.push(event.result);
         },
       );
       for (const variant of ["packed", "gateway"] as const) {
@@ -43,7 +45,22 @@ async function main() {
             ? packedPrompt(messages, context)
             : conversationPrompt(messages, context, session);
         totals[variant] += prompt.length;
-        if (!provider) continue;
+        // Only the capture visible to this variant counts. Exclude instructions and the question.
+        const captured = prompt
+          .split("\n")
+          .find((_, i, lines) => lines[i - 1]?.startsWith("Captured Studio context"))!;
+        if (!captured) throw new Error("Missing evidence in benchmark prompt.");
+        if (!provider) {
+          if (variant === "packed") {
+            if (score(index, reference, captured).grounded) packedCoverage++;
+          } else {
+            if (!(evidence instanceof RegExp)) await session.call(evidence.tool, evidence.args);
+            if (!score(index, reference, captured, results).grounded)
+              throw new Error(`Missing Task Board evidence for question ${index + 1}: ${question}`);
+            verified[lookup ? "lookup" : "noLookup"]++;
+          }
+          continue;
+        }
         const start = performance.now();
         let inputTokens: number | undefined;
         const answer = await runConversationProvider({
@@ -71,10 +88,6 @@ async function main() {
           typeof answer.answer !== "string"
         )
           throw new Error("Missing answer.");
-        // Exclude the question itself from grounding evidence. Print only public fixture results.
-        const evidence =
-          prompt.split("Captured Studio context").at(-1)!.split("Conversation (JSON)")[0] +
-          results.join("\n");
         console.log(
           JSON.stringify({
             provider,
@@ -87,13 +100,14 @@ async function main() {
             latencyMs: Math.round(performance.now() - start),
             calls,
             answer: answer.answer.slice(0, 300),
-            ...score(index, answer.answer, evidence),
+            ...score(index, answer.answer, captured, results),
           }),
         );
       }
     }
     console.log({
       count,
+      ...(!provider ? { verifiedPackedEvidence: packedCoverage, verifiedGatewayEvidence: verified } : {}),
       meanCharacters: {
         packed: Math.round(totals.packed / count),
         gateway: Math.round(totals.gateway / count),
