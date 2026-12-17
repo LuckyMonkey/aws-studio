@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import SchemaBuilder from "@pothos/core";
-import { graphql, printSchema } from "graphql";
+import { GraphQLError, graphql, printSchema } from "graphql";
 import { createAccessRuntime, type AccessRow } from "../database/access-runtime";
-import type { AccessPolicy, ClientAccessSettings, PolicyField, RowAccessSettings } from "../database/client-access";
+import { readClientAccess, type AccessPolicy, type ClientAccessSettings, type PolicyField, type RowAccessSettings } from "../database/client-access";
 import { accessGraphBindingDiagnostics } from "../scripts/contract-chain/access-graph-binding";
 import {
-  accessGraphPlugin, createGraphQLAccessContext, visibleGraphQLRows, withGraphQLAccessMutation,
+  accessGraphPlugin, authorizeGraphQLAccessWrite, createGraphQLAccessContext, visibleGraphQLRows, withGraphQLAccessMutation,
   type GraphQLAccessContext,
 } from "../src/graphql/access";
 
@@ -137,4 +137,152 @@ test("schema and Contract Chain refuse missing policy, an unchecked write and an
     ["ACCESS_GRAPH_BINDING_REQUIRED"]);
   const result = await graphql({ schema, contextValue: context("a"), source: 'mutation { edit(id: "2", title: "Changed") { id } }' });
   assert.match(result.errors![0]!.message, /did not authorize/);
+});
+
+/** A team scope: notes inherit it, and a membership confers the role. */
+const TEAMS = `
+enum TeamRole {
+  /// @access(read, create, update)
+  MEMBER = "MEMBER"
+}
+
+/// @access(read: id == auth.id)
+model User {
+  id          String       @id
+  memberships Membership[]
+}
+
+/// @access(roles: members.role)
+model Team {
+  id      String       @id
+  members Membership[]
+  notes   Note[]
+}
+
+model Membership {
+  teamId String
+  userId String
+  role   TeamRole
+  team   Team @relation(fields: [teamId], references: [id])
+  user   User @relation(fields: [userId], references: [id])
+  @@id([teamId, userId])
+}
+
+/// @access(from: team)
+model Note {
+  id     String @id
+  teamId String
+  title  String
+  team   Team   @relation(fields: [teamId], references: [id])
+}
+`;
+
+function teams() {
+  const compiled = readClientAccess(TEAMS);
+  assert.deepEqual(compiled.problems, []);
+  const store = {
+    Team: [{ id: "T" }] as AccessRow[],
+    Membership: [{ teamId: "T", userId: "a", role: "MEMBER" }] as AccessRow[],
+    Note: [{ id: "N1", teamId: "T", title: "One" }, { id: "N2", teamId: "T", title: "Two" }],
+    User: [{ id: "a" }] as AccessRow[],
+  };
+  const reader = { find: async (model: string, where: AccessRow) =>
+    ((store as Record<string, readonly AccessRow[]>)[model] ?? []).filter((row) => Object.entries(where).every(([field, value]) => row[field] === value)) };
+  const runtime = createAccessRuntime(compiled.policy, compiled.rows, compiled.settings, reader);
+  const log: string[] = [];
+  const builder = new SchemaBuilder<{ Context: Context }>({
+    plugins: [accessGraphPlugin],
+    accessGraph: { policy: compiled.policy, rows: compiled.rows, settings: compiled.settings },
+  });
+  const note = builder.objectRef<{ id: string; teamId: string; title: string }>("Note").implement({
+    access: { model: "Note" },
+    fields: (t) => ({ id: t.exposeID("id"), title: t.exposeString("title") }),
+  });
+  builder.queryType({ fields: (t) => ({
+    notes: t.field({ type: [note], resolve: () => { log.push("resolve notes"); return store.Note; } }),
+  }) });
+  builder.mutationType({ fields: (t) => ({
+    // Renames a note and leaves its team: the write changes the facts the payload is judged on.
+    renameAndLeave: t.field({
+      type: note, nullable: true, args: { id: t.arg.id({ required: true }), title: t.arg.string({ required: true }) },
+      access: { model: "Note", verb: "update" },
+      resolve: async (_, { id, title }, context, info) => {
+        log.push("resolve renameAndLeave");
+        const row = store.Note.find((candidate) => candidate.id === id)!;
+        // An early check reads the membership into the request's facts.
+        assert.equal(await context.access.runtime.visible("Note", row, await context.access.viewer()), true);
+        return withGraphQLAccessMutation(context, info, { row, assigned: { title }, runtime }, async (checked) => {
+          store.Membership = [];
+          return Object.assign(row, checked);
+        });
+      },
+    }),
+    // Writes a note with a sibling: the second row is a further write of the same mutation.
+    copy: t.field({
+      type: note, args: { id: t.arg.id({ required: true }), team: t.arg.string({ required: true }), skipSecond: t.arg.boolean() },
+      access: { model: "Note", verb: "create" },
+      resolve: (_, { id, team, skipSecond }, context, info) =>
+        withGraphQLAccessMutation(context, info, { row: { id, teamId: "T", title: "Copy" }, assigned: { title: "Copy" }, runtime }, async () => {
+          if (!skipSecond) await authorizeGraphQLAccessWrite(context, info, { model: "Note", verb: "create", row: { id: `${id}-b`, teamId: team, title: "Copy" }, assigned: { title: "Copy" }, runtime });
+          const created = { id, teamId: "T", title: "Copy" };
+          store.Note.push(created);
+          return created;
+        }),
+    }),
+  }) });
+  const schema = builder.toSchema();
+  let snapshots = 0;
+  const context = (viewer = "a", fixed = false) => {
+    const fresh = () => { snapshots += 1; return runtime.snapshot(); };
+    return { access: createGraphQLAccessContext(fixed ? fresh() : fresh, async () => { log.push("viewer"); return { id: viewer }; }) };
+  };
+  return { schema, store, log, context, snapshots: () => snapshots };
+}
+
+test("the viewer is loaded where a check needs it, after a root resolver has run", async () => {
+  const world = teams();
+  const listed = await graphql({ schema: world.schema, source: "{ notes { id } }", contextValue: world.context() });
+  assert.equal(listed.errors, undefined);
+  assert.deepEqual(world.log, ["resolve notes", "viewer"]);
+  world.log.length = 0;
+  const failing = { access: createGraphQLAccessContext(world.context().access.runtime, async () => { throw new GraphQLError("User not found"); }) };
+  const refused = await graphql({ schema: world.schema, source: 'mutation { copy(id: "N3", team: "T") { id } }', contextValue: failing });
+  assert.equal(refused.errors?.[0]?.message, "User not found");
+  assert.equal(world.store.Note!.length, 2, "nothing was written");
+});
+
+test("a runtime factory gives the payload of a committed write fresh access facts", async () => {
+  const world = teams();
+  const source = 'mutation { renameAndLeave(id: "N1", title: "Renamed") { id title } }';
+  const result = await graphql({ schema: world.schema, source, contextValue: world.context() });
+  assert.equal(result.errors, undefined);
+  assert.equal(world.store.Note![0]!.title, "Renamed");
+  // The viewer left the team in the same write, so the note is no longer theirs to see.
+  assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { renameAndLeave: null });
+  assert.equal(world.snapshots(), 2, "one snapshot per request, one more after the write");
+
+  // A fixed runtime keeps the request's first snapshot, as before.
+  const stale = teams();
+  const kept = await graphql({ schema: stale.schema, source, contextValue: stale.context("a", true) });
+  assert.deepEqual(JSON.parse(JSON.stringify(kept.data)), { renameAndLeave: { id: "N1", title: "Renamed" } });
+
+  // A refused write takes no new snapshot.
+  const refused = teams();
+  const outsider = await graphql({ schema: refused.schema, source: 'mutation { copy(id: "N3", team: "T") { id } }', contextValue: refused.context("z") });
+  assert.equal(outsider.errors?.[0]?.extensions.code, "NOT_FOUND");
+  assert.equal(refused.snapshots(), 1);
+});
+
+test("a mutation's further writes are authorized with the binding's refusals, only while it is active", async () => {
+  const world = teams();
+  const run = (args: string) => graphql({ schema: world.schema, source: `mutation { copy(${args}) { id } }`, contextValue: world.context() });
+  assert.equal((await run('id: "N3", team: "T"')).errors, undefined);
+  // A team they cannot see answers as a missing row would, exactly as the binding's own check does.
+  const elsewhere = await run('id: "N4", team: "OTHER"');
+  assert.deepEqual(elsewhere.errors?.map((error) => [error.extensions.code, error.message]), [["NOT_FOUND", "Row not found"]]);
+  assert.equal(world.store.Note!.some((note) => note.id === "N4"), false, "nothing was written");
+  await assert.rejects(
+    authorizeGraphQLAccessWrite(world.context(), {} as never, { model: "Note", verb: "create", row: { id: "x", teamId: "T", title: "x" }, assigned: { title: "x" }, runtime: world.context().access.runtime }),
+    /active Access Graph mutation binding/,
+  );
 });

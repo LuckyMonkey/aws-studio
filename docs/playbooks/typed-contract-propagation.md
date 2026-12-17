@@ -119,6 +119,14 @@ transaction. Contract Chain fails a governed type with a missing binding.
 Run the executed-schema tests for allowed and denied actors and proposed values
 before renewing API proof. [Access Graph wiring](../PRISMA-ACCESS.md)
 
+With directives present, a governed change also updates the authorization inventory
+and role sweep (`schema/authorization.test.ts`), the binding inventory
+(`schema/client-access.test.ts`) and, for a new guarded repository method, the
+reachable-method fixture (`type-fixtures/client-database.ts`). A change to who holds
+a permission is a directive edit: regenerate and update the application's pinned
+expectations in the same change, never the generated role policy or a copy of it.
+See [adopting in an existing application](../PRISMA-ACCESS.md#adopting-in-an-existing-application).
+
 
 | Operation | Standard shape |
 | --- | --- |
