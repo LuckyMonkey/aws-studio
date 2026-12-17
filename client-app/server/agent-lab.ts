@@ -549,7 +549,7 @@ export class AgentLabService {
           );
       }
       const result =
-        input.tools !== undefined
+        this.gateway || input.tools !== undefined
           ? await this.withTools(
               input.tools,
               provider,
@@ -608,7 +608,7 @@ export class AgentLabService {
     context?: ConversationContext,
     emit?: Emit,
   ) {
-    if (!this.gateway || !context)
+    if (tools !== undefined && (!this.gateway || !context))
       return fail(400, "Include Studio context to use Conversation tools.");
     const controller = new AbortController();
     const combined = AbortSignal.any([
@@ -617,14 +617,17 @@ export class AgentLabService {
       AbortSignal.timeout(45_000),
       ...(signal ? [signal] : []),
     ]);
-    const gateway = this.gateway.open(
-      tools,
-      context,
-      { provider, model, messages },
-      combined,
-      emit,
-      () => controller.abort(),
-    );
+    const gateway =
+      tools === undefined
+        ? undefined
+        : this.gateway!.open(
+            tools,
+            context!,
+            { provider, model, messages },
+            combined,
+            emit,
+            () => controller.abort(),
+          );
     const run = this.options.runProvider ?? runConversationProvider;
     const task = run({
       provider,
@@ -632,7 +635,10 @@ export class AgentLabService {
       prompt: conversationPrompt(messages, context, gateway),
       signal: combined,
       env: agentLabEnvironment(),
-      gateway,
+      gateway: gateway ?? {
+        tools: [],
+        call: () => fail(400, "Tools disabled."),
+      },
     });
     this.pending.add(task);
     try {

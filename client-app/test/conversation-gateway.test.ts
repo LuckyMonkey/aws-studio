@@ -66,6 +66,12 @@ test("Task Board inventory, bounded evidence and replay", async (t) => {
   assert.ok(prompt.length < packed(messages, context).length / 2);
   assert.ok(!prompt.includes("Signs users in with Cognito"));
   assert.deepEqual(score(1, "128 MiB", ""), { correct: true, grounded: false });
+  const concurrent = gateway.open({ ...selection, requestId: randomUUID() }, context, messages, signal);
+  const pair = await Promise.all([
+    concurrent.call("search", { query: "resource" }),
+    concurrent.call("search", { query: "resource" }),
+  ]);
+  assert.deepEqual(pair[0], pair[1]);
   current = undefined;
   const retry = gateway.open({ ...selection, replay: true }, context, messages, signal, (e) =>
     events.push(e),
@@ -150,4 +156,68 @@ test("Privacy canaries, capability filtering and both service paths", async (t) 
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE_CANARY|123456789012/);
   assert.equal(safeText("https://docs.aws.amazon.com/"), "https://docs.aws.amazon.com/");
   assert.doesNotMatch(safeText("C:\\private\\PRIVATE_CANARY"), /CANARY/);
+});
+
+test("Security uses declaration metadata only and follows the selected mode", async (t) => {
+  const { snapshot, dispose } = await taskBoard();
+  t.after(dispose);
+  const gateway = new ConversationGateway({ snapshot: () => snapshot });
+  const session = gateway.open(
+    { requestId: randomUUID(), groups: ["security"], skills: [] },
+    capture(snapshot),
+    {},
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    session.tools.map((t) => t.name),
+    ["access", "routes", "inputs", "network"],
+  );
+  const routes = (await session.call("routes", {})) as any;
+  const signIn = routes.data.find((r: any) => r.path === "/sign-in");
+  assert.equal(signIn.auth, false);
+  assert.equal(signIn.target, "lambda:sign-in");
+  assert.equal(routes.data.find((r: any) => r.path === "/graphql").auth, true);
+  const grant = (await session.call("access", { id: "lambda:graphql-api" })) as any;
+  assert.ok(grant.data.length > 1);
+  const network = (await session.call("network", { id: "application" })) as any;
+  assert.ok(network.data[0].subnets.length);
+  const inputs = (await session.call("inputs", {})) as any;
+  assert.ok(inputs.data.length);
+  assert.doesNotMatch(
+    JSON.stringify(inputs),
+    /"(?:value|authoredValue|default|choices|expression|reasons|literal)":/,
+  );
+  assert.match(JSON.stringify(await session.call("inputs", { path: ".env" })), /unavailable/);
+  const empty = {
+    ...snapshot,
+    models: {
+      ...snapshot.models,
+      prod: { ...snapshot.models.prod, targets: [], routes: [], resources: [], edges: [], networks: [] },
+    },
+  };
+  assert.ok(
+    !new ConversationGateway({ snapshot: () => empty })
+      .catalog("prod")
+      .groups.some((g) => g.id === "security"),
+  );
+});
+
+test("Excluding context still uses the private provider transport with no tools", async (t) => {
+  const service = new AgentLabService({
+    owner: {
+      snapshot: () => {
+        throw new Error("Unexpected read");
+      },
+    },
+    runProvider: async ({ gateway, prompt }) => {
+      assert.deepEqual(gateway.tools, []);
+      assert.match(prompt, /not-included/);
+      return { answer: "OK" };
+    },
+  });
+  t.after(() => service.dispose());
+  assert.equal(
+    (await service.chat({ provider: "codex", messages: [{ role: "user", content: "Hello" }] })).answer,
+    "OK",
+  );
 });

@@ -4,6 +4,7 @@ import type { AgentGatewayCatalog, AgentStreamEvent, AgentToolSelection } from "
 import type { ConversationContext } from "../../shared/agent-context";
 import type { Mode, Snapshot } from "../../shared/model";
 import { availableSkills, skillTool } from "./skills";
+import { securityTools } from "./security";
 import { mapTools } from "./map";
 import {
   CALL_LIMIT,
@@ -66,6 +67,12 @@ function group(id: string, label: string, description: string, tools: Tool[], op
 function inventory(source: ToolSource) {
   const groups = [
     group("map", "Map", "Look up declarations, descriptions, connections and issues.", mapTools(source)),
+    group(
+      "security",
+      "Security and configuration",
+      "Inspect declared access, routes, input supply and network placement.",
+      securityTools(source),
+    ),
   ];
   const skills = availableSkills(source);
   return { groups: groups.filter((g) => g.tools.length), skills };
@@ -196,6 +203,7 @@ export class ConversationGateway {
     }
     let count = 0;
     const pages = new Map<string, Page>();
+    const pending = new Map<string, Promise<unknown>>();
     const call = async (name: string, value: unknown) => {
       signal.throwIfAborted();
       if (++count > CALL_LIMIT) {
@@ -223,18 +231,25 @@ export class ConversationGateway {
         if (record.results.has(cacheKey)) result = record.results.get(cacheKey);
         else if (replay) result = missing("No recorded result. Ask for fresh reads.");
         else {
-          try {
-            const page = cursor ? pages.get(cursor) : undefined;
-            if (cursor && page?.key !== key) result = missing("Invalid continuation cursor.");
-            else {
-              const evidence = page?.evidence ?? clean(await readers.get(name)!.read(params, signal));
-              signal.throwIfAborted();
-              result = resultPage(record.binding, key, evidence, page?.offset ?? 0, pages);
-            }
-          } catch {
-            signal.throwIfAborted();
-            result = missing("Evidence unavailable. No conclusion can be drawn.");
+          // Concurrent requests for the same page must see the same evidence and cursor.
+          let read = pending.get(cacheKey);
+          if (!read) {
+            read = Promise.resolve().then(async () => {
+              try {
+                signal.throwIfAborted();
+                const page = cursor ? pages.get(cursor) : undefined;
+                if (cursor && page?.key !== key) return missing("Invalid continuation cursor.");
+                const evidence = page?.evidence ?? clean(await readers.get(name)!.read(params, signal));
+                signal.throwIfAborted();
+                return resultPage(record.binding, key, evidence, page?.offset ?? 0, pages);
+              } catch {
+                signal.throwIfAborted();
+                return missing("Evidence unavailable. No conclusion can be drawn.");
+              }
+            });
+            pending.set(cacheKey, read);
           }
+          result = await read;
           record.results.set(cacheKey, result);
         }
       }

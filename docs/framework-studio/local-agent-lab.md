@@ -350,6 +350,12 @@ multiple context passes and results. Routine choices persist in this browser per
 Ask “What calls this workload?” or “Which declarations need attention?” Try the public Task
 Board starter with “How much memory does the sign-in Lambda declare?”
 
+**Security and configuration** offers `access` for declared grants and reverse relationships,
+`routes` for public paths, targets and authentication, `inputs` for names, consumers, file
+presence and client mappings, and `network` for placement and egress. Tools follow model
+capabilities. Grant summaries omit literal scopes and conditions. They cannot establish
+effective IAM permissions. Neither defaults nor supplied input values are returned.
+
 The server compacts the capture for the model, grouping workload IDs by role and keeping
 the README summary, selection, counts, source status and evidence. The skill index
 says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,
