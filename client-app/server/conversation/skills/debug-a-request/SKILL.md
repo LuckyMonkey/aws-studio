@@ -1,6 +1,6 @@
 ---
 name: debug-a-request
-description: Diagnose failed, slow or missing requests and interpret local execution evidence.
+description: Slow, failed or missing requests.
 ---
 Start with the route, authorizer and handler. Check source mode, runtime status and collection, then compare executions, logs and the relevant trace. Use the same run, resource and request or invocation ID. Keep separate calls separate even when timestamps are close.
 

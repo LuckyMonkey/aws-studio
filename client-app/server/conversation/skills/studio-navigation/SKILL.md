@@ -1,6 +1,6 @@
 ---
 name: studio-navigation
-description: Find a Studio workspace, inspector or reviewed action.
+description: Find workspaces and actions.
 ---
 Use Map to select a declared entity and inspect its connections, description and source. Source Development and Production select models. Running Studio alone does not start the app.
 

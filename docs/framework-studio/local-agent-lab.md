@@ -21,10 +21,10 @@ evidence that anything succeeded.
 
 A question keeps its captured context/provider/model when retried, even if selection or
 cache evidence changes. New questions use the latest committed selection. Each user
-message can disclose its original source-labeled capture. Conversation receives at most
-6,000 evidence characters plus an 8,000-character application overview once per prompt, with bounded relationships, observations and
-trace summaries; the transcript and provider history have independent limits documented
-in Sightline. Excluding context stops that consumer's log and trace polling and removes all tools.
+message can disclose its original source-labeled capture. Studio accepts up to 6,000
+evidence characters and an 8,000-character application overview. It compacts this capture
+before sending the question, keeping IDs and fetching detailed descriptions on demand.
+The transcript and provider history have independent limits documented in Sightline. Excluding context stops that consumer's log and trace polling and removes all tools.
 Conversation can request read-only evidence. It cannot operate the project. Coding retains its separate private-workspace,
 tool and source-review capabilities.
 
@@ -343,7 +343,7 @@ draft. Conversation state lasts until the page reloads; it is not stored on disk
 
 ### Tools and skills
 
-With context included, open **Tools** beside the context chip. Each local group shows a
+With context included, open **Tools** beside the context chip. Each group shows a
 rough schema cost (serialized characters divided by four). Providers can charge for
 multiple context passes and results. Routine choices persist in this browser per project.
 **Map** enables `overview`, `search`, `describe`, `connections` and `issues` where applicable.
