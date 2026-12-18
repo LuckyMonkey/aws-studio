@@ -362,7 +362,11 @@ test("starting development needs Docker, starts the stack detached, then watches
     const deadline = Date.now() + 10_000;
     while (!observer.jobs.list().some(job => job.kind === "local-logs" && observer.jobs.log(job.id).lines.some(line => line.text.includes("Lambda invocation fixture: next"))) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
     const follower = observer.jobs.list().find(job => job.kind === "local-logs");
-    assert.equal(follower?.status, "running", "interactive startup reattaches logs to existing containers");
+    if (follower?.status !== "running") {
+      // Name what the observer saw: its jobs, readiness and provenance verdict.
+      const view = await observer.localStatus(true).catch(error => ({ error: String(error) }));
+      assert.fail(`interactive startup reattaches logs to existing containers; observer jobs ${JSON.stringify(observer.jobs.list().map(job => [job.kind, job.status, observer.jobs.log(job.id).lines.slice(-3).map(line => line.text)]))}; status ${JSON.stringify(view).slice(0, 1500)}`);
+    }
     assert.match(observer.jobs.log(follower!.id).lines.map(line => line.text).join("\n"), /Lambda invocation fixture: next/);
     const commands = readFileSync(`${dockerState}.calls.jsonl`, "utf8").trim().split(/\r?\n/).slice(callsBeforeReattach)
       .map(line => JSON.parse(line)).filter(call => call.profile === "read-only-log-observer").map(call => call.args as string[]);

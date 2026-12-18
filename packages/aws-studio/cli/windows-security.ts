@@ -122,5 +122,14 @@ export function captureWindowsSecurityDescriptor(file: string): string {
 export function applyWindowsSecurityDescriptor(file: string, descriptor: string): void {
   const stat = lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error("Only regular unlinked files have replaceable Windows security descriptors.");
-  powershell(`$acl = New-Object Security.AccessControl.FileSecurity; $acl.SetSecurityDescriptorSddlForm((${literal(descriptor)}), [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group); [IO.File]::SetAccessControl((${literal(file)}), $acl)`);
+  // File.SetAccessControl re-derives inherited entries and marks the DACL
+  // auto-inherited (D:AI), so the replacement would differ from the original.
+  // SetFileSecurityW writes the captured owner, group and DACL exactly.
+  powershell(`$file = ${literal(file)}; $expected = ${literal(descriptor)};
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class StudioExactFileSecurity { [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetFileSecurityW(string name, int information, byte[] descriptor); }';
+    $raw = New-Object Security.AccessControl.RawSecurityDescriptor($expected);
+    $bytes = New-Object byte[] $raw.BinaryLength; $raw.GetBinaryForm($bytes, 0);
+    if (-not [StudioExactFileSecurity]::SetFileSecurityW($file, 7, $bytes)) { throw (New-Object ComponentModel.Win32Exception([Runtime.InteropServices.Marshal]::GetLastWin32Error())) };
+    $actual = [IO.File]::GetAccessControl($file).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group);
+    if ($actual -ne $expected) { throw 'The replacement security descriptor differs from the original' }`);
 }
