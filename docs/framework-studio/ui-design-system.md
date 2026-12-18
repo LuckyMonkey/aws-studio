@@ -160,8 +160,8 @@ source-line layout and header placement. `EntityIcon` accepts a literal pixel `s
 (20, 22, 24, 26 or 32) and optional badge size; consumers no longer resize its private
 image through an attribute selector. Its `badges` (`IconBadges` in `icons.ts`: right, left
 and an endpoint's service artwork) draw as the map's `drawRoleIconGraphite` paints them:
-- a role's own backdrop and artwork (`ROLE_BADGE`: the event bolt on yellow, WebSocket's ⇄ on
-  blue);
+- themed backdrop and artwork from `MAP_LOOK[theme].badge.roles` (the event bolt on yellow,
+  WebSocket's ⇄ on blue, and in light mode a white error cross on red);
 - AWS artwork filling the badge;
 - otherwise the glyph on the `glyph-badge` plate.
 

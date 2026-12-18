@@ -104,10 +104,10 @@ secret whose required value is missing in the viewed graph (or an input group ho
 `resourceIssues` reads its entries from the graph's catalog). Their words name variables and
 files only, never values or private requirement reasons. An input group's entry rows wear the
 cross on their icon and state a missing value as a red chip; an entry's own inspector states it
-once, in its header, not again at the value field. An
-error is red and a warning amber (`ISSUE_COLOR` and, for the light look, `ISSUE_COLOR_LIGHT` in
-`scene/look.ts`, the `map-error`/`map-warning` theme tokens, and the badge SVG strokes, which sit on
-the dark badge plate in both themes; `test/issues.test.ts` keeps them equal). The
+once, in its header, not again at the value field. Errors use a white cross on red in
+light mode and a red cross on graphite in dark mode. Warnings keep amber glyphs on graphite.
+`test/issues.test.ts` checks the artwork and the `map-error` and `map-warning` theme tokens
+against `ISSUE_COLOR_LIGHT` and `ISSUE_COLOR` in `scene/look.ts`. The
 worst issue takes the icon's right corner (a cross for an error, the unplug or a triangle
 for a warning) and the ownership lock steps aside, so the problem reads alone; a role
 badge it displaces moves to the left corner. The node's caption takes the issue colour
