@@ -183,6 +183,30 @@ test("tether forwards native protocol input without consuming or quoting it", as
   } finally { clearTimeout(timer); stopTree(child, false); }
 });
 
+test("tether with forwarded input keeps the program's output blocking for large writes to a slow reader", { timeout: 20_000 }, async () => {
+  // Native protocol servers write their output with ordinary blocking writes and
+  // treat EAGAIN as a broken connection. The program shares the tether's output
+  // descriptors, so the tether must never switch them to non-blocking mode.
+  const program = "const fs=require('node:fs');process.stdin.once('data',()=>{const out=Buffer.alloc(4*1024*1024,120);let at=0;"
+    + "try{while(at<out.length)at+=fs.writeSync(1,out,at);fs.writeSync(1,'\\n');process.exit(0)}"
+    + "catch(error){fs.writeSync(2,String(error.code));process.exit(3)}})";
+  const child = start(tethered({ file: process.execPath, args: ["-e", program], cwd: process.cwd(), env: process.env, display: "fixture protocol" }, { forwardInput: true }));
+  let bytes = 0, stderr = "";
+  child.stderr!.on("data", chunk => { stderr += chunk; });
+  child.stdout!.on("data", (chunk: Buffer) => { bytes += chunk.length; });
+  child.stdout!.pause();
+  const closed = new Promise<number | null>(resolve => child.once("close", resolve));
+  child.stdin!.write("go\n");
+  // A slow consumer: the program fills the socket buffer before anything is read.
+  await new Promise(resolve => setTimeout(resolve, 500));
+  child.stdout!.resume();
+  const timer = setTimeout(() => stopTree(child, false), 15_000);
+  try {
+    assert.equal(await closed, 0, `program output failed: ${stderr}`);
+    assert.equal(bytes, 4 * 1024 * 1024 + 1);
+  } finally { clearTimeout(timer); stopTree(child, false); }
+});
+
 for (const phase of ["startup", "assignment"] as const) test(`Windows job refuses command launch when its held parent exits during ${phase}`, { skip: process.platform !== "win32", timeout: 20_000 }, async context => {
   mkdirSync(scratchRoot, { recursive: true });
   const directory = mkdtempSync(path.join(scratchRoot, "studio-job-parent-exit-λ-"));

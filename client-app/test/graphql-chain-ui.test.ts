@@ -6,7 +6,7 @@ import type { GraphQLChain, ReviewPlan, ReviewRequest, AcceptRequest } from "aws
 import { graphqlChainFixture, withChainLink, type ChainLinkFixture } from "./support/graphql-chain";
 import { graphqlWorkspaceFixture } from "./support/graphql-workspace";
 import { contractTaskFixture } from "./support/contract-propagation";
-import { setupDom } from "./support/ui-harness";
+import { setupDom, withUiWaits } from "./support/ui-harness";
 
 const require = createRequire(import.meta.url);
 let harness: ReturnType<typeof setupDom>, ui: typeof import("@testing-library/react"), query: typeof import("@tanstack/react-query");
@@ -22,9 +22,9 @@ let reviews: ReviewRequest[], accepts: AcceptRequest[], reviewFailure: Error | u
 const plan: ReviewPlan = { reviewId: "fixture-review", expectedRevision: "chain-fixture-revision", expiresAt: "2099-01-01T00:00:00Z", file: "graphql-chain.review.json", before: null, after: '{\n  "version": 1,\n  "prisma": null,\n  "client": null\n}\n', effects: ["Updates only graphql-chain.review.json; application source is unchanged."] };
 
 before(async () => {
-  harness = setupDom(); ui = require("@testing-library/react"); query = require("@tanstack/react-query");
+  harness = setupDom(); ui = withUiWaits(require("@testing-library/react")); query = require("@tanstack/react-query");
   // The initial query paint shares CPU with native fixtures during workspace verification.
-  ui.configure({ asyncUtilTimeout: 5000, getElementError: message => new Error(message ?? "Element not found") });
+  ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   api = await import("../src/graphql-chain-api"); workspaceApi = await import("../src/graphql-workspace-api"); tasksApi = await import("../src/agent-tasks-api"); http = await import("../src/http"); page = await import("../src/views/GraphQL");

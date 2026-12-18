@@ -11,6 +11,7 @@ import { canonicalPrisma, fingerprint, parseReviewRecord, serializeReviewRecord,
 import type { ChainEvaluation } from "aws-studio/contract-chain/worker";
 import { putRuntimeArtifacts, verifiedEvaluation } from "./support/chain-verification";
 import { readSourceManifest } from "aws-studio/source/workspace";
+import { APPROVALS_FILE, approvalsContents, parseApprovals, stageAttribution } from "aws-studio/contract-chain/approvals";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -22,9 +23,36 @@ function fixture(baseline = true) {
   putRuntimeArtifacts(root);
   if (baseline) writeFileSync(path.join(root, REVIEW_FILE), serializeReviewRecord({ version: 1, prisma: { models: canonicalPrisma(prisma).models }, client: sdlSurface(sdl) }));
   const value: ChainEvaluation = verifiedEvaluation(sdl);
-  const service = () => new GraphQLChainService(root, { portableIdentity: fixtureProofIdentity, identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== REVIEW_FILE)), value]), evaluate: async () => value });
+  const service = () => new GraphQLChainService(root, { portableIdentity: fixtureProofIdentity, identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== REVIEW_FILE && file !== APPROVALS_FILE)), value]), evaluate: async () => value });
   return { root, service, value };
 }
+
+/** Stands in for the person at the terminal; the default confirmation refuses without one. */
+const confirmed = async () => true;
+
+test("accepting a review records who approved each stage, bound to the receipt it wrote", async () => {
+  const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader, () => "Dev <dev@example.test>");
+  const chain = await reader.load(), plan = await reviews.review({ expectedRevision: chain.revision, scope: { kind: "baseline" }, decisions: fixtureDecisionsFor({ kind: "baseline" }) });
+  assert.equal(approvalsContents(root), null, "preparing a review records no approval");
+  const result = await reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision });
+  const record = parseReviewRecord(recordContents(root)!), approvals = parseApprovals(approvalsContents(root));
+  const proofs = record.version === 3 ? record.proofs : {};
+  assert.deepEqual(stageAttribution(approvals, proofs).map(item => [item.stage, item.status, item.status === "approved" ? item.by : null]),
+    [["database", "approved", "Dev <dev@example.test>"], ["api", "approved", "Dev <dev@example.test>"], ["codegen", "approved", "Dev <dev@example.test>"], ["client", "approved", "Dev <dev@example.test>"]]);
+  assert.equal(result.revision, (await reader.load()).revision, "an approval is not source: it leaves the chain revision unchanged");
+});
+
+test("CLI acceptance needs a person at an interactive terminal", async () => {
+  const { root, service } = fixture(), before = recordContents(root), output: unknown[] = [];
+  const revision = (await service().load()).revision, asked: unknown[] = [];
+  const args = ["accept", "--api", "--expected", revision, "--decision", fixtureReviewDecisions.api.statement, "--evidence", fixtureReviewDecisions.api.evidence];
+  assert.equal(await runChainCli(args, root, value => output.push(value), service()), 2, "the default confirmation refuses without a terminal");
+  assert.match(JSON.stringify(output), /interactive terminal/);
+  assert.equal(recordContents(root), before); assert.equal(approvalsContents(root), null);
+  assert.equal(await runChainCli(args, root, () => {}, service(), async request => { asked.push(request); return false; }), 2);
+  assert.deepEqual(asked, [{ scope: { kind: "api" }, revision }]);
+  assert.equal(recordContents(root), before);
+});
 
 test("baseline review is read-only, exact apply creates the record once, and reads never acknowledge", async () => {
   const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader);
@@ -100,7 +128,7 @@ test("CLI status/check and accept use the same writer; init records no reviewed 
   assert.deepEqual(parseReviewRecord(recordContents(root)!), { version: 3, prisma: null, client: null, bindings: { api: null, client: null }, proofs: {} });
   const decisionsFile = path.join(root, ".cache/decisions.json"); mkdirSync(path.dirname(decisionsFile), { recursive: true }); writeFileSync(decisionsFile, JSON.stringify(fixtureReviewDecisions));
   const revision = (await service().load()).revision;
-  assert.equal(await runChainCli(["accept", "--baseline", "--expected", revision, "--decisions-file", decisionsFile], root, () => {}, service()), 0);
+  assert.equal(await runChainCli(["accept", "--baseline", "--expected", revision, "--decisions-file", decisionsFile], root, () => {}, service(), confirmed), 0);
   assert.equal(await runChainCli(["--check"], root, () => {}, service()), 0);
   assert.equal(await runChainCli(["accept", "--baseline", "--expected", revision, "--path", "other"], root, () => {}, service()), 2);
 });
@@ -111,8 +139,8 @@ test("CLI API acceptance upgrades legacy evidence and enforces the same predeces
   let revision = (await service().load()).revision;
   assert.equal(await runChainCli(["accept", "--client", "--expected", revision], root, () => {}, service()), 2);
   assert.equal(recordContents(root), before);
-  assert.equal(await runChainCli(["accept", "--api", "--expected", revision, "--decision", fixtureReviewDecisions.api.statement, "--evidence", fixtureReviewDecisions.api.evidence], root, () => {}, service()), 0);
+  assert.equal(await runChainCli(["accept", "--api", "--expected", revision, "--decision", fixtureReviewDecisions.api.statement, "--evidence", fixtureReviewDecisions.api.evidence], root, () => {}, service(), confirmed), 0);
   revision = (await service().load()).revision;
-  assert.equal(await runChainCli(["accept", "--client", "--expected", revision, "--decision", fixtureReviewDecisions.client.statement, "--evidence", fixtureReviewDecisions.client.evidence], root, () => {}, service()), 0);
+  assert.equal(await runChainCli(["accept", "--client", "--expected", revision, "--decision", fixtureReviewDecisions.client.statement, "--evidence", fixtureReviewDecisions.client.evidence], root, () => {}, service(), confirmed), 0);
   assert.equal(await runChainCli(["--check"], root, () => {}, service()), 0);
 });

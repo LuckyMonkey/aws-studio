@@ -119,6 +119,14 @@ transaction. Contract Chain fails a governed type with a missing binding.
 Run the executed-schema tests for allowed and denied actors and proposed values
 before renewing API proof. [Access Graph wiring](../PRISMA-ACCESS.md)
 
+With directives present, a governed change also updates the authorization inventory
+and role sweep (`schema/authorization.test.ts`), the binding inventory
+(`schema/client-access.test.ts`) and, for a new guarded repository method, the
+reachable-method fixture (`type-fixtures/client-database.ts`). A change to who holds
+a permission is a directive edit: regenerate and update the application's pinned
+expectations in the same change, never the generated role policy or a copy of it.
+See [adopting in an existing application](../PRISMA-ACCESS.md#adopting-in-an-existing-application).
+
 
 | Operation | Standard shape |
 | --- | --- |
@@ -157,10 +165,21 @@ outages into NOT_FOUND or unauthorized responses.
 User is the existing exception: `currentUser` may provision from a verified Cognito
 identity, and `updateCurrentUser` writes by session sub. It exposes a CurrentUser view,
 not a generic owner CRUD model. Do not copy its provisioning into new model resolvers.
+With Access Graph, the viewer lookup returns `null` until that user exists, so the
+request matches no row; the provisioning resolver calls `context.access.identify(viewer)`
+once it has created them.
 
 ## 5. Frontend rules
 
-- Put every GraphQL operation in operations.ts under src/api. Codegen scans `.ts`, not
+The names below are for new feature modules. In an existing module the exported names
+are its API: components, hooks and other modules import them. Keep every existing export
+and its name; never rename one during propagation, and never edit a file under src/api
+other than operations.ts, its test and the GraphQL transport. When a contract change
+breaks a consumer outside those files, report the consumer and the change that broke it.
+
+- Put every GraphQL operation in operations.ts under src/api. A project whose
+  `codegen.ts` declares the operations layout (`client-app/src/api/**/operations.ts`)
+  keeps its other modules there as application code; Codegen reads only operations.ts. Codegen scans `.ts`, not
   component `.tsx` files. Reuse `<Model>Summary` for repeated selections of the same view.
 - Name documents from their operations: `ProjectsDocument`, `CreateProjectDocument`,
   `DeleteProjectDocument`. Keep the selected fields limited to the consumer's needs.
@@ -182,8 +201,9 @@ not a generic owner CRUD model. Do not copy its provisioning into new model reso
   fallback after failure or make components responsible for required invalidation.
 - Components consume `useQuery(options)` / `useMutation(options)`. When UI is requested,
   connect pending/error states and prevent conflicting duplicate submissions.
-- currentUser follows the same operations/options pattern: export `currentUserKeys`,
-  `currentUserQuery`, and `updateCurrentUserMutation` from operations.ts. Preserve its
+- currentUser follows the same operations/options pattern. A new application exports
+  `currentUserKeys`, `currentUserQuery` and `updateCurrentUserMutation` from operations.ts;
+  an existing application keeps the names it already exports. Preserve its
   singleton `["currentUser"]` cache key and auth retry behavior: session-expired errors
   are not retried; other failures receive at most two retries. Components may override
   `enabled` with `useQuery({ ...currentUserQuery, enabled })`.
@@ -239,34 +259,24 @@ that the requested field was exposed or that every mutation enforces ownership.
 6. Review the diff for unrequested public fields, write permissions, destructive SQL,
    handwritten generated types, and unrelated edits. Compare the behavior specification
    to the completed source and tests; the compiler cannot perform that review.
-7. After the checks pass, explicitly review only fully reconciled saved-source evidence.
-   Inside a Studio contract task, leave the review record unchanged and report the
-   required scopes; the developer applies the candidate before renewing source proof.
-   Outside that candidate workflow, read
-   `node --import tsx client-app/server/graphql-chain/cli.ts status --json`, then
-   use `node --import tsx client-app/server/graphql-chain/cli.ts accept --model <Model> --expected <revision>`
-   for each reconciled model. Read status again between updates because each stamp changes
-   the revision. Next use `accept --api --expected <revision>` with fresh status to review
-   repository/Pothos implementation against the current compiled database contract. This
-   requires all model reviews current and passing independent backend checks. API and
-   client acceptance also require `--decision "<deliberate choice>" --evidence "<source/test references and rationale>"`;
-   supply real reviewed intent, never generic completion claims or sensitive payloads. Then use
-   `accept --client --expected <revision>` with those explicit notes and fresh status only after API and Codegen
-   confidence are verified and the entire SDL/implementation delta has been reconciled with
-   client documents, options, cache behavior and consumers, including deliberate omissions.
-   A private database field may produce identical SDL/generated files; it still invalidates
-   downstream proof and requires successful validation and explicit no-op review renewal.
-   Reads never generate artifacts or upgrade version 1/2 records; acceptance upgrades them
-   while preserving unrelated model reviews. A failed/unavailable independent check cannot
-   be acknowledged away, and an agent's completion message is not verification.
-   Never hand-edit the record, acknowledge unrelated pending work, or create a baseline to
-   hide drift. If validation or application intent remains blocked, do not stamp that work;
-   report it in the handoff. Run `npm run verify` after explicit review renewal. Its final
-   mandatory `npm run contract:check` independently validates the saved checkout and rejects
-   missing, stale, incompatible or incomplete proof. It never creates review acknowledgements.
-   A genuinely unreviewed checkout may use `accept --baseline --expected <revision> --decisions-file <file>`
-   with explicit `{ "api": { "statement": "...", "evidence": "..." }, "client": { "statement": "...", "evidence": "..." } }`.
-   Baseline acceptance requires every declared independent check and writes all four receipts atomically.
+7. After the checks pass, prepare the review; never perform it. An agent never runs
+   `accept`, never edits the review record or `graphql-chain.approvals.json` and never
+   writes a decision or evidence statement on a person's behalf, inside or outside a
+   Studio contract task. Studio refuses any agent candidate that changes either record,
+   and `accept` requires a person at an interactive terminal. Approval
+   belongs to a person: the developer accepts in Studio, or a code owner approves the
+   pull request that carries the change. Read
+   `node --import tsx client-app/server/graphql-chain/cli.ts status --json` and report, for
+   each model, the API and the client, the scope that needs review, the revision it applies
+   to and the evidence a reviewer needs: source and test references, deliberate omissions,
+   and the SDL and client delta reconciled with documents, options, cache behavior and
+   consumers. A private database field may produce identical SDL and generated files; it
+   still invalidates downstream proof, so report it as a no-op review. A failed or
+   unavailable independent check cannot be acknowledged away, and an agent's completion
+   message is not verification. If validation or application intent remains blocked,
+   report it as blocked rather than ready. After the person's review, `npm run verify` and
+   its final `npm run contract:check` validate the saved checkout and reject missing, stale,
+   incompatible or incomplete proof; neither creates a review.
 
 Coding resolves Node and npm from the private project's pins. Contract generators
 and executable checks use that pair inside the native validation boundary. A pinned

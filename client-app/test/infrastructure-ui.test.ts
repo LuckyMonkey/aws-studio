@@ -1,4 +1,5 @@
 import { createSnapshotFixture } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
@@ -45,7 +46,7 @@ before(async () => {
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  ui = require("@testing-library/react"); query = require("@tanstack/react-query"); router = require("@tanstack/react-router");
+  ui = withUiWaits(require("@testing-library/react")); query = require("@tanstack/react-query"); router = require("@tanstack/react-router");
   studio = await import("../src/studio"); component = await import("../src/views/Infrastructure"); api = await import("../src/api"); http = await import("../src/http");
   shell = await import("../src/views/Shell");
   inputs = await import("../src/views/DeploymentInputs");

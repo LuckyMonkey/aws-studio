@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { clientFileOwner, clientLayout, isClientDocumentFile } from "./ownership";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -27,9 +28,9 @@ export function documentProjectionOptions(config: Record<string, any>): Document
   return isDocumentPluckOptions(options) ? JSON.parse(JSON.stringify(options)) as DocumentPluckOptions : null;
 }
 
-/** Cover the declared Codegen subtree conservatively, excluding only its root output.
+/** Every `.ts` file under client-app/src/api except the generated output.
  * Hidden names are retained because loader options can enable dot entries. */
-function authoredDocumentPaths(root: string): string[] {
+function clientApiSourcePaths(root: string): string[] {
   const files: string[] = [], base = path.join(root, "client-app/src/api");
   let entries = 0;
   const visit = (directory: string): void => {
@@ -52,6 +53,39 @@ function authoredDocumentPaths(root: string): string[] {
   return files;
 }
 
+/** The files the declared Codegen documents cover: all of them in the original
+ * layout, only operations.ts modules in the operations layout. */
+function authoredDocumentPaths(root: string): string[] {
+  const layout = clientLayout(root);
+  return clientApiSourcePaths(root).filter(name => isClientDocumentFile(name, layout));
+}
+
+const DOCUMENT_HELPER_IMPORT = /import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
+
+/**
+ * In the operations layout Codegen reads only operations.ts, so a document
+ * written anywhere else under client-app/src/api would never be generated or
+ * persisted. Name the file instead of letting the request fail at runtime.
+ * Type-only imports of generated types are ordinary application code.
+ */
+export function assertDocumentsInOperations(root: string): void {
+  if (clientLayout(root) !== "operations") return;
+  const generated = path.join(root, "client-app/src/api/generated");
+  for (const name of clientApiSourcePaths(root)) {
+    if (clientFileOwner(name, "operations") !== "application") continue;
+    const file = path.join(root, name), text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(DOCUMENT_HELPER_IMPORT)) {
+      const names = match[1]!.split(",").map(item => item.trim()).filter(item => item && !item.startsWith("type "));
+      if (!names.some(item => item === "graphql" || item.startsWith("graphql "))) continue;
+      const specifier = match[2]!, reference = specifier.startsWith(".") ? path.resolve(path.dirname(file), specifier) : specifier;
+      const target = reference.replace(/\.(?:ts|js)$/, "");
+      if (["#/api/generated", "#/api/generated/index", "#/api/generated/gql", generated, path.join(generated, "index"), path.join(generated, "gql")].includes(target)) {
+        throw new Error(`GraphQL documents belong in an operations.ts module; ${name} uses the generated graphql helper. Move the document into the feature's operations.ts and import the exported options from there.`);
+      }
+    }
+  }
+}
+
 /** Refuse a smaller private tree than the declared Codegen document glob.
  * This reads only names; private or runtime files never enter source capture. */
 export function assertCapturedAuthoredDocuments(root: string, captured: Readonly<Record<string, unknown>>): void {
@@ -59,6 +93,7 @@ export function assertCapturedAuthoredDocuments(root: string, captured: Readonly
 }
 
 export function readAuthoredDocumentSources(root: string): Record<string, string> {
+  assertDocumentsInOperations(root);
   return Object.fromEntries(authoredDocumentPaths(root).map(name => [name, readFileSync(path.join(root, name), "utf8")]));
 }
 

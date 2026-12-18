@@ -34,7 +34,7 @@ function fixture(options: { readonly legacy?: boolean; readonly empty?: boolean 
   // The fixed loader supplies document identity independently of cache/consumer
   // source. Fixtures must model that evidence rather than invoke the fallback.
   value.authoredDocumentsDigest = fingerprint([]);
-  const identity = async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== REVIEW_FILE)), runtimeContractHash(root), value]);
+  const identity = async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== REVIEW_FILE && file !== "graphql-chain.approvals.json")), runtimeContractHash(root), value]);
   const service = new GraphQLChainService(root, { portableIdentity: fixtureProofIdentity, identity, evaluate: async () => value });
   const reviews = new GraphQLChainReviews(service);
   const stamp = async (scope: ReviewScope) => { const current = await service.load(); const plan = await reviews.review({ expectedRevision: current.revision, scope, decisions: fixtureDecisionsFor(scope) }); await reviews.accept({ reviewId: plan.reviewId, expectedRevision: current.revision }); return service.load(); };

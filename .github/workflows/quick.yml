@@ -13,7 +13,7 @@ jobs:
   smoke:
     name: Studio smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     env:
       AWS_STUDIO_STARTERS: ${{ github.workspace }}/aws-studio-starter-projects
     defaults:
@@ -25,6 +25,7 @@ jobs:
           persist-credentials: false
           path: source
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
         with:
           node-version: 24.22.2
           cache: npm
@@ -51,17 +52,28 @@ jobs:
         run: node scripts/bootstrap-test-peer.mjs
       - name: Install the platform dependencies
         run: npm ci --no-audit --no-fund
-      - name: Acquire locked starter dependencies
-        id: starter-cache
-        run: node .github/scripts/release-smoke.mjs acquire-current
-      - name: Check startup, installation and runtime contracts
+      - name: Check startup, build and types in parallel
+        shell: bash
         env:
-          npm_config_cache: ${{ steps.starter-cache.outputs.npm_cache }}
+          CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
         run: |
-          set -eo pipefail
+          set -euo pipefail
+          npm run typecheck &
+          types=$!
+          npm run build &
+          build=$!
+
+          # The npm cache key covers both the platform lock and starter pin.
+          # test:quick still installs and verifies a physical project offline.
+          if [[ "$CACHE_HIT" != true ]]; then
+            node .github/scripts/release-smoke.mjs acquire-current
+          fi
           npm run test:quick | tee "$RUNNER_TEMP/quick.tap"
           awk '/^# pass / { passed=$3 } END { exit (passed < 23) }' "$RUNNER_TEMP/quick.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/quick.tap"
           grep -Fx '# todo 0' "$RUNNER_TEMP/quick.tap"
-      - name: Build and typecheck
-        run: npm run build && npm run typecheck && git diff --exit-code
+
+          # A bare wait would discard the exit status of a failed check.
+          wait "$build"
+          wait "$types"
+          git diff --exit-code

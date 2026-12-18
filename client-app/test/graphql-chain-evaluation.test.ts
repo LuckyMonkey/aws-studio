@@ -318,3 +318,13 @@ test("cached inspection identity refuses documents outside public capture", asyn
   put(root, "client-app/src/api/feature/generated/dist/hidden.ts", 'export const hidden = graphql(`query Hidden { value }`);');
   await assert.rejects(chainInputIdentity(root, Buffer.from("fixed worker")), /excluded from public source capture/);
 });
+
+test("recording reviews or approvals never changes the evaluation identity; source does", async () => {
+  const root = fixture(), worker = Buffer.from("fixed worker");
+  const before = await chainInputIdentity(root, worker);
+  put(root, "graphql-chain.approvals.json", '{"version":1,"stages":{}}\n');
+  put(root, "graphql-chain.review.json", '{"version":1,"prisma":null,"client":null}\n');
+  assert.equal(await chainInputIdentity(root, worker), before);
+  put(root, "client-app/src/api/feature/operations.ts", "export const changed = true;\n");
+  assert.notEqual(await chainInputIdentity(root, worker), before);
+});

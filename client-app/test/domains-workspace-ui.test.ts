@@ -1,4 +1,5 @@
 import { createSnapshotFixture } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
@@ -50,7 +51,7 @@ before(async () => {
   Object.defineProperty(globalThis, "EventSource", { configurable: true, value: class { addEventListener() {} removeEventListener() {} close() {} } });
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
   require.extensions[".css"] = () => {};
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
   studio = await import("../src/studio"); observations = await import("../src/deploy/observations"); view = await import("../src/views/DomainsWorkspace"); identity = await import("../src/identity-api"); deploy = await import("../src/deploy/api");
   snapshotFixture = createSnapshotFixture(); builder = new SnapshotBuilder(snapshotFixture.root);

@@ -7,6 +7,8 @@ source:
   - AGENTS.md
   - package.json
   - client-app/package.json
+  - scripts/run-tests.mjs
+  - scripts/test-tiers.mjs
   - scripts/pack-studio.ts
   - scripts/verify-studio-distribution.mjs
   - scripts/qualify-supported-starters.mjs
@@ -23,7 +25,12 @@ related:
 Reproduce a failure with the smallest relevant test before using CI.
 Use `npm run test:quick` for the picker, first install, project runtime, release
 and toolchain checks. The warm target is 30 seconds. A first run also prepares
-the test starter. Use `npm run verify` for the full local build and suites. The platform
+the test starter. Run `npm test` before you push. It runs every Studio and framework
+test file except the measured slow files in `scripts/test-tiers.mjs`, using all but
+one CPU core, in about two and a half minutes on an 11-core Mac. `npm run test:slow`
+runs the slow files and both end-to-end suites. Each slow entry names its cause.
+Fix that cause and delete the entry. Do not add a file to dodge a failure.
+Use `npm run verify` for the full local build and suites. The platform
 uses the starter commit in `scripts/starters.json`. Before a clean install,
 set `AWS_STUDIO_STARTERS` to the local starter Git repository and run
 `node scripts/bootstrap-test-peer.mjs` with the pinned Node and npm 11
@@ -92,8 +99,10 @@ arbitrary source rewrite needs explicit qualification.
    available through `AWS_STUDIO_STARTERS` with full Git history.
 4. Require [Studio smoke](../../../.github/workflows/quick.yml) on PRs to
    main. One Linux job checks metadata, documentation, startup, build and
-   types. Target five minutes excluding queue time. Neither a merge nor
-   ordinary Studio use triggers a release run. For a native regression,
+   types. Target one to two minutes excluding queue time. Build and type
+   checks overlap startup tests. A warm npm cache avoids a second starter
+   install, while the tests still install the physical app offline. Commits,
+   pushes and merges never trigger release qualification. For a native regression,
    dispatch `verify.yml` on the branch with `publish=false` and
    `scope=windows` for the restricted installer,
    `scope=windows-runtime` for CLI supervision and log persistence under

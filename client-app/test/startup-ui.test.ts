@@ -1,4 +1,5 @@
 import { createSnapshotFixture } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { mock, test } from "node:test";
@@ -50,7 +51,7 @@ test("initial snapshot errors stop loading, and later retry preserves the mounte
       }
       return new Response(JSON.stringify({ error: `Unexpected request: ${pathname}` }), { status: 404 });
     } });
-    const ui = await import("@testing-library/react");
+    const ui = withUiWaits(await import("@testing-library/react"));
     const query = require("@tanstack/react-query") as typeof import("@tanstack/react-query");
     const mount = query.QueryClient.prototype.mount;
     mock.method(query.QueryClient.prototype, "mount", function (this: import("@tanstack/react-query").QueryClient) { queryClient = this; mount.call(this); });
