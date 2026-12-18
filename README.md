@@ -97,7 +97,8 @@ npm run typecheck
 If you already cloned both repositories, start at `cd aws-studio`. Run the
 bootstrap even if you previously opened Studio. It prepares the generated
 types from the pinned starter that the framework needs for type checking.
-Run `npm run verify` for the full local suites. To open Task Board directly,
+Run `npm test` for the fast tier of every suite, about two and a half minutes
+on a recent Mac. Run `npm run verify` for the full local suites. To open Task Board directly,
 run `npm run studio -- --project ../aws-studio-starter-projects/task-board`.
 Use the picker to create an independent app for your own changes.
 
