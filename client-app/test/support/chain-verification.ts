@@ -28,7 +28,7 @@ export function verifiedEvaluation(sdl: string): ChainEvaluation {
 
 /** Explicit unit-fixture metadata, supplied only through the inspector constructor seam. */
 export async function fixtureProofIdentity(root: string): Promise<PortableProofIdentity> {
-  const source = Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== "graphql-chain.review.json").map(([file, value]) => [file, value.hash]));
+  const source = Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([file]) => file !== "graphql-chain.review.json" && file !== "graphql-chain.approvals.json").map(([file, value]) => [file, value.hash]));
   // Some focused task fixtures provide only the stage under test.
   const group = (stage: PortableFileGroup) => Object.fromEntries(Object.keys(source).filter(file => (file === "codegen.ts" ? "codegen" : contractFileGroup(file)) === stage)
     .map(file => [file, contractSourceFileDigest(file, readFileSync(path.join(root, file)))]));

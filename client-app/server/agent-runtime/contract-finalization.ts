@@ -11,6 +11,7 @@ import { GraphQLChainService } from "../graphql-chain/service";
 import { GraphQLChainReviews } from "../graphql-chain/review";
 import { proofDigest, readReviewDecision } from "aws-studio/contract-chain/proof-core";
 import { dependencyContentIdentity, withDependencyObservationScope } from "aws-studio/contract-chain/dependencies";
+import { APPROVALS_FILE } from "aws-studio/contract-chain/approvals";
 
 /** Review receipts may have been published immediately before a host interruption.
  * Every authored byte must still match the accepted proposal when retrying. */
@@ -20,7 +21,8 @@ export function assertContractAppliedSource(workspace: AgentWorkspace, proposal:
     if (change.after) expected[change.path] = change.after;
     else delete expected[change.path];
   }
-  const source = (files: typeof expected) => Object.entries(files).filter(([name]) => name !== "graphql-chain.review.json").sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  // Finalization writes the review record and the approvals; neither is authored source.
+  const source = (files: typeof expected) => Object.entries(files).filter(([name]) => name !== "graphql-chain.review.json" && name !== APPROVALS_FILE).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   if (proofDigest(source(readSourceManifest(workspace.repositoryRoot).files)) !== proofDigest(source(expected))) throw new Error("Saved source changed after application. Run the affected stage again before approving it.");
 }
 

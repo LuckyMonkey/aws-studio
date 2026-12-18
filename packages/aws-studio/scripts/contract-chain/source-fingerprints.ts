@@ -4,6 +4,7 @@ import type { ContractProofReceipts } from "./contract-proof";
 import { readSourceManifest } from "../source/workspace";
 import { CONTRACT_SOURCE_PATHS, contractFileGroup, contractSourceFileDigest, fixedContractBytes } from "./portable-identity";
 import { portableFileDigest } from "./portable-dependencies";
+import { clientLayout } from "./ownership";
 import { parseReviewRecord, REVIEW_RECORD_FILE } from "./core";
 import { captureContractSourceProjection, recordedContractStages } from "./source-lease";
 
@@ -45,8 +46,10 @@ export function sourceFingerprintsFromFiles(files: Readonly<Record<string, strin
 export function sourceFingerprints(root: string, recorded?: ContractProofReceipts, policyRoot?: string): readonly ChainNode[] {
   const manifest = readSourceManifest(root, fingerprintInput).files;
   const files: Record<string, string> = {};
+  const layout = clientLayout(root);
   let oldPrismaHash: string | undefined;
-  for (const [name, entry] of Object.entries(manifest)) if (contractFileGroup(name)) {
+  // The admission filter reads a superset; application files in the operations layout belong to no stage.
+  for (const [name, entry] of Object.entries(manifest)) if (contractFileGroup(name, layout)) {
     const bytes = fixedContractBytes(root, name)!;
     if (createHash("sha256").update(bytes).digest("hex") !== entry.hash) throw new Error("Source changed while reading displayed contract fingerprints.");
     files[name] = contractSourceFileDigest(name, bytes);

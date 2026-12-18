@@ -12,10 +12,10 @@ export const graphQLCodingDrafts: Readonly<Record<ContractStage | "full", { read
   },
   client: {
     label: "Draft client task",
-    prompt: "Check authored client operations and TanStack Query options against the saved GraphQL API. Repair compatibility problems while preserving existing selections, query keys and mutation invalidation. Follow node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md and run the relevant client and integration checks.",
+    prompt: "Check authored client operations and TanStack Query options against the saved GraphQL API. Repair compatibility problems in the operations while preserving existing selections, query keys and mutation invalidation. Never edit components, routes or hooks; list each consumer that needs a change for the developer. Follow node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md and run the relevant client and integration checks.",
   },
   full: {
     label: "Draft full contract task",
-    prompt: "Check the contract from saved Prisma through repositories, the Pothos GraphQL API, generated documents and TanStack Query operations. Follow node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Repair drift in dependency order and run the relevant checks. Preserve existing exposure, authorization, write behavior, client selections and cache behavior. Ask about any new behavior decisions.",
+    prompt: "Check the contract from saved Prisma through repositories, the Pothos GraphQL API, generated documents and TanStack Query operations. Follow node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Repair drift in dependency order and run the relevant checks. Never edit application components, routes or hooks; list each consumer that needs a change. Preserve existing exposure, authorization, write behavior, client selections and cache behavior. Ask about any new behavior decisions.",
   },
 };

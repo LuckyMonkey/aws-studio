@@ -26,6 +26,9 @@ import type { ContractProofReceipts, ProofStage } from "aws-studio/contract-chai
 import { PROOF_PREDECESSORS, PROOF_STAGES } from "aws-studio/contract-chain/contract-proof";
 import { readProofReceipts } from "aws-studio/contract-chain/proof-core";
 import { clearContractDecisionReport, contractDecisionReportPath, contractDecisionReportPrompt, readContractDecisionReport } from "./contract-decision-report";
+import { applicationFileRefusal, assertClientLayoutUnchanged, baselineClientLayout, contractStageMayWrite, isApplicationClientFile } from "./contract-ownership";
+import { APPROVALS_FILE } from "aws-studio/contract-chain/approvals";
+import { contractImpactPrompt } from "./contract-impact-report";
 
 export interface AgentValidationOptions {
   readonly validationBaseline: SourceManifest;
@@ -57,7 +60,7 @@ export interface AgentServiceOptions {
 
 function contractPrompt(context: ContractCodingContext, stage: ContractStage, decisions: readonly ContractDecision[]): string {
   const policy = CONTRACT_STAGE_POLICIES[stage];
-  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Expected outputs: ${policy.artifacts.join(", ")}. Preserve other stages and generated outputs; the host runs deterministic Codegen. Do not edit graphql-chain.review.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
+  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Never change application code: no component, route or hook under client-app/src, and, when codegen.ts declares the operations layout, no file under client-app/src/api other than operations.ts modules, their tests, the GraphQL transport and generated output. The host refuses a candidate that does; list each consumer the contract change breaks, with its file and the reason, for the developer to decide. Expected outputs: ${policy.artifacts.join(", ")}. Preserve other stages and generated outputs; the host runs deterministic Codegen. Do not edit graphql-chain.review.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
 }
 
 function activation(proposal: AgentProposal, ownsStudioSource = false): CodingProposal["activation"] {
@@ -318,7 +321,7 @@ export class AgentTaskService {
       const assignedChecks = record.view.contract ? CONTRACT_STAGE_POLICIES[record.view.contract.stage].validators : record.request.validation;
       const validationInstructions = assignedChecks ? `\nStudio will independently run these checks: ${JSON.stringify(assignedChecks)}. Investigate and repair relevant failures before finishing.` : "\nStudio selects independent checks from the changed files after this turn. Run the relevant development checks and report what they cover.";
       const result = await this.options.runProvider({ provider: record.request.provider, cwd: workspace.workingDirectory, scratchDir,
-        prompt: privatePrompt(workspace, scratchDir, record.view.contract ? `Developer request at task creation:\n${record.request.prompt}\n\nCurrent contract assignment (supersedes the originating stage and validation directives; preserve the developer's application intent):\n${contractPrompt(record.view.contract.context, record.view.contract.stage, record.view.contract.decisions)}` : record.request.prompt, record.request.context) + validationInstructions + failureEvidence + hostFailureEvidence + (decisionReport ? contractDecisionReportPrompt(decisionReport, reportDecisions) : ""), model: record.request.model,
+        prompt: privatePrompt(workspace, scratchDir, record.view.contract ? `Developer request at task creation:\n${record.request.prompt}\n\nCurrent contract assignment (supersedes the originating stage and validation directives; preserve the developer's application intent):\n${contractPrompt(record.view.contract.context, record.view.contract.stage, record.view.contract.decisions)}` : record.request.prompt, record.request.context) + validationInstructions + failureEvidence + hostFailureEvidence + (decisionReport ? contractDecisionReportPrompt(decisionReport, reportDecisions) : "") + (record.view.contract?.stage === "client" ? contractImpactPrompt(workspace.workingDirectory, scratchDir) : ""), model: record.request.model,
         sessionId: record.view.sessionId, signal,
         onEvent: async event => {
           if (signal.aborted) return;
@@ -477,18 +480,27 @@ export class AgentTaskService {
         if (predecessor) this.requireCurrentReceipt(id, contract, predecessor, true);
         const manifest = readSourceManifest(workspace.workingDirectory);
         if (JSON.stringify(manifest.files["graphql-chain.review.json"]) !== JSON.stringify(workspace.baseline.files["graphql-chain.review.json"])) throw new AgentRuntimeError(422, "Agents cannot update contract review records. Keep candidate verification separate from explicit saved-source review acceptance.");
+        if (JSON.stringify(manifest.files[APPROVALS_FILE]) !== JSON.stringify(workspace.baseline.files[APPROVALS_FILE])) throw new AgentRuntimeError(422, `Agents cannot record contract approvals: restore ${APPROVALS_FILE}. Approval belongs to the developer in Studio, or to a code owner on the pull request.`);
         const entry = this.contractEntries.get(id) ?? workspace.baseline;
-        const roots = [...CONTRACT_STAGE_POLICIES[contract.stage].sourceRoots];
+        // Ownership comes from the saved checkout, never from the candidate: a
+        // task that rewrote codegen.ts must not widen what it may write.
+        const layout = baselineClientLayout(workspace);
+        assertClientLayoutUnchanged(workspace, manifest, layout);
         // A retry may undo rejected accidental files only by restoring the
         // exact original entry (including absent -> absent). Passed predecessor
         // identity is checked above; retained ownership is still checked below.
-        for (const name of new Set([...Object.keys(entry.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(entry.files[name]) && JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !roots.some(root => root.endsWith("/") ? name.startsWith(root) : name === root)) throw new AgentRuntimeError(422, `The ${contract.stage} stage changed ${name} outside its declared source scope. Revisit the responsible stage before continuing.`);
+        for (const name of new Set([...Object.keys(entry.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(entry.files[name]) && JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !contractStageMayWrite(contract.stage, name, layout)) {
+          if (isApplicationClientFile(name, layout)) throw applicationFileRefusal(name);
+          throw new AgentRuntimeError(422, `The ${contract.stage} stage changed ${name} outside its declared source scope. Revisit the responsible stage before continuing.`);
+        }
         // A rejected edit must not become admissible merely because resume made
         // its bytes the next turn's starting point. Previous checkpoints have
         // already passed source ownership checks, including historical ones.
         const ownedStages = new Set<ContractStage>([contract.stage, ...contract.checkpoints.map(item => item.stage)]);
-        const ownedRoots = [...ownedStages].flatMap(stage => [...CONTRACT_STAGE_POLICIES[stage].sourceRoots]);
-        for (const name of new Set([...Object.keys(workspace.baseline.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !ownedRoots.some(root => root.endsWith("/") ? name.startsWith(root) : name === root)) throw new AgentRuntimeError(422, `Retained candidate file ${name} has no reconciled contract stage ownership. Restore it or revisit its responsible stage before continuing.`);
+        for (const name of new Set([...Object.keys(workspace.baseline.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && ![...ownedStages].some(stage => contractStageMayWrite(stage, name, layout))) {
+          if (isApplicationClientFile(name, layout)) throw applicationFileRefusal(name);
+          throw new AgentRuntimeError(422, `Retained candidate file ${name} has no reconciled contract stage ownership. Restore it or revisit its responsible stage before continuing.`);
+        }
         let result: ContractValidationResult;
         try { result = await this.options.validateContract!({ workspace, stage: contract.stage, decisions: contract.decisions, signal, onExecution: execution => this.recordExecution(id, execution), onOutput: output => this.emit(id, "validation", { output: output.slice(0, 16000) }) }); }
         catch (error) {
@@ -506,6 +518,7 @@ export class AgentTaskService {
         if (predecessor && predecessor.receiptId !== proofs.api!.id) throw new AgentRuntimeError(409, "Current candidate proof no longer identifies the accepted API checkpoint. Reconcile that predecessor before continuing.");
         assertWorkspaceBaseline(workspace); await this.checkDependencies(id, workspace);
         if (JSON.stringify(readSourceManifest(workspace.workingDirectory).files["graphql-chain.review.json"]) !== JSON.stringify(workspace.baseline.files["graphql-chain.review.json"])) throw new AgentRuntimeError(422, "Contract validation changed the review record. No candidate may certify its own review.");
+        if (JSON.stringify(readSourceManifest(workspace.workingDirectory).files[APPROVALS_FILE]) !== JSON.stringify(workspace.baseline.files[APPROVALS_FILE])) throw new AgentRuntimeError(422, `Contract validation changed ${APPROVALS_FILE}. No candidate may record its own approval.`);
         writeFileSync(validationFile(workspace), JSON.stringify(result.checks), { mode: 0o600 });
         const status = result.checks.some(check => check.status === "unavailable") ? "unavailable" : result.checks.every(check => check.status === "passed") ? "passed" : "failed";
         const checkpoint: ContractCheckpoint = { stage: contract.stage, candidateDigest, inputDigest, receiptId: proofs[contract.stage]!.id, validatedAt: new Date().toISOString(), status, checks: result.checks, decisions: contract.decisions };
@@ -538,11 +551,9 @@ export class AgentTaskService {
         && progress.checkpoints.some(item => item.stage === progress.stage && item.status === "passed")
         && progress.decisions.every(item => item.status === "established");
       const requiredActivation = activation(proposal, this.options.ownsStudioSource);
-      // A guided run authorizes applying its passing, scoped repair. A refresh
-      // only renews evidence against the changed baseline for a new decision.
-      const automaticApply = progress?.run && (stageReady || progress.status === "ready") && this.options.finalizeContract
-        && (!refreshed || !proposal.changes.length) && requiredActivation !== "dependency_install_required"
-        && (requiredActivation !== "restart_required" || this.options.canApplyRuntimeChanges);
+      // D1: an agent never approves its own work. A guided run prepares and
+      // checks the candidate; only the developer's approval of this exact
+      // digest applies it and records its stage approvals.
       const structuredSource = this.store.get(id)!.structuredSource;
       if (structuredSource) {
         const bytes = readFileSync(structuredSource, "utf8"), sourceDigest = createHash("sha256").update(bytes).digest("hex");
@@ -550,7 +561,7 @@ export class AgentTaskService {
         const review = JSON.parse(bytes) as ReviewedStructuredSource;
         writeFileSync(path.join(proposal.directory, "structured-review.json"), JSON.stringify({ version: 1, planId: review.planId, revision: review.revision, sourceDigest, proposalDigest: proposal.digest, select: review.select, entityRemap: review.entityRemap }), { flag: "wx", mode: 0o400 });
       }
-      if (this.options.preview && proposal.changes.length && !automaticApply) {
+      if (this.options.preview && proposal.changes.length) {
         reportProgress("architecture-preview", "Preparing the architecture preview.");
         const preview = await this.options.preview(workspace, proposal, signal, execution => this.recordExecution(id, execution));
         this.clearExecutions(id);
@@ -580,19 +591,9 @@ export class AgentTaskService {
         this.stateChange(id, "failed", "Resume to repair authored GraphQL operations, then rerun Codegen in this retained candidate."); return;
       }
       if (progress && stageReady) {
-        this.store.patch(id, {}, { contract: { ...progress, status: "ready", gateReason: automaticApply ? undefined : "This stage passed. Applying records its saved-source approval after fresh independent checks; downstream stages remain separate." } });
+        this.store.patch(id, {}, { contract: { ...progress, status: "ready", gateReason: "This stage passed. Nothing is applied or approved until you approve this exact candidate; approving applies it and records its saved-source approval after fresh independent checks. Downstream stages remain separate." } });
       }
-      this.stateChange(id, "awaiting_review", automaticApply ? "The requested checks passed. Accepting the exact validated candidate." : "Review the immutable diff. Authoritative source has not changed.");
-      if (automaticApply) {
-        try { await this.approve(id, proposal.digest); }
-        catch (error) {
-          const current = this.get(id);
-          if (current.status !== "awaiting_review" || current.proposalDigest !== proposal.digest || !current.contract) return;
-          const message = signal.aborted ? "Stopped before applying. The validated proposal was retained." : error instanceof Error ? error.message : "Automatic apply could not complete. The validated proposal was retained.";
-          this.store.patch(id, {}, { contract: { ...current.contract, gateReason: message } });
-          this.stateChange(id, "awaiting_review", message);
-        }
-      }
+      this.stateChange(id, "awaiting_review", progress?.run && (stageReady || progress.status === "ready") ? "The requested checks passed. Review and approve the exact candidate to apply it." : "Review the immutable diff. Authoritative source has not changed.");
   }
   refresh(id: string, digest: string): CodingTask {
     if (this.closed || this.active.size >= Math.max(1, Math.min(4, this.options.concurrency ?? 1))) throw new AgentRuntimeError(409, "Wait for an execution slot before preparing a refreshed candidate.");
@@ -804,6 +805,8 @@ export class AgentTaskService {
     if (view.activation === "dependency_install_required" || view.activation === "restart_required" && !this.options.canApplyRuntimeChanges) throw new AgentRuntimeError(409, "This proposal requires a pinned runtime or independently provisioned dependencies before integration.");
     if (view.changes.some(change => change.binary)) throw new AgentRuntimeError(422, "Binary changes require an exact-blob review capability before integration.");
     if (!view.validation.length || view.validation.some(check => check.status !== "passed")) throw new AgentRuntimeError(422, "Final source validation must pass before this proposal can be imported.");
+    // D1, for every agent candidate: reviews and approvals are the developer's acts, never the agent's output.
+    if (view.changes.some(change => change.path === "graphql-chain.review.json" || change.path === APPROVALS_FILE)) throw new AgentRuntimeError(422, `Candidate source cannot accept its own contract reviews or record contract approvals. Restore graphql-chain.review.json and ${APPROVALS_FILE}; the developer accepts reviews in Studio.`);
     if (current.contract) {
       const progress = current.contract, checkpoint = progress.checkpoints.find(item => item.stage === progress.stage);
       if (progress.status !== "ready" || progress.run !== "stage" && progress.stage !== "client" || progress.decisions.some(item => item.status !== "established") || !checkpoint || checkpoint.status !== "passed" || checkpoint.candidateDigest !== proposal.candidateDigest || readSourceManifest(workspace.workingDirectory).digest !== proposal.candidateDigest) throw new AgentRuntimeError(422, "Confirm all requested independently verified contract stages and explicit decisions before source approval.");
@@ -816,7 +819,6 @@ export class AgentTaskService {
         const message = "Installed project dependencies changed since candidate validation. Refresh and validate before final contract approval.";
         this.invalidateContractReview(id, message); throw new AgentRuntimeError(409, message);
       }
-      if (view.changes.some(change => change.path === "graphql-chain.review.json")) throw new AgentRuntimeError(422, "Candidate source cannot accept its own contract reviews.");
     }
     const latest = this.get(id);
     if (["integrating", "completed", "recovery_required"].includes(latest.status) && latest.proposalDigest === digest && this.store.approved(id, digest)) return latest;

@@ -27,7 +27,7 @@ function fixture(t: TestContext) {
   put("codegen.ts", "export default { fixture: true };\n");
   const evaluation = verifiedEvaluation(schema); evaluation.authoredDocumentsDigest = "d".repeat(64);
   let policy = "f".repeat(64), version = "1", dependencyDigest = "1".repeat(64);
-  const reader = new GraphQLChainService(root, { identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([name]) => name !== REVIEW_FILE)), evaluation, policy, version, dependencyDigest]),
+  const reader = new GraphQLChainService(root, { identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([name]) => name !== REVIEW_FILE && name !== "graphql-chain.approvals.json")), evaluation, policy, version, dependencyDigest]),
     evaluate: async () => evaluation, portableIdentity: async root => { const identity = await fixtureProofIdentity(root); return { ...identity, policy: { ...identity.policy, digest: policy }, toolchain: { ...identity.toolchain, dependencyDigest, packages: { fixture: version } } }; } });
   const reviews = new GraphQLChainReviews(reader);
   const accept = async (scope: ReviewScope) => { const source = await reader.load(); const plan = await reviews.review({ scope, expectedRevision: source.revision, decisions: fixtureDecisionsFor(scope) }); await reviews.accept({ reviewId: plan.reviewId, expectedRevision: source.revision }); return reader.load(); };

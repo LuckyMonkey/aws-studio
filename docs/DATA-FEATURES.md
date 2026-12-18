@@ -62,8 +62,18 @@ to run the generator against saved schema and operations. On success Studio reco
 the Codegen input and output hashes. Saved review approvals are separate. The Prisma hash uses
 `packages/database/prisma/contract.prisma` with ordinary comments excluded. Access Graph
 directives and other declarations that affect the database contract are included. The Pothos hash uses
-`compute/http/graphql-api/`. The generated and client hashes use
-`client-app/src/api/generated/` and the rest of `client-app/src/api/`, respectively.
+`compute/http/graphql-api/`. The generated hash uses `client-app/src/api/generated/`.
+The client hash depends on the layout `codegen.ts` declares. With the original documents
+array, `["client-app/src/api/**/*.ts", "!client-app/src/api/generated/**"]`, it uses the
+rest of `client-app/src/api/`. With the operations layout,
+`["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"]`, it uses only
+`operations.ts` modules, their `operations.test.ts` files and the `graphql/` transport.
+Other files under `client-app/src/api/` then belong to the application: editing them
+never stales a client review, and Codegen does not read them. A `graphql()` document in
+such a file is reported, with its path, so it can move into the feature's `operations.ts`.
+Declare the array literally in `codegen.ts`: the check reads the layout from the file's
+text and from the evaluated configuration, and refuses the configuration if they differ.
+Switching layouts edits `codegen.ts`, so the Codegen and client reviews renew once.
 Codegen also binds its configuration, loaded operations and executable schema. Adding
 another Lambda or editing a framework parameter leaves the four hashes and matching
 saved approvals intact. Independent checks still cover repository behavior, emitted database
@@ -132,7 +142,26 @@ Studio, CLI status and review continue to use the verified model-free Codex comm
 model authentication is not required. Both paths use the same checks and acceptance rules.
 The receipts' policy is the framework verifier's own source, so the application verifies
 independently of the Studio installation. `status`, `--check` and `accept` remain Studio's
-CLI verbs because they inspect through Studio's sandbox.
+CLI verbs because they inspect through Studio's sandbox. `accept` asks the person at the
+terminal to confirm by retyping part of the revision, and refuses without an interactive
+terminal, so an agent's command cannot accept.
+
+### Who approved
+
+Every acceptance records who accepted each stage in `graphql-chain.approvals.json`, beside
+the review record: the receipt it accepted (by content id), the person, the channel and the
+time. The person is the repository's Git identity, or the local account name when Git has
+none: attributable, not authenticated. A relevant change produces a new receipt, so the
+approval stops applying without anyone revoking it. The file is in no contract stage, so
+recording an approval never changes a receipt or forces a fresh check, and frameworks
+before 1.2 ignore it. No agent candidate may change it, or the review record.
+
+Teams approve on the Git host instead. Protect the default branch with code-owner review,
+dismissal of stale approvals and approval of the most recent push, and list the contract
+sources (`contract.prisma`, `packages/database/src/`, `compute/http/graphql-api/`,
+`codegen.ts`, `client-app/src/api/`) and both records in `CODEOWNERS`. The Git host then
+binds each approval to the exact head commit and keeps the pusher from approving their
+own push.
 Inspection/check commands neither generate source nor acknowledge reviews and require
 installed generated database artifacts.
 
@@ -144,10 +173,12 @@ worker, reporter and native process launchers. The application supplies the decl
 artifacts, tests, lockfile and review record. The CLI discovers the application from its working
 directory or `FRAMEWORK_REPOSITORY_ROOT`.
 
-For existing structured runs, the trusted host independently checks saved source and
-records completed stages through the revision-guarded review writer after the authorized
-source application. A no-change run performs this finalization without an empty Apply
-step. Missing decisions or failed checks stop approval. A failed finalization preserves
+A guided contract run prepares and checks one candidate, then stops for review: nothing is
+applied or approved until the developer approves that exact candidate. Approving applies it,
+and the trusted host independently checks saved source and records the completed stages
+through the revision-guarded review writer. A no-change run also waits for that approval,
+then records the stages without applying anything. Missing decisions or failed checks stop
+approval. A failed finalization preserves
 source for repair. **Retry checks and approval** rechecks the accepted saved source
 without another agent turn or source application. It tolerates an already published
 review receipt after interruption, but refuses changed authored files. Repeated

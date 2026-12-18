@@ -62,9 +62,9 @@ export interface RowPermissions {
   readonly fields: Readonly<Record<string, { readonly readable: boolean; readonly writable: boolean; readonly values: readonly string[] }>>;
   /** Per list relation whose rows the API creates: may they add one to this row. */
   readonly create: Readonly<Record<string, boolean>>;
-  /** On a group: each named permission, and whether their role there holds it. */
+  /** On a group, or a row in its scope: each named permission, and whether their role there holds it. */
   readonly can: Readonly<Record<string, boolean>>;
-  /** On a group: the roles they hold there, as stored. */
+  /** On a group, or a row in its scope: the roles they hold there, as stored. */
   readonly roles: readonly string[];
 }
 
@@ -185,6 +185,24 @@ export function createAccessRuntime(
   };
 
   const roleField = (model: string) => Object.entries(policy.models[model]?.fields ?? {}).find(([, field]) => field.role);
+
+  /**
+   * The role enumerations a row's group confers, following the same relations
+   * `scopedRoles` follows: a group's own member relations, and the scopes a
+   * model inherits through `from:`.
+   */
+  const scopeEnumerations = (model: string, seen: Set<string> = new Set()): string[] => {
+    if (seen.has(model)) return [];
+    seen.add(model);
+    return rulesOf(model).flatMap((rule) => {
+      if (rule.kind === "owner") return [];
+      if (rule.kind === "members") {
+        const role = roleField(rule.model);
+        return role ? [role[1].type] : [];
+      }
+      return scopeEnumerations(rule.model, seen);
+    });
+  };
 
   /**
    * The roles they hold in this row's group. Roles follow the relations and
@@ -473,7 +491,7 @@ export function createAccessRuntime(
     }
     const can: Record<string, boolean> = {};
     const held: string[] = [];
-    const groups = rulesOf(model).flatMap((rule) => (rule.kind === "members" && roleField(rule.model) ? [roleField(rule.model)![1].type] : []));
+    const groups = scopeEnumerations(model);
     if (groups.length) {
       const mine = visibleRow ? await scopedRoles(model, row, viewer) : new Map<string, Set<string>>();
       for (const enumeration of new Set(groups)) {

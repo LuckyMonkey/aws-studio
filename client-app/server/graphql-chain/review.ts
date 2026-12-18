@@ -4,7 +4,10 @@ import type { ProofStage, ReviewDecisions } from "aws-studio/contract-chain/cont
 import { EditError, writeSourceChange } from "aws-studio/source/io";
 import { withSourceWrite } from "aws-studio/source/source-gate";
 import { sha256 } from "../files";
-import { currentReviewRecord, fingerprint, sdlFingerprint, serializeReviewRecord } from "aws-studio/contract-chain/core";
+import { currentReviewRecord, fingerprint, parseReviewRecord, sdlFingerprint, serializeReviewRecord } from "aws-studio/contract-chain/core";
+import { APPROVALS_FILE, approvalsContents, approvalsPath, parseApprovals, serializeApprovals, withStageApprovals } from "aws-studio/contract-chain/approvals";
+import type { ContractProofReceipts } from "aws-studio/contract-chain/contract-proof";
+import { localApprover } from "./approver";
 import { GraphQLChainService, recordContents, REVIEW_FILE, reviewRecordPath, type ChainObservation } from "./service";
 import { buildContractProof } from "aws-studio/contract-chain/proof";
 import { readReviewDecisions } from "aws-studio/contract-chain/proof-core";
@@ -140,9 +143,20 @@ export function reviewedStageRecord(observation: ChainObservation, stages: reado
   return { ...record, ledger };
 }
 
+function recordReceipts(text: string | null): ContractProofReceipts {
+  if (text === null) return {};
+  const record = parseReviewRecord(text);
+  return record.version === 3 ? record.proofs : {};
+}
+
 export class GraphQLChainReviews {
   private readonly plans = new Map<string, { plan: ReviewPlan; scope: ReviewScope; decisions?: ReviewDecisions; stages?: readonly ContractStage[]; recordedAt?: string }>();
-  constructor(private readonly service: GraphQLChainService) {}
+  /**
+   * `approver` names the person accepting. Every caller of accept is a
+   * person's act: the Studio page, the interactive terminal command, or the
+   * developer's approval of an exact agent candidate. No agent path reaches it.
+   */
+  constructor(private readonly service: GraphQLChainService, private readonly approver: () => string = () => localApprover(service.root)) {}
   /** Re-attest existing intent without starting Coding or changing authored source. */
   async renew(request: unknown): Promise<ContractRenewalResult> {
     const scoped = !!request && typeof request === "object" && Object.hasOwn(request, "onlySelectedStage");
@@ -221,6 +235,7 @@ export class GraphQLChainReviews {
     // Finish any native check before taking write ownership. Under the write
     // lease only cache-only identity revalidation is permitted.
     if (!prepared?.stages) await this.service.inspect();
+    const by = this.approver(), approvedAt = new Date().toISOString();
     return withSourceWrite(this.service.root, async () => {
       const saved = this.plans.get(input.reviewId), plan = saved?.plan;
       if (!saved || !plan || Date.parse(plan.expiresAt) <= Date.now() || input.expectedRevision !== plan.expectedRevision) throw new EditError(409, "This review expired or is unavailable. Check again and review before recording it.");
@@ -228,10 +243,22 @@ export class GraphQLChainReviews {
       if (recordContents(this.service.root) !== plan.before) throw new EditError(409, "The review record changed after review. Check again before recording this review.");
       const current = await this.service.revalidate();
       if (current.chain.revision !== plan.expectedRevision || serializeReviewRecord(saved.stages ? reviewedStageRecord(current, saved.stages, saved.decisions ?? {}, saved.recordedAt) : reviewedRecord(current, saved.scope, saved.decisions)) !== plan.after) throw new EditError(409, "Source changed. Check again before recording this review.");
+      // Read the approvals before writing anything, so an unreadable file
+      // refuses the acceptance instead of leaving receipts without approval.
+      const approvalsBefore = approvalsContents(this.service.root);
+      let approvalsAfter: string;
+      try { approvalsAfter = serializeApprovals(withStageApprovals(parseApprovals(approvalsBefore), recordReceipts(plan.before), recordReceipts(plan.after), by, approvedAt)); }
+      catch (error) { throw new EditError(422, `${error instanceof Error ? error.message : `${APPROVALS_FILE} is unreadable.`} Restore it from version control before accepting.`); }
       // Re-resolve the fixed target immediately before the exact-before write.
       if (reviewRecordPath(this.service.root) !== file) throw new EditError(422, "The fixed review target changed.");
       writeSourceChange(this.service.root, file, plan.before, plan.after);
       this.service.ownWrites.set(REVIEW_FILE, sha256(plan.after));
+      // The record first: an interruption here leaves receipts reported as
+      // unattributed, never an approval of evidence that was not written.
+      if (approvalsAfter !== approvalsBefore) {
+        writeSourceChange(this.service.root, approvalsPath(this.service.root), approvalsBefore, approvalsAfter);
+        this.service.ownWrites.set(APPROVALS_FILE, sha256(approvalsAfter));
+      }
       this.plans.clear();
       return { status: "recorded", revision: fingerprint([current.evaluationRevision, plan.after]), message: saved.scope.kind === "model" ? `${saved.scope.model} review recorded.` : saved.scope.kind === "api" ? "API implementation review recorded." : saved.scope.kind === "client" ? "Client review recorded." : "Reviewed baseline recorded." };
     });

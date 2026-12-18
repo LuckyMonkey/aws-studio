@@ -58,12 +58,51 @@ declare global {
 export interface GraphQLAccessContext {
   readonly runtime: AccessRuntime;
   readonly viewer: () => Promise<AccessViewer>;
+  /**
+   * Present when the context was created from a runtime factory: replaces the
+   * request's snapshot, so facts read before a write are read again. The
+   * plugin calls it after each authorized write completes.
+   */
+  readonly refresh?: () => void;
+  /**
+   * Present when the context came from `createGraphQLAccessContext`: points the
+   * request at the application user a resolver has just created for this
+   * session (first sign-in provisioning). The field's result, its payload's
+   * fields and later writes are judged as that user.
+   */
+  readonly identify?: (viewer: AccessViewer) => void;
 }
 
-/** Use a request snapshot and a viewer lookup derived from the verified session. */
-export function createGraphQLAccessContext(runtime: AccessRuntime, loadViewer: () => Promise<AccessViewer>): GraphQLAccessContext {
+/**
+ * Use a request snapshot and a viewer lookup derived from the verified session.
+ * The viewer is loaded once, before the first bound field resolves, so an
+ * unauthenticated request never reaches a resolver and a write's check never
+ * reads the session inside the write's transaction. For a signed-in session
+ * that has no application user yet, `loadViewer` returns `null`: the request's
+ * viewer is then empty, every rule matches no row and every write is refused,
+ * until the resolver that creates the user calls `identify`. Pass a factory such as
+ * `() => database.access.forRequest()` instead of a snapshot so a mutation's
+ * payload is judged against the facts its write changed (a membership it
+ * created or removed), not the ones the request read before it.
+ */
+/** The viewer of a session with no application user: no key, so the runtime matches it to no row. */
+const NO_APPLICATION_USER: AccessViewer = Object.freeze({});
+
+export function createGraphQLAccessContext(
+  runtime: AccessRuntime | (() => AccessRuntime),
+  loadViewer: () => Promise<AccessViewer | null>,
+): GraphQLAccessContext {
   let viewer: Promise<AccessViewer> | undefined;
-  return { runtime, viewer: () => viewer ??= Promise.resolve().then(loadViewer) };
+  const load = () => viewer ??= Promise.resolve().then(loadViewer).then((loaded) => loaded ?? NO_APPLICATION_USER);
+  const identify = (next: AccessViewer) => { viewer = Promise.resolve(Object.freeze({ ...next })); };
+  if (typeof runtime !== "function") return { runtime, viewer: load, identify };
+  let current = runtime();
+  return {
+    get runtime() { return current; },
+    viewer: load,
+    identify,
+    refresh: () => { current = runtime(); },
+  };
 }
 
 function requestAccess(context: unknown): GraphQLAccessContext {
@@ -87,6 +126,27 @@ export async function visibleGraphQLRows<Row extends AccessRow>(access: GraphQLA
 type WriteState = { readonly binding: WriteBinding; readonly access: GraphQLAccessContext; checked?: Promise<unknown> };
 const writes = new WeakMap<GraphQLResolveInfo, WriteState>();
 
+/** One write's decision, refused with the API's codes. */
+async function authorizeWrite(
+  access: GraphQLAccessContext,
+  runtime: AccessRuntime,
+  write: { readonly model: string; readonly verb: WriteVerb; readonly command?: string; readonly row: AccessRow | undefined; readonly assigned: AccessRow },
+): Promise<void> {
+  const viewer = await access.viewer();
+  const decision = await runtime.authorize(write.model, write.verb, write.row, viewer, write.assigned, write.command);
+  if (!decision.allowed) {
+    const message = decision.code === "NOT_FOUND" ? "Row not found"
+      : decision.code === "BAD_USER_INPUT" ? "Invalid assignment" : "Access denied";
+    throw new GraphQLError(message, { extensions: { code: decision.code } });
+  }
+}
+
+function activeWrite(context: { readonly access: GraphQLAccessContext }, info: GraphQLResolveInfo): WriteState {
+  const state = writes.get(info);
+  if (!state || state.access !== requestAccess(context)) throw new GraphQLError("An active Access Graph mutation binding is required.");
+  return state;
+}
+
 /** Call inside the repository write transaction. Commit receives the exact checked input. */
 export function withGraphQLAccessMutation<Assigned extends AccessRow, Result>(
   context: { readonly access: GraphQLAccessContext },
@@ -94,22 +154,39 @@ export function withGraphQLAccessMutation<Assigned extends AccessRow, Result>(
   input: { readonly row: AccessRow | undefined; readonly assigned: Assigned; readonly runtime: AccessRuntime },
   commit: (assigned: Assigned) => Promise<Result>,
 ): Promise<Result> {
-  const state = writes.get(info);
-  if (!state || state.checked || state.access !== requestAccess(context)) throw new GraphQLError("An active Access Graph mutation binding is required.");
-  const { model, verb, command } = state.binding;
+  const state = activeWrite(context, info);
+  if (state.checked) throw new GraphQLError("An active Access Graph mutation binding is required.");
   const assigned = { ...input.assigned };
   const checked = (async () => {
-    const viewer = await state.access.viewer();
-    const decision = await input.runtime.authorize(model, verb, input.row, viewer, assigned, command);
-    if (!decision.allowed) {
-      const message = decision.code === "NOT_FOUND" ? "Row not found"
-        : decision.code === "BAD_USER_INPUT" ? "Invalid assignment" : "Access denied";
-      throw new GraphQLError(message, { extensions: { code: decision.code } });
-    }
+    await authorizeWrite(state.access, input.runtime, { ...state.binding, row: input.row, assigned });
     return commit(assigned);
   })();
   state.checked = checked;
   return checked;
+}
+
+/**
+ * A further row the bound mutation writes in the same transaction: a child it
+ * creates with its parent, or another model its command names. Call with that
+ * transaction's runtime before writing the row; the decision and refusals are
+ * the binding's own. Resolves with the exact checked assignment.
+ */
+export async function authorizeGraphQLAccessWrite<Assigned extends AccessRow>(
+  context: { readonly access: GraphQLAccessContext },
+  info: GraphQLResolveInfo,
+  write: {
+    readonly model: string;
+    readonly verb: WriteVerb;
+    readonly command?: string;
+    readonly row: AccessRow | undefined;
+    readonly assigned: Assigned;
+    readonly runtime: AccessRuntime;
+  },
+): Promise<Assigned> {
+  const state = activeWrite(context, info);
+  const assigned = { ...write.assigned };
+  await authorizeWrite(state.access, write.runtime, { model: write.model, verb: write.verb, command: write.command, row: write.row, assigned });
+  return assigned;
 }
 
 function modelOf(config: PothosTypeConfig): string | undefined {
@@ -191,13 +268,16 @@ class AccessGraphPlugin<Types extends SchemaTypes> extends BasePlugin<Types> {
     }
     if (!parent && !resultModel && !mutation) return resolve;
 
+    const column = field && parent ? this.policyOptions().policy.models[parent]?.fields[field] : undefined;
     return async (source, args, context, info) => {
       const access = requestAccess(context);
+      // Loaded before the resolver runs, and memoized: a write's check inside
+      // the repository transaction reads no session.
       const viewer = await access.viewer();
       if (parent) {
         const row = accessRow(source);
         if (permission && !(await access.runtime.can(parent, row, viewer, permission))) return null;
-        if (field && this.policyOptions().policy.models[parent]?.fields[field] && !(await access.runtime.readable(parent, field, row, viewer))) return null;
+        if (column && !(await access.runtime.readable(parent, field!, row, viewer))) return null;
       }
       const write: WriteState | undefined = mutation ? { binding: mutation, access } : undefined;
       if (write) writes.set(info, write);
@@ -207,12 +287,16 @@ class AccessGraphPlugin<Types extends SchemaTypes> extends BasePlugin<Types> {
         if (write) {
           if (!write.checked) throw new GraphQLError("Access Graph mutation did not authorize its write.");
           await write.checked;
+          // The write committed: what the request read before it may be stale.
+          access.refresh?.();
         }
       } finally {
         if (write) writes.delete(info);
       }
       if (!resultModel || result == null) return result;
-      if (!list) return await access.runtime.visible(resultModel, accessRow(result), viewer) ? result : null;
+      // The resolver may have identified the user it provisioned.
+      const judged = await access.viewer();
+      if (!list) return await access.runtime.visible(resultModel, accessRow(result), judged) ? result : null;
       if (!Array.isArray(result)) throw new GraphQLError("Access Graph requires a list of model rows.");
       const visible = await visibleGraphQLRows(access, resultModel, result.map(accessRow));
       if (!page) return visible;
