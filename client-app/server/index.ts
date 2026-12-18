@@ -42,8 +42,16 @@ async function main(): Promise<void> {
     const nameIndex = args.indexOf("--name");
     const name = nameIndex < 0 ? undefined : args[nameIndex + 1];
     if (nameIndex >= 0 && (!name || name.startsWith("--"))) throw new IncompatibleProjectError("--name needs a lowercase npm package name.");
-    const { createStudioProject } = await import("./project-create");
-    const created = await createStudioProject(target, name);
+    let created: string | undefined;
+    if (process.stdin.isTTY && process.stderr.isTTY && !args.includes("--print")) {
+      // In a terminal, choose from the live starter catalog. Scripts keep the pinned default starter.
+      const { pickStarter } = await import("./starter-picker");
+      created = await pickStarter({ directory: target, name });
+      if (!created) return;
+    } else {
+      const { createStudioProject } = await import("./project-create");
+      created = await createStudioProject(target, name);
+    }
     process.stderr.write(`Created project: ${created}\n`);
     args = [...args.filter((_value, position) => position !== index && position !== index + 1 && (nameIndex < 0 || position !== nameIndex && position !== nameIndex + 1)), "--project", created];
   }

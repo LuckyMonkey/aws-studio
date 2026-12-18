@@ -78,7 +78,13 @@ function loadChoices(root: string): Choice[] {
 
 type Ask = (prompt: string) => Promise<string>;
 
-export async function promptForStarter(choices: Choice[], ask: Ask, cwd: string) {
+/** A path from --create-project: the picker asks only which starter to use. */
+export interface RequestedDestination {
+  readonly directory: string;
+  readonly name?: string;
+}
+
+export async function promptForStarter(choices: Choice[], ask: Ask, cwd: string, requested?: RequestedDestination) {
   const write = (message: string) => process.stderr.write(message + "\n");
   write("\nChoose a starter project\n");
   choices.forEach((choice, index) => write("  " + (index + 1) + ". " + choice.name + "\n     " + choice.description));
@@ -87,6 +93,12 @@ export async function promptForStarter(choices: Choice[], ask: Ask, cwd: string)
     const number = (await ask("\nStarter number [1]  ")).trim() || "1";
     if (/^[1-9]\d*$/.test(number)) selected = choices[Number(number) - 1];
     if (!selected) write("Choose a number from the list.");
+  }
+  if (requested) {
+    const { target, name } = projectDestination(requested.directory, requested.name);
+    const answer = (await ask("Create " + target + " and run its npm install scripts? [Y/n]  ")).trim();
+    if (!/^(?:y|yes)?$/i.test(answer)) return;
+    return { target, name, selected };
   }
   const parent = path.dirname(studioInstallation);
   for (;;) {
@@ -109,7 +121,9 @@ export async function promptForStarter(choices: Choice[], ask: Ask, cwd: string)
   }
 }
 
-export async function pickStarter(): Promise<string | undefined> {
+export async function pickStarter(requested?: RequestedDestination): Promise<string | undefined> {
+  // Reject an occupied or invalid path before contacting the catalog.
+  if (requested) projectDestination(requested.directory, requested.name);
   process.stderr.write("\nAWS Studio " + studioRelease + "\nLoading starter projects…\n");
   const scratch = mkdtempSync(path.join(tmpdir(), "studio-catalog-"));
   try {
@@ -121,7 +135,7 @@ export async function pickStarter(): Promise<string | undefined> {
     let result;
     try {
       const cwd = process.env.npm_lifecycle_event === "studio" && process.env.INIT_CWD || process.cwd();
-      result = await promptForStarter(choices, prompt => terminal.question(prompt, { signal: cancel.signal }), cwd);
+      result = await promptForStarter(choices, prompt => terminal.question(prompt, { signal: cancel.signal }), cwd, requested);
     } catch (error) {
       if (!cancel.signal.aborted) throw error;
     } finally { terminal.close(); }

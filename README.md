@@ -36,7 +36,7 @@ Explicitly opening a clean checkout installs its locked dependencies and execute
 
 ### Create an independent project
 
-For automation, use the pinned default starter with a new or empty project directory whose parent exists.
+Pass a new or empty project directory whose parent exists. In a terminal, Studio shows the starter catalog and asks only which starter to use. Scripts without a terminal, and runs with `--print`, use the pinned default starter.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
