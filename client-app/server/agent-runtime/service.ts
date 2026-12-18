@@ -28,6 +28,7 @@ import { readProofReceipts } from "aws-studio/contract-chain/proof-core";
 import { clearContractDecisionReport, contractDecisionReportPath, contractDecisionReportPrompt, readContractDecisionReport } from "./contract-decision-report";
 import { applicationFileRefusal, assertClientLayoutUnchanged, baselineClientLayout, contractStageMayWrite, isApplicationClientFile } from "./contract-ownership";
 import { APPROVALS_FILE } from "aws-studio/contract-chain/approvals";
+import { contractImpactPrompt } from "./contract-impact-report";
 
 export interface AgentValidationOptions {
   readonly validationBaseline: SourceManifest;
@@ -320,7 +321,7 @@ export class AgentTaskService {
       const assignedChecks = record.view.contract ? CONTRACT_STAGE_POLICIES[record.view.contract.stage].validators : record.request.validation;
       const validationInstructions = assignedChecks ? `\nStudio will independently run these checks: ${JSON.stringify(assignedChecks)}. Investigate and repair relevant failures before finishing.` : "\nStudio selects independent checks from the changed files after this turn. Run the relevant development checks and report what they cover.";
       const result = await this.options.runProvider({ provider: record.request.provider, cwd: workspace.workingDirectory, scratchDir,
-        prompt: privatePrompt(workspace, scratchDir, record.view.contract ? `Developer request at task creation:\n${record.request.prompt}\n\nCurrent contract assignment (supersedes the originating stage and validation directives; preserve the developer's application intent):\n${contractPrompt(record.view.contract.context, record.view.contract.stage, record.view.contract.decisions)}` : record.request.prompt, record.request.context) + validationInstructions + failureEvidence + hostFailureEvidence + (decisionReport ? contractDecisionReportPrompt(decisionReport, reportDecisions) : ""), model: record.request.model,
+        prompt: privatePrompt(workspace, scratchDir, record.view.contract ? `Developer request at task creation:\n${record.request.prompt}\n\nCurrent contract assignment (supersedes the originating stage and validation directives; preserve the developer's application intent):\n${contractPrompt(record.view.contract.context, record.view.contract.stage, record.view.contract.decisions)}` : record.request.prompt, record.request.context) + validationInstructions + failureEvidence + hostFailureEvidence + (decisionReport ? contractDecisionReportPrompt(decisionReport, reportDecisions) : "") + (record.view.contract?.stage === "client" ? contractImpactPrompt(workspace.workingDirectory, scratchDir) : ""), model: record.request.model,
         sessionId: record.view.sessionId, signal,
         onEvent: async event => {
           if (signal.aborted) return;

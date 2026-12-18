@@ -16,6 +16,7 @@ import { graphqlChainFixture } from "./support/graphql-chain";
 import { candidateProofsFixture } from "./support/candidate-proof";
 import { contractDecisionReportPath } from "../server/agent-runtime/contract-decision-report";
 import { assertContractAppliedSource } from "../server/agent-runtime/contract-finalization";
+import { sdlSurface, serializeReviewRecord } from "aws-studio/contract-chain/core";
 
 const backend = "packages/database/src/projects.ts";
 const client = "client-app/src/api/projects/operations.ts";
@@ -1098,6 +1099,18 @@ test("a contract task never changes application code under client-app/src, in ei
       assert.deepEqual(f.validations, [], "ownership is refused before any validator runs");
     }
     assert.equal(readSourceManifest(f.root).digest, before);
+  });
+});
+
+test("a client-stage turn is given the traced API impact and told to report consumers", async t => {
+  for (const stage of ["client", "api"] as const) await t.test(stage, async child => {
+    const f = fixture(child);
+    put(f.root, "graphql-chain.review.json", serializeReviewRecord({ version: 3, prisma: null, client: sdlSurface("type Project { id: ID! name: String! } type Query { projects: [Project!]! }"), bindings: { api: null, client: null }, proofs: {} }));
+    put(f.root, "client-app/src/api/generated/schema.graphql", "type Project { id: ID! name: String } type Query { projects: [Project!]! }");
+    put(f.root, "client-app/src/api/projects/operations.ts", "export const projectsQuery = graphql(`query Projects { projects { id name } }`);\n");
+    const task = f.submit(stage); await settled(f.service, task.id);
+    if (stage === "client") assert.match(f.turns[0]!, /contract-impact\.json: 1 breaking/);
+    else assert.doesNotMatch(f.turns[0]!, /contract-impact/, "only the client stage owns consumers' operations");
   });
 });
 

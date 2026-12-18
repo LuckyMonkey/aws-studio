@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { sdlSurface } from "../scripts/contract-chain/core";
-import { classifySchemaChanges, contractImpact } from "../scripts/contract-chain/impact";
+import { sdlSurface, serializeReviewRecord } from "../scripts/contract-chain/core";
+import { classifySchemaChanges, contractImpact, readContractImpact } from "../scripts/contract-chain/impact";
 
 const approved = sdlSurface(`
 enum Status { ACTIVE ARCHIVED }
@@ -69,4 +72,18 @@ test("the impact report names exactly the operations and importing files each ch
   });
   assert.equal(report.limitations.length, 1);
   assert.match(report.limitations[0]!, /1 import of API modules use a path alias/);
+});
+
+test("a checkout's report compares the approved surface with the generated schema", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "contract-impact-")); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (name: string, text: string) => { mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); writeFileSync(path.join(root, name), text); };
+  assert.equal(readContractImpact(root), null, "no review record: nothing to compare");
+  put("graphql-chain.review.json", serializeReviewRecord({ version: 3, prisma: null, client: approved, bindings: { api: null, client: null }, proofs: {} }));
+  assert.equal(readContractImpact(root), null, "no generated schema: nothing to compare");
+  put("client-app/src/api/generated/schema.graphql", "enum Status { ACTIVE ARCHIVED } type Project { id: ID! name: String status: Status! owner: User } type User { id: ID! email: String! } input ProjectFilter { status: Status } type Query { projects(filter: ProjectFilter, limit: Int = 20): [Project!]! me: User }");
+  put("client-app/src/api/projects/operations.ts", "export const projectsQuery = graphql(`query Projects { projects { id name } }`);\n");
+  put("client-app/src/components/ProjectList.tsx", 'import { projectsQuery } from "../api/projects/operations";\n');
+  const report = readContractImpact(root)!;
+  assert.deepEqual(report.changes.map(change => [change.coordinate, change.class, change.operations.map(item => item.operation), change.consumers]),
+    [["Project.name", "breaking", ["Projects"], ["client-app/src/components/ProjectList.tsx"]]]);
 });

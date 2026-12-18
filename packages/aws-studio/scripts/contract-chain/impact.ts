@@ -1,4 +1,6 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import {
   buildASTSchema, findBreakingChanges, findDangerousChanges, getNamedType, isEnumType, isInputObjectType, Kind, parse, print,
   TypeInfo, typeFromAST, visit, visitWithTypeInfo,
@@ -6,6 +8,8 @@ import {
   type GraphQLSchema, type OperationDefinitionNode, type SchemaDefinitionNode, type TypeDefinitionNode,
 } from "graphql";
 import type { SdlSurface } from "./graphql-chain";
+import { currentReviewRecord, parseReviewRecord, REVIEW_RECORD_FILE, sdlSurface } from "./core";
+import { readAuthoredDocumentSources } from "./authored-documents";
 
 /**
  * What an API change means for the client, and where it lands.
@@ -192,4 +196,64 @@ export function contractImpact(input: { readonly before: SdlSurface; readonly af
       return { ...change, operations, consumers };
     }),
   };
+}
+
+const GENERATED_SCHEMA = "client-app/src/api/generated/schema.graphql";
+const CLIENT = "client-app/src";
+const SOURCE_LIMIT = { files: 5_000, bytes: 512 * 1024 };
+
+function clientSources(root: string): Record<string, string> {
+  const sources: Record<string, string> = {};
+  let count = 0;
+  const walk = (relative: string) => {
+    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      const name = `${relative}/${entry.name}`;
+      if (entry.isSymbolicLink() || entry.name === "node_modules" || entry.name === "generated") continue;
+      if (entry.isDirectory()) { walk(name); continue; }
+      if (!entry.isFile() || !/\.(tsx?|jsx?|mts|cts)$/.test(entry.name) || statSync(path.join(root, name)).size > SOURCE_LIMIT.bytes) continue;
+      if (++count > SOURCE_LIMIT.files) throw new Error(`More than ${SOURCE_LIMIT.files} client files.`);
+      sources[name] = readFileSync(path.join(root, name), "utf8");
+    }
+  };
+  walk(CLIENT);
+  return sources;
+}
+
+type Pluck = typeof import("@graphql-tools/graphql-tag-pluck").gqlPluckFromCodeStringSync;
+/**
+ * The app's own installed tag plucker, as the chain's document projection
+ * uses it, else the framework's. Loaded at run time so a bundled host never
+ * carries the plucker's optional framework compilers.
+ */
+function loadPluck(root: string): Pluck {
+  for (const base of [path.join(root, "package.json"), ...(typeof __filename === "string" ? [__filename] : [])]) {
+    try { return (createRequire(base)("@graphql-tools/graphql-tag-pluck") as typeof import("@graphql-tools/graphql-tag-pluck")).gqlPluckFromCodeStringSync; }
+    catch { /* Try the next location. */ }
+  }
+  throw new Error("@graphql-tools/graphql-tag-pluck is not installed.");
+}
+
+/**
+ * The impact report for a checkout: the review record's approved client
+ * surface against the generated schema, traced through the authored documents
+ * and client sources. Null when there is no approved surface or no generated
+ * schema to compare, which is no change to report rather than an error.
+ */
+export function readContractImpact(root: string): ImpactReport | null {
+  let before: SdlSurface | null;
+  try { before = currentReviewRecord(parseReviewRecord(readFileSync(path.join(root, REVIEW_RECORD_FILE), "utf8"))).client; } catch { return null; }
+  if (!before) return null;
+  let after: SdlSurface;
+  try { after = sdlSurface(readFileSync(path.join(root, GENERATED_SCHEMA), "utf8")); } catch { return null; }
+  const limitations: string[] = [];
+  let documents: AuthoredDocument[] = [];
+  try {
+    const pluck = loadPluck(root);
+    documents = Object.entries(readAuthoredDocumentSources(root)).flatMap(([file, contents]) => pluck(file, contents, {}).map(source => ({ file, source: source.body })));
+  } catch (error) { limitations.push(`Authored documents could not be read: ${error instanceof Error ? error.message.split("\n")[0] : "unknown error"}`); }
+  let sources: Record<string, string> = {};
+  try { sources = clientSources(root); }
+  catch (error) { limitations.push(`Client sources could not be read: ${error instanceof Error ? error.message : "unknown error"}`); }
+  const report = contractImpact({ before, after, documents, sources });
+  return { changes: report.changes, limitations: [...limitations, ...report.limitations, "Documents are found with the default graphql tag options; custom Codegen pluck options are not applied."] };
 }
