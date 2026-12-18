@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { PROOF_PREDECESSORS, PROOF_STAGES, type ContractProofReceipts, type ProofStage } from "./contract-proof";
 import { readSourceManifest } from "../source/workspace";
 import type { ChainObservation } from "./inspector";
-import { contractFileGroup, contractSourceFileDigest, contractSourceGroups, contractPolicySnapshot, fixedContractBytes } from "./portable-identity";
+import { contractSourceFileDigest, contractSourceGroups, contractPolicySnapshot, fixedContractBytes } from "./portable-identity";
 import { proofDigest } from "./proof-core";
 import { DATABASE_RUNTIME_OUTPUTS, databaseRuntimeArtifactDigest } from "./runtime-artifacts";
 import { assertCapturedAuthoredDocuments, projectAuthoredDocuments, type DocumentPluckOptions } from "./authored-documents";
+import { clientLayout, isClientDocumentFile } from "./ownership";
 
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 export interface ContractSourceProjection {
@@ -41,13 +42,14 @@ export function recordedContractStages(recorded: ContractProofReceipts, source: 
 /** Raw local commitments complement portable receipt digests. No dependency walk or evaluator runs here. */
 export function captureContractSourceProjection(root: string, policyRoot?: string): ContractSourceProjection {
   const before = readSourceManifest(root), source: Record<string, string> = {}, raw: Record<string, string> = {}, documents: Record<string, string> = {};
+  const layout = clientLayout(root);
   let lockfile: string | null = null;
   for (const [name, entry] of Object.entries(before.files)) {
     if (name === "graphql-chain.review.json") continue;
     const bytes = fixedContractBytes(root, name)!;
     if (digest(bytes) !== entry.hash) throw new Error("Source changed while observing contract inputs.");
     source[name] = contractSourceFileDigest(name, bytes); raw[name] = entry.hash;
-    if (contractFileGroup(name) === "client" && name.endsWith(".ts")) documents[name] = bytes.toString("utf8");
+    if (isClientDocumentFile(name, layout)) documents[name] = bytes.toString("utf8");
     if (name === "package-lock.json") try { lockfile = proofDigest(JSON.parse(bytes.toString("utf8"))); } catch { /* An unreadable lockfile cannot preserve approvals. */ }
   }
   // The fixed Codegen glob can see files excluded by generic public capture.

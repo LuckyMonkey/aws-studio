@@ -177,7 +177,9 @@ and its name; never rename one during propagation, and never edit a file under s
 other than operations.ts, its test and the GraphQL transport. When a contract change
 breaks a consumer outside those files, report the consumer and the change that broke it.
 
-- Put every GraphQL operation in operations.ts under src/api. Codegen scans `.ts`, not
+- Put every GraphQL operation in operations.ts under src/api. A project whose
+  `codegen.ts` declares the operations layout (`client-app/src/api/**/operations.ts`)
+  keeps its other modules there as application code; Codegen reads only operations.ts. Codegen scans `.ts`, not
   component `.tsx` files. Reuse `<Model>Summary` for repeated selections of the same view.
 - Name documents from their operations: `ProjectsDocument`, `CreateProjectDocument`,
   `DeleteProjectDocument`. Keep the selected fields limited to the consumer's needs.

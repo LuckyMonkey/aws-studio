@@ -62,8 +62,18 @@ to run the generator against saved schema and operations. On success Studio reco
 the Codegen input and output hashes. Saved review approvals are separate. The Prisma hash uses
 `packages/database/prisma/contract.prisma` with ordinary comments excluded. Access Graph
 directives and other declarations that affect the database contract are included. The Pothos hash uses
-`compute/http/graphql-api/`. The generated and client hashes use
-`client-app/src/api/generated/` and the rest of `client-app/src/api/`, respectively.
+`compute/http/graphql-api/`. The generated hash uses `client-app/src/api/generated/`.
+The client hash depends on the layout `codegen.ts` declares. With the original documents
+array, `["client-app/src/api/**/*.ts", "!client-app/src/api/generated/**"]`, it uses the
+rest of `client-app/src/api/`. With the operations layout,
+`["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"]`, it uses only
+`operations.ts` modules, their `operations.test.ts` files and the `graphql/` transport.
+Other files under `client-app/src/api/` then belong to the application: editing them
+never stales a client review, and Codegen does not read them. A `graphql()` document in
+such a file is reported, with its path, so it can move into the feature's `operations.ts`.
+Declare the array literally in `codegen.ts`: the check reads the layout from the file's
+text and from the evaluated configuration, and refuses the configuration if they differ.
+Switching layouts edits `codegen.ts`, so the Codegen and client reviews renew once.
 Codegen also binds its configuration, loaded operations and executable schema. Adding
 another Lambda or editing a framework parameter leaves the four hashes and matching
 saved approvals intact. Independent checks still cover repository behavior, emitted database

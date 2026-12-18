@@ -255,6 +255,39 @@ test("aliased, indirect and member helpers cannot silently omit authored documen
   }
 });
 
+test("the operations layout reads documents only from operations.ts and names a document written beside it", () => {
+  const layout = configuration.replace('"client-app/src/api/**/*.ts"', '"client-app/src/api/**/operations.ts"');
+  const hook = "client-app/src/api/currentUser/hooks.ts";
+  const root = fixture(), before = files(root);
+  put(root, "codegen.ts", layout);
+  // Application code beside the operations may use generated types; it is not a document source.
+  put(root, hook, 'import type { ProjectsQuery } from "#/api/generated/graphql";\nexport type Rows = ProjectsQuery["projects"];\n');
+  const current = inspect(root);
+  assert.deepEqual(current.documentDiagnostics, []);
+  assert.equal(current.documentSet, "matches");
+  assert.equal(current.codegen.status, "current");
+  assert.deepEqual(files(root), before);
+
+  put(root, hook, 'import { graphql } from "#/api/generated";\nexport const MeDocument = graphql(`query Me { projects { id } }`);\n');
+  const stray = inspect(root);
+  assert.ok(stray.documentDiagnostics.some(problem => problem.message.includes("GraphQL documents belong in an operations.ts module") && problem.message.includes(hook)), JSON.stringify(stray.documentDiagnostics));
+  assert.equal(stray.codegen.status, "unknown");
+  assert.deepEqual(files(root), before);
+
+  // The same helper in the original layout is an ordinary authored document.
+  put(root, "codegen.ts", configuration);
+  assert.ok(!inspect(root).documentDiagnostics.some(problem => problem.message.includes("belong in an operations.ts module")));
+});
+
+test("a Codegen file whose text and evaluated documents disagree about the layout is refused", () => {
+  const root = fixture(), before = files(root);
+  put(root, "codegen.ts", `// Not yet: "client-app/src/api/**/operations.ts"\n${configuration}`);
+  const result = inspect(root);
+  assert.equal(result.codegen.status, "unknown");
+  assert.ok(result.documentDiagnostics.some(problem => problem.message.includes("declare documents literally")));
+  assert.deepEqual(files(root), before);
+});
+
 test("configuration changes cannot silently drop client, persisted-document or schema check coverage", () => {
   const configurations = [
     configuration.replace('"client-app/src/api/generated/schema.graphql":', '"client-app/src/api/generated/other.graphql":'),
