@@ -96,6 +96,41 @@ test("editing a contract input or generated output changes only its own source i
   assert.deepEqual(current.inputs, previous.inputs);
 });
 
+test("in the operations layout only operations modules, their tests and the transport are client inputs; application code beside them is not", async t => {
+  const f = fixture(t);
+  put(f.root, "client-app/src/api/projects/operations.test.ts", "export const tested = true;\n");
+  put(f.root, "client-app/src/api/graphql/client.ts", "export const transport = true;\n");
+  put(f.root, "client-app/src/api/currentUser/hooks.ts", "export const hook = true;\n");
+  put(f.root, "client-app/src/api/billing/rest.ts", "export const rest = true;\n");
+  // The original layout: every file under client-app/src/api is a client input.
+  const legacy = await portableProofIdentity(f.root, { policy });
+  assert.ok(Object.hasOwn(legacy.files.client, "client-app/src/api/currentUser/hooks.ts"));
+  put(f.root, "client-app/src/api/currentUser/hooks.ts", "export const hook = 'edited';\n");
+  assert.notEqual((await portableProofIdentity(f.root, { policy })).inputs.client, legacy.inputs.client);
+
+  put(f.root, "codegen.ts", 'export default { documents: ["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"] };\n');
+  let previous = await portableProofIdentity(f.root, { policy });
+  assert.deepEqual(Object.keys(previous.files.client).sort(), [
+    "client-app/src/api/graphql/client.ts",
+    "client-app/src/api/projects/operations.test.ts",
+    "client-app/src/api/projects/operations.ts",
+  ]);
+  for (const file of ["client-app/src/api/currentUser/hooks.ts", "client-app/src/api/billing/rest.ts", "client-app/src/api/billing/new-helper.ts"]) {
+    put(f.root, file, `// application code ${file}\n`);
+    const current = await portableProofIdentity(f.root, { policy });
+    assert.deepEqual(current.inputs, previous.inputs, file);
+    assert.deepEqual(current.files, previous.files, file);
+    previous = current;
+  }
+  for (const file of ["client-app/src/api/projects/operations.ts", "client-app/src/api/projects/operations.test.ts", "client-app/src/api/graphql/client.ts", "client-app/src/api/tasks/operations.ts"]) {
+    put(f.root, file, `// contract code ${file}\n`);
+    const current = await portableProofIdentity(f.root, { policy });
+    assert.notEqual(current.inputs.client, previous.inputs.client, file);
+    assert.deepEqual(current.inputs, { ...previous.inputs, client: current.inputs.client }, file);
+    previous = current;
+  }
+});
+
 test("unrelated Lambda and configuration changes affect checkout identity but preserve all contract inputs and outputs", async t => {
   const f = fixture(t), first = await portableProofIdentity(f.root, { policy });
   const lambda = "compute/http/graphql-api-extra";

@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, test } from "node:test";
 import { createElement as h, useState, type ReactNode } from "react";
@@ -101,7 +102,7 @@ before(async () => {
       return answer instanceof Response ? answer : key in answers ? new Response(JSON.stringify(answer), { status: 200 }) : new Response(JSON.stringify({ error: `unscripted ${path}` }), { status: 404 });
     },
   });
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   query = require("@tanstack/react-query");
   router = require("@tanstack/react-router");
   studio = await import("../src/studio");

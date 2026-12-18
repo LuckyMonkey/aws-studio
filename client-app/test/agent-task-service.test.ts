@@ -68,6 +68,15 @@ test("native adapter seam produces an immutable multi-file review and only expli
   assert.ok(f.service.events(task.id, 0).events.some(event => event.type === "validation"));
 });
 
+test("a general coding task cannot carry contract reviews or approvals into saved source", async t => {
+  for (const file of ["graphql-chain.review.json", "graphql-chain.approvals.json"]) await t.test(file, async child => {
+    const f = fixture(child, { runProvider: async input => { writeFileSync(path.join(input.cwd, file), '{"version":1}\n'); return { status: "completed" }; } });
+    const task = f.submit(), reviewed = await until(f.service, task.id, "awaiting_review");
+    await assert.rejects(f.service.approve(task.id, reviewed.proposalDigest!), /contract reviews|approvals/);
+    assert.equal(existsSync(path.join(f.root, file)), false); assert.equal(f.imports(), 0);
+  });
+});
+
 test("cancellation from a preparation progress event stops before provider execution or workspace publication", async t => {
   let executions = 0;
   const f = fixture(t, { runProvider: async () => { executions++; return { status: "completed" }; } });

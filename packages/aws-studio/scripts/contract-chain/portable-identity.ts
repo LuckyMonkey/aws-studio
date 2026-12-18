@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { clientFileOwner, clientLayout, type ClientLayout } from "./ownership";
 import { createRequire } from "node:module";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -59,6 +60,7 @@ export const CONTRACT_PROOF_POLICY_FILES = [
   "scripts/contract-chain/inspector.ts",
   "scripts/contract-chain/ledger.ts",
   "scripts/contract-chain/node-test-reporter.ts",
+  "scripts/contract-chain/ownership.ts",
   "scripts/contract-chain/portable-dependencies.ts",
   "scripts/contract-chain/portable-identity.ts",
   "scripts/contract-chain/prisma-source.ts",
@@ -184,23 +186,28 @@ export function contractSourceFileDigest(name: string, bytes: Buffer): string {
   return name === PRISMA_CONTRACT_FILE ? prismaContractDigest(bytes) : portableFileDigest(name, bytes);
 }
 
-/** Predecessor bindings carry upstream changes without mixing owned files. */
-export function contractFileGroup(name: string): Exclude<PortableFileGroup, "codegen"> | undefined {
+/**
+ * Predecessor bindings carry upstream changes without mixing owned files. In
+ * the operations layout, application files under client-app/src/api belong to
+ * no stage: editing them never stales a client review.
+ */
+export function contractFileGroup(name: string, layout: ClientLayout = "directory"): Exclude<PortableFileGroup, "codegen"> | undefined {
   if (name === CONTRACT_SOURCE_PATHS.database) return "database";
   if (name.startsWith(CONTRACT_SOURCE_PATHS.api + "/")) return "api";
   if (name.startsWith(CONTRACT_SOURCE_PATHS.generated + "/")) return "generated";
-  if (name.startsWith(CONTRACT_SOURCE_PATHS.client + "/")) return "client";
+  if (name.startsWith(CONTRACT_SOURCE_PATHS.client + "/")) return clientFileOwner(name, layout) === "contract" ? "client" : undefined;
 }
 
 /** Proof, changed-file diagnostics, and the presentation lease share source boundaries. */
 export function contractSourceGroups(root: string, source: Readonly<Record<string, string>>): Record<PortableFileGroup, Record<string, string>> {
   const files: Record<PortableFileGroup, Record<string, string>> = { database: {}, api: {}, codegen: {}, client: {}, generated: {} };
+  const layout = clientLayout(root);
   // Schema is predecessor-bound. Codegen configuration helpers belong here;
   // the actual authored documents are committed by the loader's digest.
-  const codegenConfiguration = new Set(sourceImportClosure(root, ["codegen.ts"], false, name => !contractFileGroup(name))
+  const codegenConfiguration = new Set(sourceImportClosure(root, ["codegen.ts"], false, name => !contractFileGroup(name, layout))
     .map(file => path.relative(root, file).split(path.sep).join("/")));
   for (const [name, hash] of Object.entries(source)) {
-    const group = contractFileGroup(name) ?? (codegenConfiguration.has(name) ? "codegen" : undefined);
+    const group = contractFileGroup(name, layout) ?? (codegenConfiguration.has(name) ? "codegen" : undefined);
     if (group) files[group][name] = hash;
   }
   if (!Object.hasOwn(files.database, CONTRACT_SOURCE_PATHS.database)) throw new Error("The Prisma contract is missing from the captured checkout.");

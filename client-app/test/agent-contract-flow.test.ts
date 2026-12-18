@@ -16,6 +16,7 @@ import { graphqlChainFixture } from "./support/graphql-chain";
 import { candidateProofsFixture } from "./support/candidate-proof";
 import { contractDecisionReportPath } from "../server/agent-runtime/contract-decision-report";
 import { assertContractAppliedSource } from "../server/agent-runtime/contract-finalization";
+import { sdlSurface, serializeReviewRecord } from "aws-studio/contract-chain/core";
 
 const backend = "packages/database/src/projects.ts";
 const client = "client-app/src/api/projects/operations.ts";
@@ -91,7 +92,10 @@ test("a sequential run checks API, deterministic Codegen and client in one candi
 test("a no-diff stage run finalizes only the requested saved-source approval", async t => {
   const completed: ContractStage[][] = [];
   const f = fixture(t, { finalizeContract: async (_workspace, proposal, stages) => { assert.equal(proposal.changes.length, 0); completed.push([...stages]); } });
-  const task = f.submit("api", true, "stage");
+  const task = f.submit("api", true, "stage"), ready = await settled(f.service, task.id);
+  assert.equal(ready.status, "awaiting_review", ready.summary);
+  assert.deepEqual(completed, [], "passing checks never record an approval by themselves");
+  await f.service.approve(task.id, ready.proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.status, "completed", current.summary);
@@ -105,6 +109,7 @@ test("a no-diff stage run finalizes only the requested saved-source approval", a
 test("saved-source finalization failure stays visible and never reports approved", async t => {
   const f = fixture(t, { finalizeContract: async () => { throw new Error("Saved source changed after application"); } });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.contract?.approval?.status, "failed", current.summary);
@@ -121,6 +126,7 @@ test("an applied stage retries failed approval once without repeating the agent 
     finalizeContract: async (workspace, proposal) => { assertContractAppliedSource(workspace, proposal); if (++attempts === 1) throw new Error("Temporary check failure"); await wait; },
   });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const applied = f.service.get(task.id);
   assert.equal(applied.contract?.approval?.status, "failed");
@@ -140,6 +146,7 @@ test("approval retry tolerates its receipt publication but refuses any later aut
     if (attempts === 1) { put(workspace.repositoryRoot, "graphql-chain.review.json", '{"version":1,"prisma":null,"client":null}\n\n'); throw new Error("Interrupted after receipt publication"); }
   } });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await f.reopen();
   await f.service.approve(task.id, f.service.get(task.id).proposalDigest!);
@@ -389,6 +396,13 @@ test("agent-authored review acceptance is rejected with zero authoritative write
   const f = fixture(t, { runProvider: async input => { put(input.cwd, "graphql-chain.review.json", '{"version":2,"forged":true}\n'); return { status: "completed" }; } });
   const before = readSourceManifest(f.root).digest, task = f.submit(), current = await settled(f.service, task.id);
   assert.equal(current.status, "failed"); assert.match(current.summary!, /review|record/i);
+  assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
+});
+
+test("an agent cannot write contract approvals, in any candidate", async t => {
+  const f = fixture(t, { runProvider: async input => { put(input.cwd, "graphql-chain.approvals.json", '{"version":1,"stages":{}}\n'); return { status: "completed" }; } });
+  const before = readSourceManifest(f.root).digest, task = f.submit(), current = await settled(f.service, task.id);
+  assert.equal(current.status, "failed"); assert.match(current.summary!, /cannot record contract approvals/);
   assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
 });
 
@@ -865,7 +879,10 @@ test("no-diff contract runs skip architecture copies but retain stage checks and
         assert.deepEqual(f.validations, expected, "Every requested stage must independently validate before approval");
       },
     });
-    const task = f.submit("api", true, run);
+    const task = f.submit("api", true, run), ready = await settled(f.service, task.id);
+    assert.equal(ready.status, "awaiting_review", ready.summary);
+    assert.equal(finalized, 0, "no approval is recorded until the developer approves");
+    await f.service.approve(task.id, ready.proposalDigest!);
     for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
     const current = f.service.get(task.id);
     assert.equal(current.status, "completed", current.summary);
@@ -877,7 +894,10 @@ test("no-diff contract runs skip architecture copies but retain stage checks and
   });
 });
 
-test("a passing guided repair applies and records approval without a second click", async t => {
+// D1: an agent never approves its own work. A guided run prepares and checks
+// the candidate; only the developer's approval of that exact digest applies it
+// and records its stage approvals.
+test("a passing guided repair waits for the developer to approve the exact candidate", async t => {
   for (const run of ["stage", "sequential"] as const) await t.test(run, async child => {
     const completed: ContractStage[][] = [];
     const expected: ContractStage[] = run === "stage" ? ["api"] : ["api", "codegen", "client"];
@@ -888,13 +908,17 @@ test("a passing guided repair applies and records approval without a second clic
         writeFileSync(contractDecisionReportPath(input.scratchDir!), '{"status":"resolved"}');
         return { status: "completed" };
       },
-      preview: async () => { assert.fail("Automatic application does not need a review preview"); },
       finalizeContract: async (workspace, proposal, stages) => {
         assertContractAppliedSource(workspace, proposal);
         completed.push([...stages]);
       },
     });
-    const task = f.submit("api", true, run);
+    const task = f.submit("api", true, run), ready = await settled(f.service, task.id);
+    assert.equal(ready.status, "awaiting_review", ready.summary);
+    assert.equal(ready.contract?.status, "ready");
+    assert.deepEqual(completed, []); assert.equal(f.imports(), 0);
+    assert.equal(readFileSync(path.join(f.root, backend), "utf8"), "export const owner = 'unchanged';\n", "saved source is untouched until approval");
+    await f.service.approve(task.id, ready.proposalDigest!);
     for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
     const current = f.service.get(task.id);
     assert.equal(current.status, "completed", current.summary);
@@ -907,7 +931,7 @@ test("a passing guided repair applies and records approval without a second clic
   });
 });
 
-test("a saved-source edit at automatic approval retains the proposal and does not apply", async t => {
+test("a saved-source edit before approval retains the proposal and does not apply", async t => {
   const f = fixture(t, {
     runProvider: async input => {
       put(input.cwd, backend, "export const owner = 'repaired';\n");
@@ -916,10 +940,9 @@ test("a saved-source edit at automatic approval retains the proposal and does no
     },
     finalizeContract: async () => { assert.fail("A stale candidate cannot finalize saved-source approval"); },
   });
-  f.service.subscribe(event => {
-    if (event.type === "state" && event.data.status === "awaiting_review") put(f.root, client, "// saved during preflight\n");
-  });
-  const task = f.submit("api", true, "stage");
+  const task = f.submit("api", true, "stage"), ready = await settled(f.service, task.id);
+  put(f.root, client, "// saved during review\n");
+  await f.service.approve(task.id, ready.proposalDigest!).catch(() => {});
   for (let i = 0; i < 400 && f.service.get(task.id).status !== "conflicted"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.status, "conflicted", current.summary);
@@ -1045,6 +1068,87 @@ test("Resume explains the durable host scope failure after restart and can remov
   assert.equal(f.service.get(task.id).contract?.checkpoints.find(item => item.stage === "client")?.status, "passed");
   assert.equal(turn, 3); assert.equal(scratchPaths[0], scratchPaths[1]);
   assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
+});
+
+test("a contract task never changes application code under client-app/src, in either client layout", async t => {
+  const operationsLayout = 'export default { documents: ["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"] };\n';
+  for (const [name, layout, file, allowed] of [
+    ["component, original layout", null, "client-app/src/components/ProjectList.tsx", false],
+    ["route, original layout", null, "client-app/src/routes/projects.tsx", false],
+    ["hook beside operations, operations layout", operationsLayout, "client-app/src/api/projects/hooks.ts", false],
+    ["new application module, operations layout", operationsLayout, "client-app/src/api/billing/rest.ts", false],
+    ["operations module, operations layout", operationsLayout, client, true],
+    ["operations test, operations layout", operationsLayout, "client-app/src/api/projects/operations.test.ts", true],
+  ] as const) await t.test(name, async child => {
+    const f = fixture(child, { runProvider: async input => {
+      if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+      put(input.cwd, file, "export const changedByAgent = true;\n");
+      return { status: "completed" };
+    } });
+    put(f.root, "client-app/src/components/ProjectList.tsx", "export const list = 'developer';\n");
+    put(f.root, "client-app/src/routes/projects.tsx", "export const route = 'developer';\n");
+    put(f.root, "client-app/src/api/projects/hooks.ts", "export const hook = 'developer';\n");
+    if (layout) put(f.root, "codegen.ts", layout);
+    const before = readSourceManifest(f.root).digest, task = f.submit("client");
+    const result = await settled(f.service, task.id);
+    if (allowed) assert.equal(result.status, "awaiting_review", result.summary);
+    else {
+      assert.equal(result.status, "failed");
+      assert.match(result.summary!, /application code/);
+      assert.ok(result.summary!.includes(file), result.summary);
+      assert.deepEqual(f.validations, [], "ownership is refused before any validator runs");
+    }
+    assert.equal(readSourceManifest(f.root).digest, before);
+  });
+});
+
+test("a client-stage turn is given the traced API impact and told to report consumers", async t => {
+  for (const stage of ["client", "api"] as const) await t.test(stage, async child => {
+    const f = fixture(child);
+    put(f.root, "graphql-chain.review.json", serializeReviewRecord({ version: 3, prisma: null, client: sdlSurface("type Project { id: ID! name: String! } type Query { projects: [Project!]! }"), bindings: { api: null, client: null }, proofs: {} }));
+    put(f.root, "client-app/src/api/generated/schema.graphql", "type Project { id: ID! name: String } type Query { projects: [Project!]! }");
+    put(f.root, "client-app/src/api/projects/operations.ts", "export const projectsQuery = graphql(`query Projects { projects { id name } }`);\n");
+    const task = f.submit(stage); await settled(f.service, task.id);
+    if (stage === "client") assert.match(f.turns[0]!, /contract-impact\.json: 1 breaking/);
+    else assert.doesNotMatch(f.turns[0]!, /contract-impact/, "only the client stage owns consumers' operations");
+  });
+});
+
+// Only the Codegen stage owns codegen.ts and it runs no model turn, so stage
+// scope already blocks this edit; the layout refusal names the real hazard
+// and keeps ownership bound to the saved checkout if scopes ever change.
+test("a contract task cannot switch the client layout to widen what it may write", async t => {
+  const f = fixture(t, { runProvider: async input => {
+    if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+    put(input.cwd, "codegen.ts", 'export default { documents: ["client-app/src/api/**/*.ts", "!client-app/src/api/generated/**"] };\n');
+    return { status: "completed" };
+  } });
+  put(f.root, "codegen.ts", 'export default { documents: ["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"] };\n');
+  const before = readSourceManifest(f.root).digest, task = f.submit("client"), result = await settled(f.service, task.id);
+  assert.equal(result.status, "failed");
+  assert.match(result.summary!, /client layout from operations to directory/);
+  assert.deepEqual(f.validations, []);
+  assert.equal(readSourceManifest(f.root).digest, before);
+});
+
+test("Resume cannot legitimize an application file written in a rejected turn", async t => {
+  const component = "client-app/src/components/ProjectList.tsx";
+  let turns = 0;
+  const f = fixture(t, { runProvider: async input => {
+    if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+    if (++turns === 1) put(input.cwd, component, "export const list = 'agent';\n");
+    return { status: "completed" };
+  } });
+  put(f.root, component, "export const list = 'developer';\n");
+  const before = readSourceManifest(f.root).digest, task = f.submit("client");
+  const rejected = await settled(f.service, task.id);
+  assert.equal(rejected.status, "failed"); assert.match(rejected.summary!, /application code/);
+  f.service.resume(task.id);
+  const resumed = await settled(f.service, task.id);
+  assert.equal(resumed.status, "failed", resumed.summary);
+  assert.match(resumed.summary!, /application code/);
+  assert.ok(resumed.summary!.includes(component), resumed.summary);
+  assert.deepEqual(f.validations, []); assert.equal(readSourceManifest(f.root).digest, before);
 });
 
 test("Resume cannot legitimize an unchanged out-of-scope cache from a rejected turn", async t => {

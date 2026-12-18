@@ -8,8 +8,19 @@ The demo-board Lambdas evaluate Access Graph through the request runtime from
 `database.access.forRequest()`. The framework supplies the same interpreter to
 Pothos through `aws-studio/graphql/access`. Register `accessGraphPlugin` in
 the builder and pass the compiled `{ policy, rows, settings }` in `accessGraph`.
-Create the GraphQL context after session verification. Pass the request snapshot from `database.access.forRequest()`. Resolve the application
-viewer from that session with `createGraphQLAccessContext`.
+Create the GraphQL context after session verification with `createGraphQLAccessContext`,
+passing the request runtime and a viewer lookup derived from that session. The plugin
+loads the viewer once, before the first bound field resolves: a request whose lookup
+fails never reaches a resolver, and a write's check inside the repository transaction
+reads no session (a second connection there can exhaust a small pool). When a session
+has no application user yet, the lookup returns `null`: every rule then matches no row
+and every write is refused. Do not invent a placeholder key for that case. The
+resolver that provisions the user calls `context.access.identify(viewer)`; the field's
+result, its payload's fields and later writes are then judged as that user.
+Pass the runtime as a factory, `() => database.access.forRequest()`, rather than one
+snapshot: after each authorized write the plugin takes a fresh snapshot, so the
+mutation's payload is judged against the facts its write changed (a membership it
+created or removed). A single snapshot keeps the request's first reads throughout.
 
 Bind an exposed model's Pothos object with `access: { model: "Task" }`.
 The plugin filters hidden rows on bound outputs and checks every scalar against
@@ -23,7 +34,13 @@ the same visible rows. Mutations declare `access: { model, verb, command? }`
 and call `withGraphQLAccessMutation` inside the repository transaction before
 applying the authorized assignments. Pass the stored row, proposed client
 assignments and the transaction-bound access runtime. Existing repository
-ownership predicates still apply.
+ownership predicates still apply. When the same mutation writes further rows with
+client input (a child created with its parent, another model its command names),
+authorize each with `authorizeGraphQLAccessWrite(context, info, { model, verb,
+command?, row, assigned, runtime })` in the same transaction before writing it. It
+answers with the binding's own refusals and is accepted only while the bound
+mutation is running. Rows the server derives with no client input (a creator's
+owner membership, a counter) are effects of the authorized write, not grants.
 
 Contract Chain checks the executed schema against the authored contract.
 A GraphQL type exposing a governed model must have the plugin binding.
@@ -93,6 +110,46 @@ The inspector links effective rules to their source and edits role/permission ce
 the result for the supplied rows; they do not query production or prove application
 enforcement. Existing application authentication and domain validation remain separate.
 
+## Adopting in an existing application
+
+An application without directives stays on the legacy path: Contract Chain requires
+nothing new and its owner-scoped repositories remain the boundary. The first
+directive in contract.prisma opts the application in, and from then on the API
+proof also requires these files, which the starter that uses Access Graph includes:
+
+| File | What it must establish |
+| --- | --- |
+| `compute/http/graphql-api/schema/authorization.test.ts` | An inventory classifying every root field by what decides its access, failing on an unclassified field, and a sweep running each permission-gated field as every role of the role enum |
+| `compute/http/graphql-api/schema/client-access.test.ts` | Every table-backed type's bound model and every mutation's write binding, against the generated field settings |
+| `compute/http/graphql-api/type-fixtures/client-database.ts` | The repository methods resolvers may reach, with `@ts-expect-error` for each write that bypasses a policy boundary |
+| `compute/http/graphql-api/type-fixtures/table-access.ts` | Every generated field setting names a column of the record its GraphQL type is built from |
+
+Contract Chain treats every file directly under `schema/` other than `index.ts`,
+`builder.ts` and `errors.ts` as a feature module that needs its own test, so keep
+shared authorization helpers beside `graphql-context.ts`.
+
+Migrate incrementally. Pin the existing behavior first with executed tests on real
+rows, including refusals, and keep them unchanged through the migration. Then
+declare the rules, bind each object and mutation, and narrow the GraphQL context's
+database type so resolvers reach only reads and guarded write methods. A guarded
+method opens the transaction, locks the rows the decision reads, loads the stored
+row and hands the resolver that row, the transaction's runtime and the only
+functions that write. Keep a frozen copy of any permission matrix the application
+had before migrating in its tests: the generated role policy feeds both the client
+and the API, so comparing them with each other proves nothing.
+
+The runtime factory, `identify`, a `null` viewer and `authorizeGraphQLAccessWrite` are additions: an
+application created against an earlier framework keeps its behavior until it adopts
+them. If its context object already exposes `refresh()`, the plugin calls it after
+each authorized write, which repeats what such an application did itself. To adopt,
+replace a hand-written refreshing context with `createGraphQLAccessContext(() =>
+database.access.forRequest(), loadViewer)`, replace a viewer the application
+mutates in place after provisioning with `context.access.identify(viewer)`, return
+`null` from the lookup where it returned a placeholder key, and
+replace direct `runtime.authorize` calls for a mutation's further rows with
+`authorizeGraphQLAccessWrite`. Keep the API's authorization tests unchanged
+through each replacement.
+
 ## Generation and source owners
 
 Run from the repository root:
@@ -135,7 +192,10 @@ The implementation owners are:
 
 `createAccessRuntime(policy, rows, settings, reader)` accepts a reader implementing
 `find(model, where)`. It provides visibility, field read/write checks, role/permission
-answers, write authorization, explanations and request-scoped snapshots. The reader
+answers, write authorization, explanations and request-scoped snapshots. `can`,
+`roles` and `permissions(...).can` answer for a group and for every row that inherits
+its scope through `from:`. A snapshot memoizes each read for its whole life: take a
+new one after a write when later decisions must see it. The reader
 must supply authoritative rows and the caller must supply verified viewer identity.
 
 An adopting application must bind policy decisions to its actual read and write

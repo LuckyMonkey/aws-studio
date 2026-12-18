@@ -6,13 +6,13 @@ import type { CodingTask } from "../shared/agent-runtime";
 import type { ContractDecision } from "../shared/contract-propagation";
 import { codingApprovalProblem } from "../src/coding-presentation";
 import { contractTaskFixture } from "./support/contract-propagation";
-import { setupDom } from "./support/ui-harness";
+import { setupDom, withUiWaits } from "./support/ui-harness";
 import { buildContractCodingContext } from "../shared/contract-propagation";
 import { graphqlChainFixture } from "./support/graphql-chain";
 
 const require = createRequire(import.meta.url);
 let harness: ReturnType<typeof setupDom>, ui: typeof import("@testing-library/react"), view: typeof import("../src/views/graphql/GraphQLContractWorkflow");
-before(async () => { harness = setupDom(); ui = require("@testing-library/react"); view = await import("../src/views/graphql/GraphQLContractWorkflow"); });
+before(async () => { harness = setupDom(); ui = withUiWaits(require("@testing-library/react")); view = await import("../src/views/graphql/GraphQLContractWorkflow"); });
 afterEach(() => ui.cleanup()); after(() => harness.cleanup());
 
 test("the saved-source next action targets the earliest invalid stage", () => {

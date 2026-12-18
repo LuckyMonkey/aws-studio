@@ -58,10 +58,12 @@ export function runDisposableContractCommand(options: ValidationOptions): Promis
   });
 }
 
+/** The parent test keeps the last 16 KiB of output, so the summary goes last. */
+const taskFailure = (task: { readonly summary?: string }) => `${JSON.stringify(task).slice(0, 8000)}\nTask summary: ${task.summary ?? "(none)"}`;
 const established = (decisions: readonly ContractDecision[]): readonly ContractDecision[] => decisions.map(decision => ({
   ...decision, status: "established",
   value: decision.kind === "exposure" || decision.kind === "graphql" ? "Expose Project.summary as a non-null read-only String with its database default."
-    : decision.kind === "selection" ? "Select summary in ProjectSummary and display it in ProjectSummaryConsumer."
+    : decision.kind === "selection" ? "Select summary in ProjectSummary. Displaying it in a component is the developer's change."
       : "Preserve existing owner-scoped writes, validation and project cache invalidation.",
   evidence: "Disposable feature specification: Project summary is public read-only text; ownership and mutation permissions remain unchanged.",
 }));
@@ -163,7 +165,6 @@ it("the new summary reaches Query options through the assembled schema and actua
   const queryClient = client(); const results = await queryClient.fetchQuery(projectsQuery);
   expect(results[0]!.summary).toBe("Important"); expect(filters).toEqual([{ownerId:"owner"}]); queryClient.clear();
 });\n`);
-          await put(input.cwd, "client-app/src/ProjectSummaryConsumer.tsx", 'import {useQuery} from "@tanstack/react-query";\nimport {projectsQuery} from "./api/projects/operations";\nexport function ProjectSummaryConsumer(){const {data=[]}=useQuery(projectsQuery);return <ul>{data.map(project=><li key={project.id}>{project.summary}</li>)}</ul>;}\n');
         } else throw new Error("Unexpected provider stage in realistic contract fixture.");
         assert.ok(input.scratchDir);
         await writeFile(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
@@ -173,9 +174,9 @@ it("the new summary reaches Query options through the assembled schema and actua
     tasks.start();
     const context = buildContractCodingContext(changed, "api");
     const decisions = established(contractDecisions("client", context.affected, context.decisions));
-    const task = tasks.submit({ requestKey: "real-contract-propagation", provider: "codex", prompt: "Expose the new read-only Project summary, preserve ownership and cache rules, and display it in a consumer.", contract: { ...context, decisions }, contractRun: "stage" });
+    const task = tasks.submit({ requestKey: "real-contract-propagation", provider: "codex", prompt: "Expose the new read-only Project summary, preserve ownership and cache rules, and report any consumer that needs a change.", contract: { ...context, decisions }, contractRun: "stage" });
     let checkpoint = await settled(tasks, task.id);
-    assert.equal(checkpoint.status, "awaiting_review", JSON.stringify(checkpoint));
+    assert.equal(checkpoint.status, "awaiting_review", taskFailure(checkpoint));
     assert.equal(checkpoint.contract?.stage, "api");
     assert.equal(checkpoint.contract?.status, "ready");
     assert.deepEqual(stages, ["api"], "a stage-only run pauses before Codegen");
@@ -183,7 +184,7 @@ it("the new summary reaches Query options through the assembled schema and actua
     progress("The individual API stage completed. Continuing the same candidate through Codegen and client.");
     await tasks.continueContract(task.id, checkpoint.proposalDigest!, undefined, "sequential");
     checkpoint = await settled(tasks, task.id);
-    assert.equal(checkpoint.status, "awaiting_review", JSON.stringify(checkpoint));
+    assert.equal(checkpoint.status, "awaiting_review", taskFailure(checkpoint));
     assert.equal(checkpoint.contract?.status, "ready");
     assert.equal(checkpoint.contract?.stage, "client");
     assert.deepEqual(stages, ["api", "codegen", "client"]);
@@ -195,7 +196,7 @@ it("the new summary reaches Query options through the assembled schema and actua
     assert.equal((await readFile(path.join(root, api), "utf8")).includes('summary: t.exposeString("summary")'), false);
     await tasks.approve(task.id, proposal.digest);
     checkpoint = await settled(tasks, task.id);
-    assert.equal(checkpoint.status, "completed", JSON.stringify(checkpoint));
+    assert.equal(checkpoint.status, "completed", taskFailure(checkpoint));
     assert.equal(checkpoint.sourceOutcome, "applied");
     progress("One final guarded application completed; saved-source reviews remain unchanged.");
     const afterApply = await chain.load(true);

@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, test } from "node:test";
 import { createElement, useState } from "react";
@@ -23,7 +24,7 @@ before(() => {
   for (const name of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "MutationObserver"] as const) {
     Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   }
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
 });
 afterEach(() => ui.cleanup());
 after(() => dom.window.close());

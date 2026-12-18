@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
 import type { Mode } from "../shared/model";
@@ -100,7 +101,7 @@ before(async () => {
   dom.window.HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   router = require("@tanstack/react-router");
   view = await import("../src/views/DatabaseSql");
 });

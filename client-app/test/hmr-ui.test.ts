@@ -1,4 +1,5 @@
 import { createSnapshotFixture } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -60,7 +61,7 @@ test("entry replacement retains one React root, query cache and pending inspecto
     const createRoot = reactDOM.createRoot;
     let roots = 0;
     mock.method(reactDOM, "createRoot", (container: Element | Document | DocumentFragment) => { roots++; root = createRoot(container); return root; });
-    const ui = await import("@testing-library/react");
+    const ui = withUiWaits(await import("@testing-library/react"));
     const filename = path.resolve("src/main.tsx");
     // Evaluate the actual entry twice with Vite's persisted data and installed
     // React Refresh runtime. Node only needs its import.meta.hot substituted.

@@ -278,6 +278,11 @@ test("permission rows have exact group-scoped holders and retain an ungranted pe
   assert.equal(await access.can("Case", row(store, "Case", "C2"), U42, "editNotes"), false, "a role spread cannot add a holder to an exact list");
   assert.equal(await access.can("Case", row(store, "Case", "C1"), U42, "publishNotes"), false);
   assert.deepEqual((await access.permissions("Workspace", row(store, "Workspace", "W1"), U42)).can, { editNotes: true, publishNotes: false });
+  // A row that inherits the group's scope answers as `can` does for it.
+  const inherited = await access.permissions("Case", row(store, "Case", "C1"), U42);
+  assert.deepEqual(inherited.can, { editNotes: true, publishNotes: false });
+  assert.deepEqual(inherited.roles, ["ADMIN"]);
+  assert.deepEqual((await access.permissions("Case", row(store, "Case", "C2"), U42)).can, { editNotes: false, publishNotes: false });
 });
 
 test("a permission matrix can start empty and compile without any value directives", () => {

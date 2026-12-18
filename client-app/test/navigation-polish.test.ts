@@ -1,4 +1,5 @@
 import { copyStudioTestProject } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -33,7 +34,7 @@ before(async () => {
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   studio = await import("../src/studio"); add = await import("../src/views/AddMenu"); database = await import("../src/views/DatabaseDiagram");
   shell = await import("../src/views/Shell");
   navigation = await import("../src/views/NavigationStrip");
