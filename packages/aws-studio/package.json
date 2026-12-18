@@ -85,6 +85,7 @@
     "./contract-chain/ci-observation": "./scripts/contract-chain/ci-observation.ts",
     "./contract-chain/codegen-config": "./scripts/contract-chain/codegen-config.ts",
     "./contract-chain/approvals": "./scripts/contract-chain/approvals.ts",
+    "./contract-chain/impact": "./scripts/contract-chain/impact.ts",
     "./contract-chain/ownership": "./scripts/contract-chain/ownership.ts",
     "./contract-chain/confidence": "./scripts/contract-chain/confidence.ts",
     "./contract-chain/contract-proof": "./scripts/contract-chain/contract-proof.ts",
