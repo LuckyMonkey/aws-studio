@@ -33,7 +33,18 @@ try {
 if (forwardInput) {
   // Protocol clients keep this pipe open: EOF still tears down the owned process tree.
   child.stdin.on("error", () => {});
-  process.stdin.pipe(child.stdin);
+  // Forward by hand. stream.pipe() reads process.stdout and process.stderr, and
+  // creating those streams makes the inherited output sockets non-blocking on
+  // macOS. The program shares them: a native server writing a large message to
+  // a slow reader then gets EAGAIN and drops its connection. This process must
+  // never touch its own stdout or stderr while the program runs.
+  process.stdin.on("data", (chunk) => {
+    if (!child.stdin.write(chunk)) {
+      process.stdin.pause();
+      child.stdin.once("drain", () => process.stdin.resume());
+    }
+  });
+  process.stdin.on("end", () => child.stdin.end());
 }
 let stopping = false;
 
