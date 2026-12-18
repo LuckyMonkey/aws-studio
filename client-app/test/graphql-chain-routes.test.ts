@@ -34,7 +34,7 @@ test("chain HTTP routes guard exact-source review, apply and guided receipt rene
   let evaluations = 0;
   const service = new GraphQLChainService(root, {
     portableIdentity: fixtureProofIdentity,
-    identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([name]) => name !== REVIEW_FILE)), evaluation]),
+    identity: async () => fingerprint([Object.fromEntries(Object.entries(readSourceManifest(root).files).filter(([name]) => name !== REVIEW_FILE && name !== "graphql-chain.approvals.json")), evaluation]),
     evaluate: async () => { evaluations++; return evaluation; },
   });
   const app = express(); let port = 0;

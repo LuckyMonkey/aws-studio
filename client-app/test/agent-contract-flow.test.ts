@@ -91,7 +91,10 @@ test("a sequential run checks API, deterministic Codegen and client in one candi
 test("a no-diff stage run finalizes only the requested saved-source approval", async t => {
   const completed: ContractStage[][] = [];
   const f = fixture(t, { finalizeContract: async (_workspace, proposal, stages) => { assert.equal(proposal.changes.length, 0); completed.push([...stages]); } });
-  const task = f.submit("api", true, "stage");
+  const task = f.submit("api", true, "stage"), ready = await settled(f.service, task.id);
+  assert.equal(ready.status, "awaiting_review", ready.summary);
+  assert.deepEqual(completed, [], "passing checks never record an approval by themselves");
+  await f.service.approve(task.id, ready.proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.status, "completed", current.summary);
@@ -105,6 +108,7 @@ test("a no-diff stage run finalizes only the requested saved-source approval", a
 test("saved-source finalization failure stays visible and never reports approved", async t => {
   const f = fixture(t, { finalizeContract: async () => { throw new Error("Saved source changed after application"); } });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.contract?.approval?.status, "failed", current.summary);
@@ -121,6 +125,7 @@ test("an applied stage retries failed approval once without repeating the agent 
     finalizeContract: async (workspace, proposal) => { assertContractAppliedSource(workspace, proposal); if (++attempts === 1) throw new Error("Temporary check failure"); await wait; },
   });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const applied = f.service.get(task.id);
   assert.equal(applied.contract?.approval?.status, "failed");
@@ -140,6 +145,7 @@ test("approval retry tolerates its receipt publication but refuses any later aut
     if (attempts === 1) { put(workspace.repositoryRoot, "graphql-chain.review.json", '{"version":1,"prisma":null,"client":null}\n\n'); throw new Error("Interrupted after receipt publication"); }
   } });
   const task = f.submit("api", true, "stage");
+  await f.service.approve(task.id, (await settled(f.service, task.id)).proposalDigest!);
   for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "failed"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await f.reopen();
   await f.service.approve(task.id, f.service.get(task.id).proposalDigest!);
@@ -389,6 +395,13 @@ test("agent-authored review acceptance is rejected with zero authoritative write
   const f = fixture(t, { runProvider: async input => { put(input.cwd, "graphql-chain.review.json", '{"version":2,"forged":true}\n'); return { status: "completed" }; } });
   const before = readSourceManifest(f.root).digest, task = f.submit(), current = await settled(f.service, task.id);
   assert.equal(current.status, "failed"); assert.match(current.summary!, /review|record/i);
+  assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
+});
+
+test("an agent cannot write contract approvals, in any candidate", async t => {
+  const f = fixture(t, { runProvider: async input => { put(input.cwd, "graphql-chain.approvals.json", '{"version":1,"stages":{}}\n'); return { status: "completed" }; } });
+  const before = readSourceManifest(f.root).digest, task = f.submit(), current = await settled(f.service, task.id);
+  assert.equal(current.status, "failed"); assert.match(current.summary!, /cannot record contract approvals/);
   assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
 });
 
@@ -865,7 +878,10 @@ test("no-diff contract runs skip architecture copies but retain stage checks and
         assert.deepEqual(f.validations, expected, "Every requested stage must independently validate before approval");
       },
     });
-    const task = f.submit("api", true, run);
+    const task = f.submit("api", true, run), ready = await settled(f.service, task.id);
+    assert.equal(ready.status, "awaiting_review", ready.summary);
+    assert.equal(finalized, 0, "no approval is recorded until the developer approves");
+    await f.service.approve(task.id, ready.proposalDigest!);
     for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
     const current = f.service.get(task.id);
     assert.equal(current.status, "completed", current.summary);
@@ -877,7 +893,10 @@ test("no-diff contract runs skip architecture copies but retain stage checks and
   });
 });
 
-test("a passing guided repair applies and records approval without a second click", async t => {
+// D1: an agent never approves its own work. A guided run prepares and checks
+// the candidate; only the developer's approval of that exact digest applies it
+// and records its stage approvals.
+test("a passing guided repair waits for the developer to approve the exact candidate", async t => {
   for (const run of ["stage", "sequential"] as const) await t.test(run, async child => {
     const completed: ContractStage[][] = [];
     const expected: ContractStage[] = run === "stage" ? ["api"] : ["api", "codegen", "client"];
@@ -888,13 +907,17 @@ test("a passing guided repair applies and records approval without a second clic
         writeFileSync(contractDecisionReportPath(input.scratchDir!), '{"status":"resolved"}');
         return { status: "completed" };
       },
-      preview: async () => { assert.fail("Automatic application does not need a review preview"); },
       finalizeContract: async (workspace, proposal, stages) => {
         assertContractAppliedSource(workspace, proposal);
         completed.push([...stages]);
       },
     });
-    const task = f.submit("api", true, run);
+    const task = f.submit("api", true, run), ready = await settled(f.service, task.id);
+    assert.equal(ready.status, "awaiting_review", ready.summary);
+    assert.equal(ready.contract?.status, "ready");
+    assert.deepEqual(completed, []); assert.equal(f.imports(), 0);
+    assert.equal(readFileSync(path.join(f.root, backend), "utf8"), "export const owner = 'unchanged';\n", "saved source is untouched until approval");
+    await f.service.approve(task.id, ready.proposalDigest!);
     for (let i = 0; i < 400 && f.service.get(task.id).contract?.approval?.status !== "approved"; i++) await new Promise(resolve => setTimeout(resolve, 10));
     const current = f.service.get(task.id);
     assert.equal(current.status, "completed", current.summary);
@@ -907,7 +930,7 @@ test("a passing guided repair applies and records approval without a second clic
   });
 });
 
-test("a saved-source edit at automatic approval retains the proposal and does not apply", async t => {
+test("a saved-source edit before approval retains the proposal and does not apply", async t => {
   const f = fixture(t, {
     runProvider: async input => {
       put(input.cwd, backend, "export const owner = 'repaired';\n");
@@ -916,10 +939,9 @@ test("a saved-source edit at automatic approval retains the proposal and does no
     },
     finalizeContract: async () => { assert.fail("A stale candidate cannot finalize saved-source approval"); },
   });
-  f.service.subscribe(event => {
-    if (event.type === "state" && event.data.status === "awaiting_review") put(f.root, client, "// saved during preflight\n");
-  });
-  const task = f.submit("api", true, "stage");
+  const task = f.submit("api", true, "stage"), ready = await settled(f.service, task.id);
+  put(f.root, client, "// saved during review\n");
+  await f.service.approve(task.id, ready.proposalDigest!).catch(() => {});
   for (let i = 0; i < 400 && f.service.get(task.id).status !== "conflicted"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const current = f.service.get(task.id);
   assert.equal(current.status, "conflicted", current.summary);

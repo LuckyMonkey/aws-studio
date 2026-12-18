@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LedgerStage, ReviewScope } from "aws-studio/contract-chain/graphql-chain";
@@ -42,8 +43,24 @@ export function readCliReviewDecisions(root: string, scope: ReviewScope, input: 
   return { [scope.kind]: readReviewDecision({ statement: input.statement, evidence: input.evidence }) };
 }
 
+export interface AcceptanceRequest { readonly scope: ReviewScope; readonly revision: string }
+export type AcceptanceConfirmation = (request: AcceptanceRequest) => Promise<boolean>;
+
+/**
+ * A person confirms an acceptance by retyping part of the revision at an
+ * interactive terminal. Agents run commands without one, so they cannot
+ * accept their own work here; they prepare it and the developer accepts.
+ */
+export const terminalConfirmation: AcceptanceConfirmation = async ({ scope, revision }) => {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return false;
+  const label = scope.kind === "model" ? `the ${scope.model} model` : scope.kind === "api" ? "the API implementation" : scope.kind === "client" ? "the client surface" : "the baseline";
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try { return (await prompt.question(`Accept ${label} at revision ${revision.slice(0, 12)}? You are approving it as yourself. Type ${revision.slice(0, 8)} to confirm: `)).trim() === revision.slice(0, 8); }
+  finally { prompt.close(); }
+};
+
 /** Fixed verbs only. No command strings, arbitrary paths or application actions. */
-export async function runChainCli(args: readonly string[], root: string, emit: (value: unknown) => void, service = new GraphQLChainService(root)): Promise<number> {
+export async function runChainCli(args: readonly string[], root: string, emit: (value: unknown) => void, service = new GraphQLChainService(root), confirm: AcceptanceConfirmation = terminalConfirmation): Promise<number> {
   try {
     // The application's own verbs run the framework's implementation unchanged.
     if (args[0] === "verify" || args[0] === "record" || args.length === 1 && args[0] === "init") return await runFrameworkChainCli(args, root, emit);
@@ -70,6 +87,7 @@ export async function runChainCli(args: readonly string[], root: string, emit: (
     if (!scope || !expectedRevision) throw new EditError(400, "Acceptance requires one scope and the current --expected revision from status.");
     const decisions = readCliReviewDecisions(root, scope, { statement, evidence, file: decisionsFile });
     const reviews = new GraphQLChainReviews(service), plan = await reviews.review({ scope, expectedRevision, ...(decisions ? { decisions } : {}) });
+    if (!await confirm({ scope, revision: expectedRevision })) throw new EditError(403, "Acceptance needs a person at an interactive terminal, or accept in AWS Studio. Agents prepare reviews and never accept them. Nothing was recorded.");
     emit(await reviews.accept({ reviewId: plan.reviewId, expectedRevision })); return 0;
   } catch (error) { emit({ error: error instanceof Error ? error.message : "GraphQL chain command failed." }); return 2; }
   finally { await service.dispose(); }

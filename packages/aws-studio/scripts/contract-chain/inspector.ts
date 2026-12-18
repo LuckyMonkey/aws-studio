@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ChainAction, ChainLink, ChainVerification, CheckEvidence, Diagnostic, Fingerprint, GraphQLChain, GraphQLChainReviewRecord, PrismaModelShape, ReviewState, SdlSurface } from "./graphql-chain";
 import { EditError } from "../source/errors";
 import { readSourceManifest } from "../source/workspace";
-import { canonicalPrisma, diffPrisma, diffSdl, fingerprint, parseReviewRecord, sdlFingerprint, sdlSurface } from "./core";
+import { APPROVALS_RECORD_FILE, canonicalPrisma, diffPrisma, diffSdl, fingerprint, parseReviewRecord, sdlFingerprint, sdlSurface } from "./core";
 import { ChainEvaluationError, chainPublicationVersion, chainWorkerBundle, runtimeContractHash } from "./evaluation";
 import type { ChainEvaluation } from "./worker";
 import { DependencyObservationChangedError, dependencyContentIdentity, dependencyMetadata, dependencyMetadataAsync } from "./dependencies";
@@ -110,9 +110,11 @@ export async function chainInputIdentity(root: string, workerBundle?: Uint8Array
   let contract = "missing";
   try { contract = runtimeContractHash(root); } catch { /* The evaluation reports unavailable artifacts. */ }
   // Review evidence changes the response revision, but cannot change evaluated SDL.
+  // Approvals are attestations about receipts, not source: recording one must
+  // never force a fresh evaluation.
   const manifest = readSourceManifest(root);
   assertCapturedAuthoredDocuments(root, manifest.files);
-  const source = Object.fromEntries(Object.entries(manifest.files).filter(([name]) => name !== REVIEW_FILE));
+  const source = Object.fromEntries(Object.entries(manifest.files).filter(([name]) => name !== REVIEW_FILE && name !== APPROVALS_RECORD_FILE));
   const dependencies = await dependencyContentIdentity(root, signal);
   const worker = workerBundle ?? await chainWorkerBundle();
   signal?.throwIfAborted();

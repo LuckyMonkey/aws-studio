@@ -260,8 +260,10 @@ that the requested field was exposed or that every mutation enforces ownership.
    handwritten generated types, and unrelated edits. Compare the behavior specification
    to the completed source and tests; the compiler cannot perform that review.
 7. After the checks pass, prepare the review; never perform it. An agent never runs
-   `accept`, never edits the review record and never writes a decision or evidence
-   statement on a person's behalf, inside or outside a Studio contract task. Approval
+   `accept`, never edits the review record or `graphql-chain.approvals.json` and never
+   writes a decision or evidence statement on a person's behalf, inside or outside a
+   Studio contract task. Studio refuses any agent candidate that changes either record,
+   and `accept` requires a person at an interactive terminal. Approval
    belongs to a person: the developer accepts in Studio, or a code owner approves the
    pull request that carries the change. Read
    `node --import tsx client-app/server/graphql-chain/cli.ts status --json` and report, for

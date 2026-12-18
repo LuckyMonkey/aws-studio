@@ -8,6 +8,8 @@ import { CONTRACT_FILE, parseDeclaredSchema, type DeclaredPrismaReview } from ".
 import { readProofReceipts } from "./proof-core";
 
 export const REVIEW_RECORD_FILE = "graphql-chain.review.json" as const;
+/** Who accepted each stage; see approvals.ts. Named here so the verifier can leave it out of its identity without executing approvals.ts. */
+export const APPROVALS_RECORD_FILE = "graphql-chain.approvals.json" as const;
 
 function ordered(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(ordered);
