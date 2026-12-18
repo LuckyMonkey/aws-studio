@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -42,7 +43,7 @@ before(() => {
   for (const name of ["window", "self", "document", "navigator", "HTMLElement", "Node", "MutationObserver", "getComputedStyle", "HTMLInputElement", "HTMLTextAreaElement"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, writable: true, value: true });
   Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeSocket });
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   query = require("@tanstack/react-query");
 });
 after(() => dom.window.close());

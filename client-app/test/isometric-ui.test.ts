@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createSnapshotFixture } from "./support/source-fixture";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -121,7 +122,7 @@ before(async () => {
   }
   Object.defineProperty(dom.window, "PointerEvent", { configurable: true, value: Pointer });
   Object.defineProperty(globalThis, "PointerEvent", { configurable: true, value: Pointer });
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   studio = await import("../src/studio"); map = await import("../src/views/Isometric"); shell = await import("../src/views/Shell");
   fixture = createSnapshotFixture();
   builder = new SnapshotBuilder(fixture.root);

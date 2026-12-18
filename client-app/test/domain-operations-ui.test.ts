@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
 import { STUDIO_PROTOCOL_VERSION } from "../shared/protocol";
@@ -15,7 +16,7 @@ before(async () => {
   for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLDialogElement", "Element", "Node", "MutationObserver"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  ui = require("@testing-library/react"); view = await import("../src/views/DomainOperations");
+  ui = withUiWaits(require("@testing-library/react")); view = await import("../src/views/DomainOperations");
 });
 afterEach(() => { ui.cleanup(); mock.restoreAll(); }); after(() => dom.window.close());
 function mount(sourceBusy = false) { return ui.render(require("react").createElement(view.DomainOperationsPanel, { selection, sourceBusy, sourceRevision: "source-1" })); }

@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, test } from "node:test";
 import { createElement as h } from "react";
@@ -24,7 +25,7 @@ before(async () => {
   }
   Object.defineProperty(globalThis, "EventSource", { configurable: true, value: class { addEventListener() {} removeEventListener() {} close() {} } });
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   router = require("@tanstack/react-router");
   query = require("@tanstack/react-query");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });

@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { withUiWaits } from "./support/ui-harness";
 import test from "node:test";
 import { createElement } from "react";
 import assert from "./support/assert";
@@ -36,7 +37,7 @@ test("global lifecycle events scope identity invalidation and reconnect generati
   const { QueryClient, QueryClientProvider } = require("@tanstack/react-query") as typeof import("@tanstack/react-query");
   const { useLiveUpdates, deploymentSourceRevision } = await import("../src/snapshot");
   const { awsProfileIdentityQuery } = await import("../src/aws-profile-queries");
-  const ui = await import("@testing-library/react");
+  const ui = withUiWaits(await import("@testing-library/react"));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const identity = (profile: string): AwsConnectionObservation => ({
     profile, revision: "configuration", state: "connected", region: { value: "us-east-1", source: "profile" },

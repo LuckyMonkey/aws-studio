@@ -7,6 +7,8 @@ source:
   - AGENTS.md
   - package.json
   - client-app/package.json
+  - scripts/run-tests.mjs
+  - scripts/test-tiers.mjs
   - scripts/pack-studio.ts
   - scripts/verify-studio-distribution.mjs
   - scripts/qualify-supported-starters.mjs
@@ -23,7 +25,12 @@ related:
 Reproduce a failure with the smallest relevant test before using CI.
 Use `npm run test:quick` for the picker, first install, project runtime, release
 and toolchain checks. The warm target is 30 seconds. A first run also prepares
-the test starter. Use `npm run verify` for the full local build and suites. The platform
+the test starter. Run `npm test` before you push. It runs every Studio and framework
+test file except the measured slow files in `scripts/test-tiers.mjs`, using all but
+one CPU core, in about two and a half minutes on an 11-core Mac. `npm run test:slow`
+runs the slow files and both end-to-end suites. Each slow entry names its cause.
+Fix that cause and delete the entry. Do not add a file to dodge a failure.
+Use `npm run verify` for the full local build and suites. The platform
 uses the starter commit in `scripts/starters.json`. Before a clean install,
 set `AWS_STUDIO_STARTERS` to the local starter Git repository and run
 `node scripts/bootstrap-test-peer.mjs` with the pinned Node and npm 11

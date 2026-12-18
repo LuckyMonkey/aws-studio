@@ -2,7 +2,7 @@ import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { after, afterEach, before, test } from "node:test";
 import { createElement as h } from "react";
-import { setupDom } from "./support/ui-harness";
+import { setupDom, withUiWaits } from "./support/ui-harness";
 import type { ContractReviewDecisions } from "../src/views/graphql/GraphQLChainReview";
 import { proofReceiptFixture, proofViewFixture } from "./support/contract-proof";
 import { graphqlChainFixture, withChainLink } from "./support/graphql-chain";
@@ -15,7 +15,7 @@ let harness: ReturnType<typeof setupDom>, ui: typeof import("@testing-library/re
 let components: typeof import("../src/views/graphql/GraphQLChainReview");
 let lineage: typeof import("../src/views/graphql/GraphQLProofLineage");
 before(async () => {
-  harness = setupDom(); ui = require("@testing-library/react");
+  harness = setupDom(); ui = withUiWaits(require("@testing-library/react"));
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   components = await import("../src/views/graphql/GraphQLChainReview");

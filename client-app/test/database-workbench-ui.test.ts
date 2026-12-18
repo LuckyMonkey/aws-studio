@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import { createElement as h } from "react";
@@ -125,7 +126,7 @@ before(async () => {
     fullscreenElement = null;
     document.dispatchEvent(new dom.window.Event("fullscreenchange"));
   };
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
   studio = await import("../src/studio"); database = await import("../src/views/Database"); history = await import("../src/views/DatabaseHistory");
   cloud = await import("../src/views/DatabaseCloud");

@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { createElement as h, Profiler } from "react";
@@ -54,7 +55,7 @@ before(async () => {
     throw new Error(`Unscripted ${input}`);
   } });
   query = require("@tanstack/react-query");
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   view = await import("../src/views/GlobalActivity");
 });
 

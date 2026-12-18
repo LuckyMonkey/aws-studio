@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { createElement as h } from "react";
@@ -51,7 +52,7 @@ before(async () => {
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
   query = require("@tanstack/react-query");
   machine = await import("../src/machine/docker");
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   view = await import("../src/views/map/ComposePreview");
   api = (await import("../src/deploy/api")).deployApi;
   operationsApi = (await import("../src/operations/api")).operationsApi;

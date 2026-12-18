@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createSnapshotFixture } from "./support/source-fixture";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -57,7 +58,7 @@ before(async () => {
   // Match tsx's CommonJS loading of Studio's TSX, so the providers and hooks use
   // the same package instance rather than separate ESM/CommonJS contexts.
   const require = createRequire(import.meta.url);
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   ui.configure({ getElementError: (message) => new Error(message ?? "Element not found") });
   studio = await import("../src/studio"); inspector = await import("../src/views/Inspector"); dialogs = await import("../src/views/DraftControls"); review = await import("../src/views/EditDialog"); apiModule = await import("../src/api"); snapshotModule = await import("../src/snapshot");
   addMenu = await import("../src/views/AddMenu");

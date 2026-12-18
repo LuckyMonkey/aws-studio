@@ -15,7 +15,11 @@ test("full verification retains the real propagation gate after the ordinary Stu
   assert.match(workspace.scripts["test:unit"], /test\/\*\.test\.ts$/);
   assert.match(workspace.scripts["test:contract-propagation"], /--test-concurrency=1 test\/contract-propagation\.e2e\.ts$/);
   assert.equal(readdirSync(__dirname).filter(file => file.endsWith(".test.ts")).some(file => file.includes("propagation-e2e")), false);
-  assert.equal(root.scripts.test, "node scripts/verify-platform.mjs test");
+  assert.equal(root.scripts["test:all"], "node scripts/verify-platform.mjs test");
+  assert.equal(root.scripts.test, "node scripts/run-tests.mjs fast");
+  assert.equal(root.scripts["test:slow"], "node scripts/run-tests.mjs slow");
+  const tiers = readFileSync(path.join(__dirname, "../../scripts/run-tests.mjs"), "utf8");
+  assert.match(tiers, /const endToEnd = \[[\s\S]*?"test\/contract-propagation\.e2e\.ts"[\s\S]*?"test\/external-project\.e2e\.ts"/, "the slow tier keeps both end-to-end suites");
   for (const entry of ["verify", "verify:offline"]) {
     assert.equal(root.scripts[entry], "node scripts/verify-platform.mjs verify");
   }

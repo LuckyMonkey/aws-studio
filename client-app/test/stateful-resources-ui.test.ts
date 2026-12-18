@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
 import { createElement as h } from "react";
@@ -26,7 +27,7 @@ before(async () => {
   Object.defineProperty(globalThis, "EventSource", { configurable: true, value: class { addEventListener() {} removeEventListener() {} close() {} } });
   Object.defineProperty(globalThis, "scrollTo", { configurable: true, value: () => {} });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; }; dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  ui = require("@testing-library/react"); query = require("@tanstack/react-query"); router = require("@tanstack/react-router"); studio = await import("../src/studio"); observations = await import("../src/deploy/observations"); view = await import("../src/views/DataRetention");
+  ui = withUiWaits(require("@testing-library/react")); query = require("@tanstack/react-query"); router = require("@tanstack/react-router"); studio = await import("../src/studio"); observations = await import("../src/deploy/observations"); view = await import("../src/views/DataRetention");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
 });
 afterEach(async () => { ui.cleanup(); for (const client of clients.splice(0)) { await client.cancelQueries(); client.clear(); } mock.restoreAll(); }); after(() => dom.window.close());
