@@ -1,10 +1,10 @@
 # Conversation tools and skills report
 
-2026-12-16 to 2026-12-17 · Local branch `agent-tools` · [Research and sources](agent-tools-research.md) · [Design and departures](agent-gateway-design.md) · [Using the panel](../framework-studio/local-agent-lab.md#tools-and-skills)
+2026-12-16 to 2026-12-17, integrated into `main` 2026-12-18 · [Research and sources](agent-tools-research.md) · [Design and departures](agent-gateway-design.md) · [Using the panel](../framework-studio/local-agent-lab.md#tools-and-skills)
 
 ## Delivered
 
-The first commit, `5833d31`, records only the 15 requested overview files. Later commits add the Conversation gateway to the Studio host and remove the private project identifier from the supplied handoff while keeping its smoke-test restriction. No Coding task, app migration, resource identity change or version change is involved. I compared all 13 unrelated paths against their original checksums. The remaining working tree changes belong to the original checkout.
+The first commit, `5833d31`, records only the 15 requested overview files. Later commits add the Conversation gateway to the Studio host. No Coding task, app migration, resource identity change or version change is involved. I compared all 13 unrelated paths against their original checksums. The remaining working tree changes belong to the original checkout.
 
 - **Host and providers.** One request-scoped Studio MCP inventory runs over Claude’s SDK channel or an authenticated Codex loopback endpoint. Studio validates selections, arguments and revision, projects fields before redaction, limits a page to 4,000 JSON characters, streams calls and results and validates the final answer. Eight calls and 45 seconds bound generation. A matching retry can reuse recorded observations from the last 32 requests in this project service. A miss requires a fresh request. Nothing in replay authorizes a new AWS call.
 - **Panel.** Agent → Conversation → Tools shows local or AWS scope, approximate schema cost and skill ownership. Routine choices persist per project in browser storage. Context opt-out removes tools. New chat clears sensitive grants. Expand individual calls to inspect arguments, evidence, provenance, omissions and replay state. Recent dialogue can include earlier answers. Raw tool transcripts stay out of subsequent history.
@@ -116,7 +116,7 @@ For the two Studio failures I used the same wrapped Node test command as the foc
 
 The completed implementation passed the separate full typecheck and both failing tests individually. There was no second comprehensive run. The two browser failures described above still reproduce. No test assertion changed to turn a failed check green.
 
-## Limitations and decisions for Matt
+## Limitations and maintainer decisions
 
 1. Decide whether the lookup quality gain warrants a larger paid sample with both providers and small and large models. Set allowable token and latency regressions before drawing a shipment conclusion.
 2. Confirm supported CLI versions and managed-machine policy. Claude enforces eight native turns and a $0.10 budget. Codex exposes one top-level exec turn and no documented internal model-request cap. Both share the call and time limits. Native tools and skill discovery are disabled, but administrator policy can still run outside Studio’s control. Claude reports the active inventory only after the first prompt. The Codex probe observed global instruction text even with user config ignored. Unexpected non-user servers, hooks and oversized config output can block startup. Use trusted installations.
