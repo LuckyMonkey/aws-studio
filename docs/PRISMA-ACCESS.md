@@ -13,7 +13,8 @@ passing the request runtime and a viewer lookup derived from that session. The p
 loads the viewer once, before the first bound field resolves: a request whose lookup
 fails never reaches a resolver, and a write's check inside the repository transaction
 reads no session (a second connection there can exhaust a small pool). When a session
-has no application user yet, the lookup returns a viewer that matches no row, and the
+has no application user yet, the lookup returns `null`: every rule then matches no row
+and every write is refused. Do not invent a placeholder key for that case. The
 resolver that provisions the user calls `context.access.identify(viewer)`; the field's
 result, its payload's fields and later writes are then judged as that user.
 Pass the runtime as a factory, `() => database.access.forRequest()`, rather than one
@@ -137,13 +138,14 @@ functions that write. Keep a frozen copy of any permission matrix the applicatio
 had before migrating in its tests: the generated role policy feeds both the client
 and the API, so comparing them with each other proves nothing.
 
-The runtime factory, `identify` and `authorizeGraphQLAccessWrite` are additions: an
+The runtime factory, `identify`, a `null` viewer and `authorizeGraphQLAccessWrite` are additions: an
 application created against an earlier framework keeps its behavior until it adopts
 them. If its context object already exposes `refresh()`, the plugin calls it after
 each authorized write, which repeats what such an application did itself. To adopt,
 replace a hand-written refreshing context with `createGraphQLAccessContext(() =>
 database.access.forRequest(), loadViewer)`, replace a viewer the application
-mutates in place after provisioning with `context.access.identify(viewer)`, and
+mutates in place after provisioning with `context.access.identify(viewer)`, return
+`null` from the lookup where it returned a placeholder key, and
 replace direct `runtime.authorize` calls for a mutation's further rows with
 `authorizeGraphQLAccessWrite`. Keep the API's authorization tests unchanged
 through each replacement.

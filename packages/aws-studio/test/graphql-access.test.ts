@@ -249,9 +249,10 @@ function teams() {
   }) });
   const schema = builder.toSchema();
   let snapshots = 0;
-  const context = (viewer = "a", fixed = false) => {
+  // `null`: a signed-in session that has no application user yet.
+  const context = (viewer: string | null = "a", fixed = false) => {
     const fresh = () => { snapshots += 1; return runtime.snapshot(); };
-    return { access: createGraphQLAccessContext(fixed ? fresh() : fresh, async () => { log.push("viewer"); return { id: viewer }; }) };
+    return { access: createGraphQLAccessContext(fixed ? fresh() : fresh, async () => { log.push("viewer"); return viewer === null ? null : { id: viewer }; }) };
   };
   return { schema, store, log, context, snapshots: () => snapshots };
 }
@@ -278,14 +279,33 @@ test("a resolver that provisions the session's user identifies it for the rest o
   const world = teams();
   const source = "query($identify: Boolean!) { provision(identify: $identify) { id } }";
   // The session matches no row until its user exists, so without identify the new row stays hidden.
-  const hidden = await graphql({ schema: world.schema, source, variableValues: { identify: false }, contextValue: world.context("nobody") });
+  const hidden = await graphql({ schema: world.schema, source, variableValues: { identify: false }, contextValue: world.context(null) });
   assert.deepEqual(JSON.parse(JSON.stringify(hidden.data)), { provision: null });
-  const shown = await graphql({ schema: world.schema, source, variableValues: { identify: true }, contextValue: world.context("nobody") });
+  const shown = await graphql({ schema: world.schema, source, variableValues: { identify: true }, contextValue: world.context(null) });
   assert.equal(shown.errors, undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(shown.data)), { provision: { id: "b" } });
   // The identity is the resolver's to set for its own request only.
-  const other = world.context("nobody");
-  assert.deepEqual(await other.access.viewer(), { id: "nobody" });
+  const other = world.context(null);
+  assert.deepEqual(await other.access.viewer(), {});
+});
+
+test("a session with no application user matches no row: it reads nothing and every write is refused", async () => {
+  const world = teams();
+  const contextValue = world.context(null);
+  const read = await graphql({ schema: world.schema, source: "{ notes { id } }", contextValue });
+  assert.equal(read.errors, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.data)), { notes: [] });
+  // A stored row with no user key is not theirs either: an absent viewer key never equals an absent field.
+  const viewer = await contextValue.access.viewer();
+  assert.equal(Object.isFrozen(viewer), true);
+  assert.equal(await contextValue.access.runtime.visible("User", { id: null }, viewer), false);
+  for (const source of ['mutation { renameAndLeave(id: "N1", title: "Renamed") { id } }', 'mutation { copy(id: "N3", team: "T") { id } }']) {
+    const result = await graphql({ schema: world.schema, source, contextValue: world.context(null) });
+    assert.ok(result.errors?.length, source);
+  }
+  assert.equal(world.store.Note.length, 2);
+  assert.equal(world.store.Note[0]!.title, "One");
+  assert.equal(world.store.Membership.length, 1);
 });
 
 test("a runtime factory gives the payload of a committed write fresh access facts", async () => {

@@ -77,20 +77,24 @@ export interface GraphQLAccessContext {
  * Use a request snapshot and a viewer lookup derived from the verified session.
  * The viewer is loaded once, before the first bound field resolves, so an
  * unauthenticated request never reaches a resolver and a write's check never
- * reads the session inside the write's transaction. A session without an
- * application user yet loads a viewer that matches no row; the resolver that
- * creates the user calls `identify`. Pass a factory such as
+ * reads the session inside the write's transaction. For a signed-in session
+ * that has no application user yet, `loadViewer` returns `null`: the request's
+ * viewer is then empty, every rule matches no row and every write is refused,
+ * until the resolver that creates the user calls `identify`. Pass a factory such as
  * `() => database.access.forRequest()` instead of a snapshot so a mutation's
  * payload is judged against the facts its write changed (a membership it
  * created or removed), not the ones the request read before it.
  */
+/** The viewer of a session with no application user: no key, so the runtime matches it to no row. */
+const NO_APPLICATION_USER: AccessViewer = Object.freeze({});
+
 export function createGraphQLAccessContext(
   runtime: AccessRuntime | (() => AccessRuntime),
-  loadViewer: () => Promise<AccessViewer>,
+  loadViewer: () => Promise<AccessViewer | null>,
 ): GraphQLAccessContext {
   let viewer: Promise<AccessViewer> | undefined;
-  const load = () => viewer ??= Promise.resolve().then(loadViewer);
-  const identify = (next: AccessViewer) => { viewer = Promise.resolve({ ...next }); };
+  const load = () => viewer ??= Promise.resolve().then(loadViewer).then((loaded) => loaded ?? NO_APPLICATION_USER);
+  const identify = (next: AccessViewer) => { viewer = Promise.resolve(Object.freeze({ ...next })); };
   if (typeof runtime !== "function") return { runtime, viewer: load, identify };
   let current = runtime();
   return {
