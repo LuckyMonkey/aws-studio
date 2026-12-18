@@ -1,4 +1,5 @@
 import { createSnapshotFixture } from "./support/source-fixture";
+import { withUiWaits } from "./support/ui-harness";
 import assert from "./support/assert";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
@@ -35,7 +36,7 @@ before(async () => {
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   require.extensions[".css"] = () => {};
-  ui = require("@testing-library/react"); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
+  ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
   studio = await import("../src/studio"); observations = await import("../src/deploy/observations"); dialogs = await import("../src/views/DraftControls");
   snapshotFixture = createSnapshotFixture(); builder = new SnapshotBuilder(snapshotFixture.root);

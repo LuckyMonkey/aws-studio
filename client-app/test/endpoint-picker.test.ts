@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -15,7 +16,7 @@ before(async () => {
   const { JSDOM } = require("jsdom");
   dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
   for (const name of ["window", "document", "navigator", "HTMLElement", "Node", "MutationObserver", "getComputedStyle"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   Picker = (await import("../src/views/InterfaceEndpointPicker")).InterfaceEndpointPicker;
 });
 afterEach(() => ui.cleanup());

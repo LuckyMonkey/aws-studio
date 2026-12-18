@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { before, after, afterEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { createElement as h } from "react";
@@ -32,7 +33,7 @@ before(async () => {
     const value = await answer(url, init?.signal);
     return new Response(JSON.stringify(value));
   } });
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   query = require("@tanstack/react-query");
   adapter = await import("../src/deploy/stack-inspection");
   detail = await import("../src/views/deploy/Detail");

@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, mock, test } from "node:test";
 import type { CognitoOperationReview } from "../shared/identity-operations";
@@ -10,7 +11,7 @@ before(async () => {
   const { JSDOM } = require("jsdom"); dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
   for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLDialogElement", "Element", "Node", "MutationObserver"] as const) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; }; dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  ui = require("@testing-library/react"); view = await import("../src/views/CognitoManagement");
+  ui = withUiWaits(require("@testing-library/react")); view = await import("../src/views/CognitoManagement");
 });
 afterEach(() => { ui.cleanup(); mock.restoreAll(); }); after(() => dom.window.close());
 test("production exact operation has two independent gates and lost response never implies success or retries", async () => {

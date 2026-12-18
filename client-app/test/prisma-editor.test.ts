@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, test } from "node:test";
 import { createElement as h, createRef } from "react";
@@ -23,7 +24,7 @@ before(async () => {
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: dom.window.cancelAnimationFrame.bind(dom.window) });
   dom.window.Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect();
-  ui = require("@testing-library/react");
+  ui = withUiWaits(require("@testing-library/react"));
   component = await import("../src/views/PrismaEditor");
 });
 afterEach(() => ui.cleanup());

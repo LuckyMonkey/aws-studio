@@ -1,4 +1,5 @@
 import assert from "./support/assert";
+import { withUiWaits } from "./support/ui-harness";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { createElement as h } from "react";
@@ -60,7 +61,7 @@ before(async () => {
     if (!answer) throw new Error(`Unexpected read ${url.pathname}`);
     return new Response(JSON.stringify(answer));
   } });
-  ui = require("@testing-library/react"); query = require("@tanstack/react-query"); router = require("@tanstack/react-router");
+  ui = withUiWaits(require("@testing-library/react")); query = require("@tanstack/react-query"); router = require("@tanstack/react-router");
   studio = await import("../src/studio"); activity = await import("../src/views/GlobalActivity");
   // Module compilation is test setup, not evidence that a panel mounted or read data.
   // Keep the lazy mount/visibility assertions below independent of a cold tsx cache.
