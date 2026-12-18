@@ -26,6 +26,7 @@ import type { ContractProofReceipts, ProofStage } from "aws-studio/contract-chai
 import { PROOF_PREDECESSORS, PROOF_STAGES } from "aws-studio/contract-chain/contract-proof";
 import { readProofReceipts } from "aws-studio/contract-chain/proof-core";
 import { clearContractDecisionReport, contractDecisionReportPath, contractDecisionReportPrompt, readContractDecisionReport } from "./contract-decision-report";
+import { applicationFileRefusal, assertClientLayoutUnchanged, baselineClientLayout, contractStageMayWrite, isApplicationClientFile } from "./contract-ownership";
 
 export interface AgentValidationOptions {
   readonly validationBaseline: SourceManifest;
@@ -57,7 +58,7 @@ export interface AgentServiceOptions {
 
 function contractPrompt(context: ContractCodingContext, stage: ContractStage, decisions: readonly ContractDecision[]): string {
   const policy = CONTRACT_STAGE_POLICIES[stage];
-  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Expected outputs: ${policy.artifacts.join(", ")}. Preserve other stages and generated outputs; the host runs deterministic Codegen. Do not edit graphql-chain.review.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
+  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Never change application code: no component, route or hook under client-app/src, and, when codegen.ts declares the operations layout, no file under client-app/src/api other than operations.ts modules, their tests, the GraphQL transport and generated output. The host refuses a candidate that does; list each consumer the contract change breaks, with its file and the reason, for the developer to decide. Expected outputs: ${policy.artifacts.join(", ")}. Preserve other stages and generated outputs; the host runs deterministic Codegen. Do not edit graphql-chain.review.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
 }
 
 function activation(proposal: AgentProposal, ownsStudioSource = false): CodingProposal["activation"] {
@@ -478,17 +479,25 @@ export class AgentTaskService {
         const manifest = readSourceManifest(workspace.workingDirectory);
         if (JSON.stringify(manifest.files["graphql-chain.review.json"]) !== JSON.stringify(workspace.baseline.files["graphql-chain.review.json"])) throw new AgentRuntimeError(422, "Agents cannot update contract review records. Keep candidate verification separate from explicit saved-source review acceptance.");
         const entry = this.contractEntries.get(id) ?? workspace.baseline;
-        const roots = [...CONTRACT_STAGE_POLICIES[contract.stage].sourceRoots];
+        // Ownership comes from the saved checkout, never from the candidate: a
+        // task that rewrote codegen.ts must not widen what it may write.
+        const layout = baselineClientLayout(workspace);
+        assertClientLayoutUnchanged(workspace, manifest, layout);
         // A retry may undo rejected accidental files only by restoring the
         // exact original entry (including absent -> absent). Passed predecessor
         // identity is checked above; retained ownership is still checked below.
-        for (const name of new Set([...Object.keys(entry.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(entry.files[name]) && JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !roots.some(root => root.endsWith("/") ? name.startsWith(root) : name === root)) throw new AgentRuntimeError(422, `The ${contract.stage} stage changed ${name} outside its declared source scope. Revisit the responsible stage before continuing.`);
+        for (const name of new Set([...Object.keys(entry.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(entry.files[name]) && JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !contractStageMayWrite(contract.stage, name, layout)) {
+          if (isApplicationClientFile(name, layout)) throw applicationFileRefusal(name);
+          throw new AgentRuntimeError(422, `The ${contract.stage} stage changed ${name} outside its declared source scope. Revisit the responsible stage before continuing.`);
+        }
         // A rejected edit must not become admissible merely because resume made
         // its bytes the next turn's starting point. Previous checkpoints have
         // already passed source ownership checks, including historical ones.
         const ownedStages = new Set<ContractStage>([contract.stage, ...contract.checkpoints.map(item => item.stage)]);
-        const ownedRoots = [...ownedStages].flatMap(stage => [...CONTRACT_STAGE_POLICIES[stage].sourceRoots]);
-        for (const name of new Set([...Object.keys(workspace.baseline.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && !ownedRoots.some(root => root.endsWith("/") ? name.startsWith(root) : name === root)) throw new AgentRuntimeError(422, `Retained candidate file ${name} has no reconciled contract stage ownership. Restore it or revisit its responsible stage before continuing.`);
+        for (const name of new Set([...Object.keys(workspace.baseline.files), ...Object.keys(manifest.files)])) if (JSON.stringify(manifest.files[name]) !== JSON.stringify(workspace.baseline.files[name]) && ![...ownedStages].some(stage => contractStageMayWrite(stage, name, layout))) {
+          if (isApplicationClientFile(name, layout)) throw applicationFileRefusal(name);
+          throw new AgentRuntimeError(422, `Retained candidate file ${name} has no reconciled contract stage ownership. Restore it or revisit its responsible stage before continuing.`);
+        }
         let result: ContractValidationResult;
         try { result = await this.options.validateContract!({ workspace, stage: contract.stage, decisions: contract.decisions, signal, onExecution: execution => this.recordExecution(id, execution), onOutput: output => this.emit(id, "validation", { output: output.slice(0, 16000) }) }); }
         catch (error) {

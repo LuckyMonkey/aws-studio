@@ -1047,6 +1047,75 @@ test("Resume explains the durable host scope failure after restart and can remov
   assert.equal(readSourceManifest(f.root).digest, before); assert.equal(f.imports(), 0);
 });
 
+test("a contract task never changes application code under client-app/src, in either client layout", async t => {
+  const operationsLayout = 'export default { documents: ["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"] };\n';
+  for (const [name, layout, file, allowed] of [
+    ["component, original layout", null, "client-app/src/components/ProjectList.tsx", false],
+    ["route, original layout", null, "client-app/src/routes/projects.tsx", false],
+    ["hook beside operations, operations layout", operationsLayout, "client-app/src/api/projects/hooks.ts", false],
+    ["new application module, operations layout", operationsLayout, "client-app/src/api/billing/rest.ts", false],
+    ["operations module, operations layout", operationsLayout, client, true],
+    ["operations test, operations layout", operationsLayout, "client-app/src/api/projects/operations.test.ts", true],
+  ] as const) await t.test(name, async child => {
+    const f = fixture(child, { runProvider: async input => {
+      if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+      put(input.cwd, file, "export const changedByAgent = true;\n");
+      return { status: "completed" };
+    } });
+    put(f.root, "client-app/src/components/ProjectList.tsx", "export const list = 'developer';\n");
+    put(f.root, "client-app/src/routes/projects.tsx", "export const route = 'developer';\n");
+    put(f.root, "client-app/src/api/projects/hooks.ts", "export const hook = 'developer';\n");
+    if (layout) put(f.root, "codegen.ts", layout);
+    const before = readSourceManifest(f.root).digest, task = f.submit("client");
+    const result = await settled(f.service, task.id);
+    if (allowed) assert.equal(result.status, "awaiting_review", result.summary);
+    else {
+      assert.equal(result.status, "failed");
+      assert.match(result.summary!, /application code/);
+      assert.ok(result.summary!.includes(file), result.summary);
+      assert.deepEqual(f.validations, [], "ownership is refused before any validator runs");
+    }
+    assert.equal(readSourceManifest(f.root).digest, before);
+  });
+});
+
+// Only the Codegen stage owns codegen.ts and it runs no model turn, so stage
+// scope already blocks this edit; the layout refusal names the real hazard
+// and keeps ownership bound to the saved checkout if scopes ever change.
+test("a contract task cannot switch the client layout to widen what it may write", async t => {
+  const f = fixture(t, { runProvider: async input => {
+    if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+    put(input.cwd, "codegen.ts", 'export default { documents: ["client-app/src/api/**/*.ts", "!client-app/src/api/generated/**"] };\n');
+    return { status: "completed" };
+  } });
+  put(f.root, "codegen.ts", 'export default { documents: ["client-app/src/api/**/operations.ts", "!client-app/src/api/generated/**"] };\n');
+  const before = readSourceManifest(f.root).digest, task = f.submit("client"), result = await settled(f.service, task.id);
+  assert.equal(result.status, "failed");
+  assert.match(result.summary!, /client layout from operations to directory/);
+  assert.deepEqual(f.validations, []);
+  assert.equal(readSourceManifest(f.root).digest, before);
+});
+
+test("Resume cannot legitimize an application file written in a rejected turn", async t => {
+  const component = "client-app/src/components/ProjectList.tsx";
+  let turns = 0;
+  const f = fixture(t, { runProvider: async input => {
+    if (input.scratchDir) writeFileSync(contractDecisionReportPath(input.scratchDir), '{"status":"resolved"}');
+    if (++turns === 1) put(input.cwd, component, "export const list = 'agent';\n");
+    return { status: "completed" };
+  } });
+  put(f.root, component, "export const list = 'developer';\n");
+  const before = readSourceManifest(f.root).digest, task = f.submit("client");
+  const rejected = await settled(f.service, task.id);
+  assert.equal(rejected.status, "failed"); assert.match(rejected.summary!, /application code/);
+  f.service.resume(task.id);
+  const resumed = await settled(f.service, task.id);
+  assert.equal(resumed.status, "failed", resumed.summary);
+  assert.match(resumed.summary!, /application code/);
+  assert.ok(resumed.summary!.includes(component), resumed.summary);
+  assert.deepEqual(f.validations, []); assert.equal(readSourceManifest(f.root).digest, before);
+});
+
 test("Resume cannot legitimize an unchanged out-of-scope cache from a rejected turn", async t => {
   const cache = "output/contract-stage-validation/jiti/generated.mjs";
   let turns = 0;
