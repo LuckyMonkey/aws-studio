@@ -127,7 +127,7 @@ export function ContractTaskProgress({ task, onOpen, decisions, onDecisionsChang
  * Saved-source recommendations need current evidence. Retained task progress
  * remains visible while saved-source checks run.
  */
-export function GraphQLContractWorkflow({ stage: requestedStage, task, checking, onStart, onRegenerate, codegenLabel = "Regenerate GraphQL", onOpen, taskCurrent = true, sourceCurrent = true }: {
+export function GraphQLContractWorkflow({ stage: requestedStage, task, checking, onStart, onRegenerate, codegenLabel = "Regenerate GraphQL", onOpen, taskCurrent = true, sourceCurrent = true, baseline = false }: {
   readonly stage: ContractStage | null;
   readonly task?: CodingTask;
   readonly checking: boolean;
@@ -137,6 +137,8 @@ export function GraphQLContractWorkflow({ stage: requestedStage, task, checking,
   readonly onOpen: (task: CodingTask) => void;
   readonly taskCurrent?: boolean;
   readonly sourceCurrent?: boolean;
+  /** Every check passes and only the first recorded review is missing. No task can supply it. */
+  readonly baseline?: boolean;
 }) {
   const stage = sourceCurrent ? requestedStage : null;
   if (!stage && !task) return null;
@@ -146,11 +148,12 @@ export function GraphQLContractWorkflow({ stage: requestedStage, task, checking,
   const start = () => { if (regenerate) regenerate(); else if (stage) onStart(stage); };
   return <DocumentCard aria-label="Contract update">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="grid gap-1"><p className={statusSubjectClasses}>Saved source</p><h2 className={documentTitleClasses}>{!sourceCurrent ? "Contract run" : stage ? `Next: ${contractStageNames[stage]}` : "Contract chain verified"}</h2></div>
-      {stage && !task ? <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft next task"}<ArrowRight size={14} aria-hidden /></Button> : null}
+      <div className="grid gap-1"><p className={statusSubjectClasses}>Saved source</p><h2 className={documentTitleClasses}>{!sourceCurrent ? "Contract run" : baseline ? "Next: Record reviewed baseline" : stage ? `Next: ${contractStageNames[stage]}` : "Contract chain verified"}</h2></div>
+      {stage && !task && !baseline ? <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft next task"}<ArrowRight size={14} aria-hidden /></Button> : null}
     </div>
+    {baseline && sourceCurrent ? <p className={documentSupportClasses}>Choose Record reviewed baseline at the top of the chain. Review the proposed changes before saving your approval.</p> : null}
     {task ? superseded ? <div><Button type="button" onClick={() => onOpen(task)}>View applied task</Button></div> : <ContractTaskProgress task={task} current={taskCurrent} onOpen={() => onOpen(task)} /> : null}
-    {stage && task && ["completed", "rejected"].includes(task.status) ? <div><Button type="button" disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft another task"}</Button></div> : null}
-    {stage && restartFromSource ? <div><Button type="button" disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft task from current source"}</Button></div> : null}
+    {stage && !baseline && task && ["completed", "rejected"].includes(task.status) ? <div><Button type="button" disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft another task"}</Button></div> : null}
+    {stage && !baseline && restartFromSource ? <div><Button type="button" disabled={checking} onClick={start}>{regenerate ? codegenLabel : "Draft task from current source"}</Button></div> : null}
   </DocumentCard>;
 }

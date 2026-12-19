@@ -1,4 +1,31 @@
-import type { ContractStage } from "../shared/contract-propagation";
+import type { GraphQLChain } from "aws-studio/contract-chain/graphql-chain";
+import type { ReviewDecisions } from "aws-studio/contract-chain/contract-proof";
+import { buildContractCodingContext, contractDecisions, nextContractStage, readContractCodingContext, type ContractCodingContext, type ContractStage } from "../shared/contract-propagation";
+
+/** Include downstream choices up front so Codegen and client validation can continue in the same workspace. */
+export function prepareContractRun(chain: GraphQLChain): ContractCodingContext {
+  const stage = nextContractStage(chain);
+  if (!stage || chain.inspection?.status !== "ready" || chain.fingerprints !== "ready" || chain.record === "invalid") {
+    throw new Error("Check the saved contract again before preparing propagation.");
+  }
+  const context = buildContractCodingContext(chain, stage);
+  const decisions = contractDecisions("client", context.affected, context.decisions);
+  if (decisions.length > 256) throw new Error("This change needs more than 256 contract decisions. Split it into smaller reviewed changes or review each stage manually.");
+  return readContractCodingContext({ ...context, decisions });
+}
+
+/** One developer-authored instruction per scope, bound to every listed target and decision kind. */
+export function withContractInstructions(context: ContractCodingContext, instructions: ReviewDecisions): ContractCodingContext | undefined {
+  const decisions = context.decisions.map(item => {
+    const note = item.kind === "selection" || item.kind === "cache" ? instructions.client : instructions.api;
+    const value = note?.statement.trim(), evidence = note?.evidence.trim();
+    return value && evidence ? { ...item, value, evidence, status: "established" as const } : item;
+  });
+  if (decisions.some(item => item.status !== "established")) return;
+  return { ...context, decisions };
+}
+
+export const propagationPrompt = "Propagate the saved contract through the remaining stages using my reviewed instructions. Follow the installed typed-contract-propagation playbook. Keep unrelated behavior unchanged. Report any affected components, routes or hooks for developer review. Leave generation, checks and approval to Studio.";
 
 /** Plain-language starting points for the shared Coding composer. */
 export const graphQLCodingDrafts: Readonly<Record<ContractStage | "full", { readonly label: string; readonly prompt: string }>> = {

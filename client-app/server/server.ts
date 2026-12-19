@@ -41,7 +41,7 @@ import { appNameRouter } from "./app-name-routes";
 import { readIdentityPolicyEdit } from "./identity-policy-source";
 import { IdentityPolicyService, identityPolicyRouter } from "./identity-policy";
 import { sendJson } from "./http";
-import { STUDIO_PROTOCOL_VERSION, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
+import { STUDIO_PROTOCOL_VERSION, STUDIO_REQUEST_BYTES, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
 import { DatabaseWorkbenchService } from "./database-workbench";
 import { DatabaseHistoryService } from "./database-history";
@@ -400,7 +400,7 @@ async function configureServer(
   app.get("/_studio/runtime-ready", (_request, response) => response.json({ pid: process.pid, activation: process.env.FRAMEWORK_STUDIO_ACTIVATION_NONCE ?? null }));
 
   const api = express.Router();
-  api.use(express.json({ limit: "640kb" }));
+  api.use(express.json({ limit: STUDIO_REQUEST_BYTES }));
   api.use(apiGuard(token));
   api.use((request, response, next) => {
     if (request.method !== "GET" && request.get("x-studio-protocol") !== STUDIO_PROTOCOL_VERSION) {

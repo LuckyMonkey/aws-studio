@@ -133,6 +133,41 @@ test("a copied coordination database cannot impersonate a rename even after the 
   } finally { first.dispose(); second.dispose(); }
 });
 
+/** POSIX assigns device numbers at mount, so a restart can renumber a volume. */
+function remounted(file: string): void {
+  const db = new DatabaseSync(file);
+  try {
+    const [platform, device, inode] = String(db.prepare("SELECT checkout_identity FROM coordination WHERE singleton=1").get()!.checkout_identity).split(":");
+    db.prepare("UPDATE coordination SET checkout_identity=? WHERE singleton=1").run(`${platform}:${BigInt(device!) + 4n}:${inode}`);
+  } finally { db.close(); }
+}
+
+test("an idle checkout renamed across a restart survives its volume's new device number", { skip: process.platform === "win32" && "Windows volume serial numbers survive restarts." }, () => {
+  const f = fixture();
+  try {
+    withSourceWriteSync(f.root, () => undefined);
+    const epoch = sourcePublicationEpoch(f.root);
+    remounted(f.file);
+    renamed(f, root => {
+      assert.deepEqual(sourceCoordinationState(root), { status: "ready", epoch });
+      assert.equal(publishSourceSnapshot(root, epoch, () => "published after restart"), "published after restart");
+    });
+  } finally { f.dispose(); }
+});
+
+test("a changed device number does not let a copied coordination database impersonate a rename", () => {
+  const first = fixture(), second = fixture();
+  try {
+    publishSourceSnapshot(first.root, "initial", () => undefined);
+    remounted(first.file);
+    mkdirSync(path.dirname(second.file), { recursive: true });
+    copyFileSync(first.file, second.file);
+    renamed(first, () => {
+      assert.throws(() => sourcePublicationEpoch(second.root), /another checkout/);
+    });
+  } finally { first.dispose(); second.dispose(); }
+});
+
 test("a stopped reader releases without changing the source epoch and observers see the release", () => {
   const f = fixture(), observer = new SourceGateObserver(f.root);
   try {

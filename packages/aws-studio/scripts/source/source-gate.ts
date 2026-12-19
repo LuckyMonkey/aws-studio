@@ -87,6 +87,15 @@ function directoryIdentity(directory: string): string {
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.ino === 0n) throw new SourceGateError("Source checkout identity could not be verified.");
   return `${process.platform}:${stat.dev}:${stat.ino}`;
 }
+/** POSIX device numbers last only while a volume stays mounted: a restart can
+ * renumber the same directory. Compare a recorded identity by its inode there.
+ * Windows reports a persistent volume serial number, so it must still match. */
+function matchesRecordedIdentity(recorded: unknown, identity: string): boolean {
+  if (recorded === identity) return true;
+  if (process.platform === "win32" || typeof recorded !== "string") return false;
+  const durable = (value: string) => /^([a-z0-9]+):\d+:(\d+)$/.exec(value)?.slice(1).join(":");
+  return durable(recorded) !== undefined && durable(recorded) === durable(identity);
+}
 /** A path is a location, not the identity of a renamed checkout. Upgrade older
  * idle records only when their original location no longer exists. New records
  * also pin the directory identity, so a copied database cannot claim a rename. */
@@ -99,7 +108,7 @@ function bindCheckout(db: DatabaseSync, root: string): void {
     const identity = directoryIdentity(root);
     if (current.root !== root) {
       const refuse = () => { throw new SourceGateError("Source coordination belongs to another checkout or needs inspection. A renamed checkout can be adopted only while source is idle and no recovery is pending."); };
-      if (typeof current.root !== "string" || current.checkout_identity != null && current.checkout_identity !== identity) refuse();
+      if (typeof current.root !== "string" || current.checkout_identity != null && !matchesRecordedIdentity(current.checkout_identity, identity)) refuse();
       try {
         if (directoryIdentity(String(current.root)) !== identity) refuse();
       } catch (error) {

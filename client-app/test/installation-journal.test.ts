@@ -1,7 +1,7 @@
 import assert from "./support/assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -115,7 +115,7 @@ test("a failed dependency activation restores an earlier activated tree and the 
   withSourceWriteSync(root, () => {
     const installation = plan(root, candidate);
     const id = journal.begin("Upgrade framework", [change(root)], undefined, undefined, installation);
-    const staged = path.join(root, ".cache/framework-studio/transactions", `installation-${installation.id}`, "new-1");
+    const staged = path.join(root, ".cache/framework-studio/transactions", `installation-${installation.id}`, "new-1/node_modules");
     writeFileSync(path.join(staged, "unexpected"), "staged content changed");
     assert.throws(() => activateInstallation(root, installation), /packages\/demo\/node_modules changed/);
     assert.equal(contents(root, artifact), "after", "the first dependency root was activated");
@@ -128,6 +128,44 @@ test("a failed dependency activation restores an earlier activated tree and the 
     journal.finish(id, "restored");
   });
   assert.deepEqual(journal.pending(), []);
+}));
+
+/** Project files an editor finds when, like VS Code and its language servers, it skips node_modules. */
+function visibleToEditors(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.name === "node_modules" ? []
+    : entry.isDirectory() ? visibleToEditors(path.join(directory, entry.name)) : [entry.name]);
+}
+
+test("staged and displaced dependencies stay inside node_modules, where editor tools do not open them as projects", () => fixture((root, candidate) => {
+  for (const checkout of [root, candidate]) writeFileSync(path.join(checkout, "node_modules/native-test/cdk.json"), "{}");
+  const journal = new SourceJournal(root);
+  withSourceWriteSync(root, () => {
+    const installation = stageInstallation(root, candidate, {});
+    const folder = path.join(root, ".cache/framework-studio/transactions", `installation-${installation.id}`);
+    assert.deepEqual(visibleToEditors(folder), [], "staged packages");
+    const id = journal.begin("Upgrade framework", [change(root)], undefined, undefined, installation);
+    writeFileSync(path.join(root, framework), "after");
+    activateInstallation(root, installation);
+    assert.deepEqual(visibleToEditors(folder), [], "displaced packages");
+    journal.finish(id, "complete");
+    assert.equal(existsSync(folder), false, "completion removes the private folder");
+  });
+}));
+
+test("an installation staged by an earlier Studio still activates and restores", () => fixture((root, candidate) => {
+  withSourceWriteSync(root, () => {
+    const { nested: _layout, ...earlier } = stageInstallation(root, candidate, {});
+    const folder = path.join(root, ".cache/framework-studio/transactions", `installation-${earlier.id}`);
+    for (const index of earlier.trees.keys()) {
+      renameSync(path.join(folder, `new-${index}`, "node_modules"), path.join(folder, "moving"));
+      rmdirSync(path.join(folder, `new-${index}`));
+      renameSync(path.join(folder, "moving"), path.join(folder, `new-${index}`));
+    }
+    activateInstallation(root, earlier);
+    assert.equal(contents(root, artifact), "after");
+    assert.equal(restoreInstallation(root, earlier), true);
+    assert.equal(contents(root, artifact), "before");
+  });
 }));
 
 function interrupt(root: string, candidate: string, activate: boolean): string {

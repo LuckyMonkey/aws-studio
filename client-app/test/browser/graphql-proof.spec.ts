@@ -29,6 +29,37 @@ for (const width of [1440, 390]) {
   });
 }
 
+test("first review keeps keyboard focus across a source poll and never submits an empty decision", async ({ page, studio }) => {
+  const chain = withChainLink(graphqlChainFixture(), {
+    id: "prisma-pothos", kind: "reviewed", state: { status: "no-review" }, models: { Project: { status: "no-review" } },
+    actions: [{ kind: "acknowledge", scope: { kind: "baseline" } }],
+  });
+  let release!: () => void, hold = false;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", "/api/graphql/chain", async route => {
+    if (hold) await waiting;
+    await route.fulfill({ json: chain });
+  });
+  await studio.goto("/graphql/client");
+  const start = page.getByRole("button", { name: "Record reviewed baseline" });
+  await start.focus(); await start.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Review contract decisions" });
+  const field = dialog.getByRole("textbox", { name: "Accepted API behavior" });
+  await field.focus();
+  hold = true;
+  try {
+    await expect(dialog.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    await expect(field).toBeFocused();
+    await page.keyboard.type("Test draft");
+  } finally { release(); }
+  await expect(dialog.getByRole("button", { name: "Review evidence" })).toBeDisabled();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Test draft");
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  expect(studio.requests.some(request => request.path.endsWith("/review") || request.path.endsWith("/accept"))).toBe(false);
+});
+
 test("retained applied tasks withdraw saved-source confidence during a pending recheck", async ({ page, studio }) => {
   const before = contractTaskFixture("client"), task = { ...before, status: "completed" as const, sourceOutcome: "applied" as const, contract: { ...before.contract!, status: "applied-awaiting-check" as const } };
   let release!: () => void, hold = false;

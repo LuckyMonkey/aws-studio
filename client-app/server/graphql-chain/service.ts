@@ -3,7 +3,8 @@ import { sandboxedChainEvaluation } from "./sandbox";
 import { projectRuntime, projectRuntimeEnvironment } from "../project-runtime";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ChainNode, Diagnostic, GraphQLChain } from "aws-studio/contract-chain/graphql-chain";
 import { isGraphQLChainResponse } from "aws-studio/contract-chain/graphql-chain-response";
 import { EditError } from "aws-studio/source/io";
@@ -120,7 +121,11 @@ export class GraphQLChainService {
       const file = fileURLToPath(new URL("./inspection-host.ts", import.meta.url));
       const child = this.dependencies.createHost?.() ?? (() => {
         const runtime = projectRuntime(this.root);
-        return fork(file, [this.root], { cwd: this.root, execPath: runtime.node, execArgv: ["--import", "tsx"],
+        // The inspector and the pinned agent hash the actual esbuild worker and reporter.
+        // Their bundles include paths relative to cwd. Inherit the same Studio cwd used
+        // by pinAgentRuntime, while passing the project and its Node runtime explicitly.
+        const loader = createRequire(file).resolve("tsx");
+        return fork(file, [this.root], { execPath: runtime.node, execArgv: ["--import", pathToFileURL(loader).href],
           env: projectRuntimeEnvironment(runtime), stdio: ["ignore", "ignore", "ignore", "ipc"] });
       })();
       this.child = child;

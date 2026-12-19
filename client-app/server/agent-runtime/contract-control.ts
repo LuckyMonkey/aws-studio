@@ -1,6 +1,26 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { fixedContractBytes, portableFileDigest, portableProofPolicy } from "aws-studio/contract-chain/portable-identity";
+import type { ProofPolicy } from "aws-studio/contract-chain/contract-proof";
+import type { Diagnostic } from "aws-studio/contract-chain/graphql-chain";
+import { fixedContractBytes, portableFileDigest, portableProofPolicy, projectVerifierRoot } from "aws-studio/contract-chain/portable-identity";
+
+/** Compare the actual verifier bytes before contract work. Never import the app's checker
+ * or substitute its digest for the one Studio executes. Passive reads skip this work. */
+export function checkContractPolicy(root: string): ProofPolicy | Diagnostic {
+  try {
+    const studio = portableProofPolicy(), project = portableProofPolicy(projectVerifierRoot(root));
+    if (studio.id === project.id && studio.digest === project.digest) return studio;
+    return {
+      code: "CONTRACT_POLICY_MISMATCH",
+      message: "Studio and the project's installed aws-studio package use different contract checkers. This project cannot verify approvals from this Studio. Open the project with a Studio distribution built with its pinned framework archive, then choose Check again.",
+    };
+  } catch {
+    return {
+      code: "CONTRACT_POLICY_UNAVAILABLE",
+      message: "Studio could not read both contract checkers. Verify the project's locked installation and open it with a Studio distribution matching its pinned framework, then choose Check again.",
+    };
+  }
+}
 
 /**
  * What Studio runs around the framework's contract verifier when it proposes or reviews proof:

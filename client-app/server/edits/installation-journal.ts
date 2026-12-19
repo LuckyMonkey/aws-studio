@@ -11,6 +11,9 @@ interface Mount { readonly file: string; readonly before: Identity | null; reado
 export interface InstallationJournal {
   readonly id: string;
   readonly trees: readonly Mount[];
+  /** Private trees keep the name node_modules. Editors skip that name; under any other, the CDK language
+   * server opened a package's template as a project and wrote into the reviewed tree. Absent in older records. */
+  readonly nested?: true;
   readonly archive?: { readonly file: string; readonly integrity: string; readonly staged: Identity };
 }
 
@@ -79,11 +82,12 @@ function dependencyPath(root: string, relative: string): string {
 function paths(root: string, plan: InstallationJournal) {
   const folder = path.join(root, ".cache/framework-studio/transactions", `installation-${plan.id}`);
   regularAncestors(root, path.join(folder, "archive"));
+  const tree = (name: string) => plan.nested ? path.join(folder, name, "node_modules") : path.join(folder, name);
   return {
     folder, archive: path.join(folder, "archive"),
-    mounts: plan.trees.map((tree, index) => ({
-      ...tree, live: dependencyPath(root, tree.file),
-      staged: path.join(folder, `new-${index}`), saved: path.join(folder, `previous-${index}`),
+    mounts: plan.trees.map((mount, index) => ({
+      ...mount, live: dependencyPath(root, mount.file),
+      staged: tree(`new-${index}`), saved: tree(`previous-${index}`),
     })),
   };
 }
@@ -102,7 +106,7 @@ export function validateInstallationJournal(plan: InstallationJournal): void {
   const validId = /^[a-f0-9-]{36}$/;
   const validIntegrity = /^sha512-[A-Za-z0-9+/]{86}==$/;
   const valid = (value: Identity | null, isArchive = false) => value === null || typeof value === "object" && typeof value.device === "string" && /^\d+$/.test(value.device) && typeof value.inode === "string" && /^\d+$/.test(value.inode) && (isArchive ? validIntegrity : /^[a-f0-9]{64}$/).test(value.digest);
-  if (!plan || typeof plan !== "object" || !validId.test(plan.id) || !Array.isArray(plan.trees) || plan.trees.length === 0
+  if (!plan || typeof plan !== "object" || !validId.test(plan.id) || plan.nested !== undefined && plan.nested !== true || !Array.isArray(plan.trees) || plan.trees.length === 0
       || new Set(plan.trees.map(tree => tree.file)).size !== plan.trees.length
       || plan.trees.some(tree => typeof tree.file !== "string" || !valid(tree.before) || !valid(tree.after) || !tree.before && !tree.after)
       || plan.archive && (typeof plan.archive.file !== "string" || !validIntegrity.test(plan.archive.integrity) || !plan.archive.staged || !valid(plan.archive.staged, true) || plan.archive.staged.digest !== plan.archive.integrity)) {
@@ -122,8 +126,9 @@ export function stageInstallation(root: string, candidate: string, review: Pick<
     const trees = [...new Set([...prior, ...next])].sort().map((file, index): Mount => {
       const live = dependencyPath(root, file), source = dependencyPath(candidate, file);
       const before = identity(live, "directory");
-      const staged = path.join(directory, `new-${index}`);
+      const staged = path.join(directory, `new-${index}`, "node_modules");
       if (next.has(file)) {
+        mkdirSync(path.dirname(staged), { mode: 0o700 });
         // npm's POSIX links are relative. Windows npm workspace junctions
         // point at an absolute directory and must be rebound to the final root.
         const junctions: { source: string; target: string }[] = [];
@@ -153,7 +158,7 @@ export function stageInstallation(root: string, candidate: string, review: Pick<
       if (archive.staged.digest !== archive.integrity) throw new EditError(409, "Staged framework archive does not match the approved digest.");
     }
     syncDirectory(directory);
-    return { id, trees, ...(archive ? { archive } : {}) };
+    return { id, trees, nested: true, ...(archive ? { archive } : {}) };
   } catch (error) {
     rmSync(directory, { recursive: true, force: true });
     throw error;
@@ -175,7 +180,10 @@ export function activateInstallation(root: string, plan: InstallationJournal): v
     if (!compare(identity(tree.live, "directory"), tree.before) || !compare(identity(tree.staged, "directory"), tree.after) || identity(tree.saved, "directory")) {
       throw new EditError(409, `${tree.file} changed during activation. Its current contents were preserved.`);
     }
-    if (tree.before) renameSync(tree.live, tree.saved);
+    if (tree.before) {
+      mkdirSync(path.dirname(tree.saved), { recursive: true, mode: 0o700 });
+      renameSync(tree.live, tree.saved);
+    }
     if (tree.after) {
       const parent = path.dirname(tree.live);
       regularAncestors(root, tree.live);
@@ -246,6 +254,10 @@ export function finishInstallation(root: string, plan: InstallationJournal, stat
     const expected = status === "complete" ? tree.before : tree.after;
     const actual = identity(file, "directory");
     if (actual && compare(actual, expected)) rmSync(file, { recursive: true });
+    if (plan.nested) for (const parent of [path.dirname(tree.staged), path.dirname(tree.saved)]) {
+      try { rmdirSync(parent); }
+      catch (error) { if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
+    }
   }
   if (plan.archive && compare(identity(locations.archive, "archive"), plan.archive.staged)) unlinkSync(locations.archive);
   try { rmdirSync(locations.folder); }

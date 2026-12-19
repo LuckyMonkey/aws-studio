@@ -2,7 +2,8 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { CodingTask, CodingTaskRequest } from "../../shared/agent-runtime";
 import { contractTaskFixture } from "../support/contract-propagation";
-import { graphqlChainFixture } from "../support/graphql-chain";
+import { graphqlChainFixture, withChainLink } from "../support/graphql-chain";
+import { readContractCodingContext } from "../../shared/contract-propagation";
 import { test, expect, assertAccessible, type StudioFixture } from "./support/test";
 
 function codingHost(studio: StudioFixture) {
@@ -123,6 +124,59 @@ test("Opening a running contract selects its task when Coding has not mounted an
 });
 
 for (const width of [1440, 390]) {
+  test(`guided propagation binds saved inputs, handles a stale draft and sends one sequential request at ${width}px`, async ({ page, studio }, info) => {
+    const submitted = codingHost(studio);
+    const diffs = Array.from({ length: 16 }, (_, index) => ({ surface: "prisma" as const, subject: "Project", path: `Project.field${index}`, change: "added" as const, before: null, after: "String?" }));
+    const api = { id: "prisma-pothos", kind: "reviewed", state: { status: "no-review", diffs }, models: { Project: { status: "no-review" } }, actions: [] } as const;
+    const chain = withChainLink(graphqlChainFixture(), api);
+    let revision = "a".repeat(64);
+    studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: { ...chain, revision, inspection: { status: "ready" }, fingerprints: "ready" } }));
+    await page.setViewportSize({ width, height: 900 });
+    await studio.goto("/graphql/schema");
+    const prepare = page.getByRole("button", { name: "Propagate with agent" });
+    await prepare.press("Enter");
+    const form = page.getByRole("region", { name: "New coding task" });
+    const start = form.getByRole("button", { name: "Start propagation" });
+    const behavior = form.getByRole("textbox", { name: "Intended API behavior" });
+    const fillDecisions = async () => {
+      await expect(behavior).toBeFocused();
+      await expect(behavior).toBeInViewport({ ratio: 0.95 });
+      await expect(form.getByText("Inspect saved changes · 16")).toBeAttached();
+      await expect(start).toBeDisabled();
+      await behavior.fill("Withhold the private field and preserve writes, permissions and validation.");
+      await form.getByLabel("Source or user evidence").first().fill("Reviewed owner-only repository.");
+      await form.getByLabel("Intended client behavior").fill("Preserve client selections and cache keys.");
+      await expect(start).toBeDisabled();
+      await form.getByLabel("Source or user evidence").last().fill("Reviewed existing operation tests.");
+      await expect(start).toBeEnabled();
+    };
+    await fillDecisions();
+    expect(contractWrites(studio)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await assertAccessible(page);
+    await info.attach(`propagation-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+    revision = "b".repeat(64);
+    await start.press("Enter");
+    await expect(page.getByText(/Saved source changed or its check expired/)).toBeVisible();
+    expect(submitted).toHaveLength(0);
+    await expect(behavior).toHaveValue(/Withhold/);
+    await page.getByRole("button", { name: "Check again", exact: true }).first().click();
+    await prepare.click();
+    await page.getByRole("button", { name: "Use suggested prompt" }).click();
+    await expect(page.getByText(/Saved source changed or its check expired/)).toHaveCount(0);
+    await fillDecisions();
+    await start.press("Enter");
+    await expect.poll(() => submitted.length).toBe(1);
+    expect(submitted[0]?.contractRun).toBe("sequential");
+    expect(submitted[0]).not.toHaveProperty("validation");
+    const context = readContractCodingContext(submitted[0]?.contract);
+    expect(context.sourceRevision).toBe(revision);
+    expect(context.stage).toBe("api");
+    expect(context.decisions).toHaveLength(16 * 7);
+    expect(context.decisions.every(item => item.status === "established")).toBe(true);
+    expect(contractWrites(studio).map(request => request.path)).toEqual(["/api/agent-tasks"]);
+  });
+
   for (const [section, label, subject] of [
     ["schema", "Draft Pothos task", /Pothos GraphQL API/],
     ["client", "Draft client task", /authored client operations/],

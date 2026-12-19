@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { request } from "node:http";
 import { AGENT_RUNTIME_VERSION } from "../../shared/agent-runtime";
+import { STUDIO_REQUEST_BYTES } from "../../shared/protocol";
 import { ipcAuthentication, privateEndpoint } from "../operations/ipc";
 import { AgentRuntimeError } from "./store";
 import type { ExecutionIdentity } from "../../shared/operations";
@@ -11,7 +12,7 @@ import type { ExecutionIdentity } from "../../shared/operations";
 export interface AgentHostInfo { readonly version: number; readonly root: string; readonly state: string; readonly pid: number; readonly identity: ExecutionIdentity; readonly releaseDigest?: string; readonly contractPolicyDigest?: string; readonly contractControlDigest?: string; readonly capabilities?: readonly string[] }
 
 /** Match Studio's bounded JSON envelope; structured handoffs have their own cap. */
-export function agentRequestLimit(route: string): number { return route === "/structured" ? 33 * 1024 * 1024 : 640 * 1024; }
+export function agentRequestLimit(route: string): number { return route === "/structured" ? 33 * 1024 * 1024 : STUDIO_REQUEST_BYTES; }
 
 /** Private per-checkout state is never a child of editable project source. */
 export function agentStateDirectory(root: string, override?: string): string {

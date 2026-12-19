@@ -31,6 +31,8 @@ export function watchFileStamp(info: BigIntStats): string {
     ...(info.isDirectory() ? [] : [String(info.size), String(info.nlink), String(info.ctimeNs), String(info.mtimeNs)])]);
 }
 
+const NOTIFICATION_BURST = 64;
+
 export class GraphQLChainWatchInputs {
   private stamps: Map<string, string>;
   private dependencyGeneration = 0;
@@ -77,6 +79,16 @@ export class GraphQLChainWatchInputs {
    * an observed write, a coarse directory event or a lost/overflowed filename. */
   notified(filename: string | undefined): boolean {
     return this.reconcile(filename, true);
+  }
+  /** Reconciling one name scans the whole inventory, so an npm install or a copied
+   * checkout would cost files times inventory and stall the checker for minutes.
+   * A burst takes one full snapshot, with the same authority as a lost filename. */
+  notifiedAll(filenames: readonly string[]): boolean {
+    const admitted = filenames.filter(isGraphQLChainWatchInput);
+    if (admitted.length > NOTIFICATION_BURST) return this.notified(undefined);
+    let changed = false;
+    for (const filename of admitted) changed = this.notified(filename) || changed;
+    return changed;
   }
   private dependenciesChanged(): void {
     this.dependencyGeneration++;

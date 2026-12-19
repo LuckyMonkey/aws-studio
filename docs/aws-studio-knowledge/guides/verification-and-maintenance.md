@@ -30,6 +30,15 @@ test file except the measured slow files in `scripts/test-tiers.mjs`, using all 
 one CPU core, in about two and a half minutes on an 11-core Mac. `npm run test:slow`
 runs the slow files and both end-to-end suites. Each slow entry names its cause.
 Fix that cause and delete the entry. Do not add a file to dodge a failure.
+
+Run `npm --workspace framework-studio run test:contract-propagation` to exercise
+the portable Prisma-to-client workflow. On a host with the native agent sandbox,
+set `AWS_STUDIO_TEST_NATIVE_PROPAGATION=1` for the same command to also exercise
+the guided request and automatic saved-source checks after acceptance. Both
+workflows use a fixture provider and review only a disposable project. They
+verify that the applied changes still require saved-source proof and that
+the independent CLI gate passes after validation and review.
+
 Use `npm run verify` for the full local build and suites. The platform
 uses the starter commit in `scripts/starters.json`. Before a clean install,
 set `AWS_STUDIO_STARTERS` to the local starter Git repository and run
