@@ -610,6 +610,9 @@ for (const width of [1440, 390, 320]) {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(matrix).toHaveCount(0);
+    // Collapsing keeps the enum header in view. Jump to its leading rules so
+    // CodeMirror renders the edited pill even after a tall, wrapped matrix.
+    await jumpTo(page, "ProjectRole");
     await expect(pill(page, "ProjectRole", "acceptChange: [OWNER, ADMIN, MANAGER, REVIEWER, CONTRIBUTOR]")).toBeVisible();
   });
 }
