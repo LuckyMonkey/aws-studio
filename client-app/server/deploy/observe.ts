@@ -1,3 +1,4 @@
+import { CLOUD_OBSERVATION_TTL } from "../../shared/agent-cloud";
 import type { ChildProcess } from "node:child_process";
 import type { AccountContext, AwsProblem, AwsProfileInfo, DiscoveryView, DriftView, StatusView, TeardownPlanView } from "../../shared/deploy";
 import { lineSplitter, start, stopTree, studioEnvironment, tethered, type Runner, type Tools } from "./process";
@@ -42,6 +43,7 @@ interface CachedObservation {
   readonly promise: Promise<Observation<unknown>>;
   /** Pending requests are shared regardless of their age or a forced refresh. */
   completedAt?: number;
+  value?: unknown;
 }
 
 export class AwsObserver {
@@ -64,7 +66,10 @@ export class AwsObserver {
       // Invalidation starts a new generation. An older completion belongs only
       // to its original callers, never to the replacement cache entry.
       if (this.cache.get(key) !== entry) return;
-      if (observation.ok) entry.completedAt = Date.now();
+      if (observation.ok) {
+        entry.completedAt = Date.now();
+        entry.value = observation.value;
+      }
       else this.cache.delete(key);
     }, () => {
       if (this.cache.get(key) === entry) this.cache.delete(key);
@@ -92,6 +97,14 @@ export class AwsObserver {
 
   status(profile: string, deployment: string, region: string | undefined, force = false): Promise<Observation<StatusView>> {
     return this.read(`status|${profile}|${region ?? ""}|${deployment}`, 4_000, force, ["status", "--deployment", deployment, "--profile", profile, ...(region ? ["--region", region] : []), "--json"], profile);
+  }
+
+  /** Inspect the existing observation only. Never start, refresh or wait for an AWS read.
+   * Five minutes covers the deployment observer's longest normal polling interval. */
+  cachedStatus(profile: string, deployment: string, region: string | undefined): StatusView | undefined {
+    const entry = this.cache.get(`${readAwsFiles(this.baseEnv).revision}|status|${profile}|${region ?? ""}|${deployment}`);
+    if (entry?.completedAt === undefined || Date.now() - entry.completedAt >= CLOUD_OBSERVATION_TTL) return undefined;
+    return entry.value as StatusView;
   }
 
   /** What deleting a deployment would remove and leave behind. Reads only. */

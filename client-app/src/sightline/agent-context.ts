@@ -1,5 +1,8 @@
 import {
+  CONVERSATION_APPLICATION_LIMIT,
   CONVERSATION_CONTEXT_LIMIT,
+  CONVERSATION_WORKLOAD_LIMIT,
+  conversationEnvelopes,
   type ConversationContext,
   type ConversationExecution,
   type ConversationObservation,
@@ -31,11 +34,23 @@ const executionFields = [
   "error",
   "errorLevelOutput",
 ] as const;
+/** What the project says about itself: its name, README summary and authored Studio descriptions. */
+export interface ConversationProject {
+  readonly name?: string;
+  readonly summary?: string;
+  readonly descriptions?: Readonly<Record<string, string>>;
+}
+/** A description's first sentence, which is enough to say what a workload is for. */
+export function firstSentence(value: string): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return /^.*?[.!?](?=\s|$)/.exec(flat)?.[0] ?? flat;
+}
 /** Reuse the privacy-reviewed Sightline projection; never expand into private input/query caches. */
 export function buildConversationContext(
   sightline: Sightline,
   trace?: DevelopmentTrace,
   model?: ModeModel,
+  project?: ConversationProject,
 ): ConversationContext {
   const focus = sightline.focus,
     declared = record(focus?.declared),
@@ -147,13 +162,35 @@ export function buildConversationContext(
         )))
   )
     trace = undefined;
-  const workloads =
+  const workloads: {
+    id: string;
+    name: string;
+    kind: string;
+    role?: string;
+    description?: string;
+  }[] =
     model && !focus
-      ? model.targets.slice(0, 6).map((target) => ({
-          id: text(target.ref, "application.workloads.id", [], 600),
-          name: text(target.title, "application.workloads.name", [], 240),
-          kind: target.kind,
-        }))
+      ? model.targets.slice(0, CONVERSATION_WORKLOAD_LIMIT).map((target) => {
+          const description = project?.descriptions?.[target.ref]?.trim();
+          return {
+            id: text(target.ref, "application.workloads.id", [], 600),
+            name: text(target.title, "application.workloads.name", [], 240),
+            kind: target.kind,
+            ...(target.role && target.role !== target.kind
+              ? { role: target.role }
+              : {}),
+            ...(description
+              ? {
+                  description: text(
+                    firstSentence(description),
+                    "application.workloads.description",
+                    [],
+                    180,
+                  ),
+                }
+              : {}),
+          };
+        })
       : [];
   const spanIdentity = (id: string) => {
     const span = trace?.spans.find((item) => item.id === id);
@@ -220,6 +257,19 @@ export function buildConversationContext(
     ...(model
       ? {
           application: {
+            ...(project?.name
+              ? { name: text(project.name, "application.name", [], 120) }
+              : {}),
+            ...(project?.summary
+              ? {
+                  summary: text(
+                    project.summary,
+                    "application.summary",
+                    [],
+                    600,
+                  ),
+                }
+              : {}),
             counts: {
               workloads: model.targets.length,
               resources: model.resources.length,
@@ -275,18 +325,32 @@ export function buildConversationContext(
     );
   if (model && !focus && model.targets.length > workloads.length)
     omitted.push("additional workloads outside this overview");
+  // The application overview trims within its own allowance: every workload keeps its
+  // name before any keeps its description, then workloads yield from the end.
   while (
-    JSON.stringify(result).length > CONVERSATION_CONTEXT_LIMIT &&
-    (workloads.length ||
-      traceSpans.length > 1 ||
-      relationships.length ||
-      executions.length + entries.length > 1)
+    conversationEnvelopes(result).application >
+      CONVERSATION_APPLICATION_LIMIT &&
+    workloads.length
   ) {
-    if (workloads.length) {
+    let described = workloads.length - 1;
+    while (described >= 0 && !workloads[described].description) described--;
+    if (described >= 0) {
+      delete workloads[described].description;
+      if (!omitted.includes("additional workload descriptions omitted"))
+        omitted.push("additional workload descriptions omitted");
+    } else {
       workloads.pop();
       if (!omitted.includes("additional workloads outside this overview"))
         omitted.push("additional workloads outside this overview");
-    } else if (traceSpans.length > 1) {
+    }
+  }
+  while (
+    conversationEnvelopes(result).evidence > CONVERSATION_CONTEXT_LIMIT &&
+    (traceSpans.length > 1 ||
+      relationships.length ||
+      executions.length + entries.length > 1)
+  ) {
+    if (traceSpans.length > 1) {
       traceSpans.pop();
       if (result.trace) {
         (result.trace as { complete: boolean; omitted: number }).complete =
@@ -309,7 +373,11 @@ export function buildConversationContext(
         omitted.push("additional observations omitted");
     }
   }
-  if (JSON.stringify(result).length > CONVERSATION_CONTEXT_LIMIT)
+  const size = conversationEnvelopes(result);
+  if (
+    size.evidence > CONVERSATION_CONTEXT_LIMIT ||
+    size.application > CONVERSATION_APPLICATION_LIMIT
+  )
     throw new Error(
       "Conversation context exceeds its required envelope budget.",
     );

@@ -297,6 +297,11 @@ test("issue colours are one palette across canvas, theme tokens and badge artwor
   assert.equal(ICON_TINT.unattached, ISSUE_COLOR.warning);
   const stroke = (key: keyof typeof ICONS) => readFileSync(path.join(studio, "public/icons", `${ICONS[key][0]}.svg`), "utf8").match(/stroke="(#[0-9a-f]{6})"/i)?.[1];
   assert.equal(stroke("error"), ISSUE_COLOR.error);
+  assert.equal(MAP_LOOK.dark.badge.roles.error, undefined, "dark mode keeps the red cross on the default plate");
+  const lightError = MAP_LOOK.light.badge.roles.error!;
+  assert.equal(lightError.fill, ISSUE_COLOR_LIGHT.error);
+  assert.equal(ICON_TINT[lightError.artwork!], lightError.fill);
+  assert.equal(stroke(lightError.artwork!), "#ffffff");
   assert.equal(stroke("warning"), ISSUE_COLOR.warning);
   assert.equal(stroke("unattached"), ISSUE_COLOR.warning);
 });

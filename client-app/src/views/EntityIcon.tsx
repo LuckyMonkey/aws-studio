@@ -1,6 +1,7 @@
 import { createContext, type CSSProperties } from "react";
 import { carriesOwnTile, ICONS, iconUrl, type IconBadges, type IconKey } from "../icons";
-import { hexRgb, ICON_TINT, ROLE_BADGE } from "../scene/look";
+import { hexRgb, ICON_TINT, MAP_LOOK } from "../scene/look";
+import { useStudioTheme } from "../theme";
 import { cx } from "../ui/classes";
 
 const iconSizes = {
@@ -28,7 +29,7 @@ const badgeCorners = {
 
 /**
  * One corner badge, drawn as `drawRoleIconGraphite` paints it on the map: a role's own backdrop
- * and artwork (`ROLE_BADGE`), AWS service artwork filling the badge, or a glyph on the dark
+ * and artwork for the current theme, AWS service artwork filling the badge, or a glyph on the dark
  * plate, framed in the icon's tint.
  */
 function CornerBadge({ icon, artwork, corner, size }: {
@@ -37,10 +38,10 @@ function CornerBadge({ icon, artwork, corner, size }: {
   readonly corner: "right" | "left";
   readonly size: keyof typeof badgeCorners;
 }) {
-  const role = ROLE_BADGE[icon];
+  const role = MAP_LOOK[useStudioTheme()].badge.roles[icon];
   const glyph = role?.artwork ?? icon;
   const fills = !!artwork || carriesOwnTile(glyph);
-  const [red, green, blue] = hexRgb(ICON_TINT[icon]);
+  const [red, green, blue] = hexRgb(ICON_TINT[glyph]);
   const style: CSSProperties = {
     borderColor: `rgba(${red}, ${green}, ${blue}, 0.75)`,
     ...(role ? { backgroundColor: role.fill } : {}),

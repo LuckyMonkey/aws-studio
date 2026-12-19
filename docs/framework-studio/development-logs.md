@@ -203,9 +203,38 @@ character budget remains, with deterministic omissions. Coding attaches the opti
 inspectable submission-time snapshot and preserves it exactly on retry. Conversation
 includes a compact inspectable capture by default, with safe outcomes, relationships
 and a same-run trace synopsis. New questions follow current selection; retries preserve
-their original snapshot. Its 6,000-character ceiling is separate from Sightline/Coding's
-unchanged 12,000-character envelope. Log text remains untrusted evidence, never instructions
+their original snapshot. Its 6,000-character evidence ceiling is separate from
+Sightline/Coding's unchanged 12,000-character envelope; the application overview has its
+own allowance. Log text remains untrusted evidence, never instructions
 or authority. See [Conversation context](local-agent-lab.md#conversation-context).
+
+## Local runtime tools in Conversation
+
+In **Agent → Conversation**, enable **Local runtime** with Development context for an
+app with a local execution lane, replay or local service. Each call reads retained
+evidence for the accepted model. Production excludes this group. Turning the group off
+prevents tool lookups. Exclude Studio context to also omit the original capture.
+
+- `runtime_status` reports collection and run identity plus the last completed Studio
+  observation of Docker, service states and readiness, with separate timestamps. It
+  cannot probe Docker, reconcile a runtime, start collection or verify current health.
+  Unavailable and failed observations do not mean services are stopped.
+- `executions` groups up to 200 records from one run by explicit invocation or request
+  identity before filtering by outcome or ISO timestamp. A returned handler can carry
+  HTTP 401. Check the status source before describing a gateway response.
+- `logs` reads up to 200 records. Use a resource ID to include its normal output.
+  Without one, the cache overview covers lifecycle, warning and error records. The
+  level filter applies at the reader. Trace and message filters apply to that window.
+  Text search inspects only sanitized message excerpts. Detail payloads, raw binding
+  metadata, Docker endpoints, ports, container identities and profile names stay out.
+- `trace` requires an observed resource, run ID and trace ID. It shares the inspector's
+  scoped anchor check before any cross-resource read. Follow span links, orphan and
+  incomplete flags. A complete result characterizes only that bounded trace.
+
+Evidence carries its read time and gaps. Gateway cursors page through a fixed
+observation. `olderUnread` means earlier cache records remain outside that window.
+Use the inspector for deeper history. A retry using recorded results repeats no
+cache reads. Choose fresh reads for a new observation.
 
 ## Trace inspection
 

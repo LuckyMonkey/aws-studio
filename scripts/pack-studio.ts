@@ -64,7 +64,7 @@ try {
   }).split("\0").filter(Boolean);
   for (const file of new Set(gitFiles)) {
     if (!existsSync(path.join(root, file)) || /(?:^|\/)(?:\.[^/]+|node_modules|test|tests|fixtures)(?:\/|$)/.test(file) ||
-      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || !/\.(?:[cm]?[jt]s|tsx|json|ps1)$/.test(file)) continue;
+      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || (!/\.(?:[cm]?[jt]s|tsx|json|ps1)$/.test(file) && !/^client-app\/server\/conversation\/skills\/[a-z0-9-]+\/SKILL\.md$/.test(file))) continue;
     copyReleaseFile(installation, file);
   }
   for (const file of [
