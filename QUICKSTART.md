@@ -41,6 +41,15 @@ Inspect the API, Codegen and client evidence in order, then record only the
 reviews you accept for this app. Run `npm run verify` inside the app. Pending
 approval exits 1 and must be resolved before relying on a passing full Coding check.
 
+After saving changes in **Database → Schema**, choose **Continue contract update**
+and **Check again**. For a new app that already passes every check, choose
+**Record reviewed baseline**. To carry an edit through the remaining stages,
+choose **Propagate with agent**. Enter the intended behavior and supporting
+evidence, then choose **Start propagation**. Review the diff and checks in Coding.
+**Approve and apply** saves the candidate and rechecks the checkout before recording
+approval. Run `npm run contract:check` in the app to confirm. Database migrations
+and deployment are separate operations.
+
 For an existing 1.0.0 project, keep your original framework, receipts and lock.
 Opening it never infers starter history. If its original template decisions
 are stale, use the same explicit review steps. No migration or deployment is

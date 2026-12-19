@@ -7,12 +7,15 @@ import { randomUUID } from "node:crypto";
 import { spawnOwnedProcess } from "aws-studio/cli/owned-process.cjs";
 import { AgentTaskService } from "../../server/agent-runtime/service";
 import { integrateApprovedAgentProposal } from "../../server/agent-runtime/approved-integration";
+import { finalizeContractStages } from "../../server/agent-runtime/contract-finalization";
+import { prepareContractRun, withContractInstructions } from "../../src/graphql-chain-agent-request";
 import { assertContractOrigin, validateContractCandidate } from "../../server/agent-runtime/contract-validation";
 import { contractDecisionReportPath } from "../../server/agent-runtime/contract-decision-report";
 import { prepareAgentWorkspace, readSourceManifest } from "aws-studio/source/workspace";
 import type { ValidationOptions, ValidationResult } from "../../server/agent-runtime/providers/validation";
 import { evaluateGraphQLChain } from "aws-studio/contract-chain/evaluation";
 import { GraphQLChainService } from "../../server/graphql-chain/service";
+import { sandboxedChainEvaluation } from "../../server/graphql-chain/sandbox";
 import { GraphQLChainReviews } from "../../server/graphql-chain/review";
 import { buildContractCodingContext, contractDecisions, type ContractDecision, type ContractStage } from "../../shared/contract-propagation";
 import type { CodingTask } from "../../shared/agent-runtime";
@@ -79,13 +82,24 @@ async function modify(root: string, file: string, transform: (source: string) =>
 }
 async function settled(service: AgentTaskService, id: string): Promise<CodingTask> {
   const timeout = process.platform === "win32" ? 45 * 60_000 : 600_000;
-  const deadline = Date.now() + timeout;
+  let deadline = Date.now() + timeout;
+  const reached = new Set<ContractStage>();
   while (Date.now() < deadline) {
     const task = service.get(id);
+    // A sequential run does not return to the caller between stages. Give each
+    // new stage the same budget as a standalone run. Polls, output and retries
+    // within the stage cannot extend it. The outer end-to-end limit still applies.
+    const stage = task.contract?.stage;
+    if (stage && !reached.has(stage)) {
+      if (reached.size) deadline = Date.now() + timeout;
+      reached.add(stage);
+    }
+    if (task.contract?.approval?.status === "checking") { await new Promise(resolve => setTimeout(resolve, 50)); continue; }
     if (["awaiting_review", "failed", "conflicted", "completed", "cancelled"].includes(task.status)) return task;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  throw new Error(`Real contract fixture did not settle: ${JSON.stringify(service.get(id))}`);
+  const task = service.get(id);
+  throw new Error(`Contract fixture exceeded its ${timeout / 1000}s stage limit at ${task.contract?.stage ?? "preparation"} (${task.status}, ${task.contract?.status}). ${task.summary}`);
 }
 
 export interface RealContractPropagationEvidence {
@@ -100,7 +114,7 @@ export interface RealContractPropagationEvidence {
 }
 
 /** Real PSL/repository/Pothos/documents/Codegen/options/consumer propagation, entirely offline. */
-export async function exerciseRealContractPropagation(repository: string, run = runDisposableContractCommand, progress: (message: string) => void = () => {}, retainFailure = false): Promise<RealContractPropagationEvidence> {
+export async function exerciseRealContractPropagation(repository: string, run = runDisposableContractCommand, progress: (message: string) => void = () => {}, retainFailure = false, guided = false): Promise<RealContractPropagationEvidence> {
   assertContractFixtureRuntime();
   const authorityBefore = readSourceManifest(repository).digest;
   const directory = await mkdtemp(path.join(realpathSync(tmpdir()), "studio-real-contract-propagation-"));
@@ -112,7 +126,17 @@ export async function exerciseRealContractPropagation(repository: string, run = 
     progress("Disposable source and installed dependencies captured.");
     // This fixture starts with no review decisions even if its checkout was already reviewed.
     await put(root, "graphql-chain.review.json", '{"version":1,"prisma":null,"client":null}\n');
-    const evaluate = (root: string, signal: AbortSignal) => evaluateGraphQLChain(root, { signal, run });
+    const evaluate = async (root: string, signal: AbortSignal) => {
+      if (!guided) return evaluateGraphQLChain(root, { signal, run });
+      try {
+        const result = await sandboxedChainEvaluation(root, signal);
+        if (!result.sdl) progress(`Schema unavailable: ${result.schemaDiagnostics.map(item => item.code).join(", ")}.`);
+        return result;
+      } catch (error) {
+        if (error instanceof Error) progress(`Sandbox check failed: ${error.message} ${(error.cause as NodeJS.ErrnoException | undefined)?.code ?? ""}`);
+        throw error;
+      }
+    };
     chain = new GraphQLChainService(root, { evaluate });
     const reviews = new GraphQLChainReviews(chain);
     const accept = async (scope: ReviewScope) => {
@@ -130,13 +154,30 @@ export async function exerciseRealContractPropagation(repository: string, run = 
     await modify(root, prisma, source => source.replace(/^(model Project[^\S\r\n]*\{)(\r?\n)/m, '$1$2  summary String @default("")$2'));
     const changed = await chain.load(true);
     assert.notEqual(changed.links[0]!.confidence.status, "verified");
+    let savedSourceInitiallyRejected = false;
+    // Mirror nativeAgentOptions. Only an unchanged private candidate can share an evaluation.
+    const evaluationCache: NonNullable<Parameters<typeof validateContractCandidate>[0]["evaluationCache"]> = new Map();
     const stages: ContractStage[] = [], checks: string[] = [];
     let turns = 0;
     tasks = new AgentTaskService(root, path.join(directory, "state"), {
       copyDependencies: true, canApplyRuntimeChanges: true,
       contractOrigin: (root, context) => assertContractOrigin(root, context, undefined, { evaluate }),
-      validateContract: async options => { stages.push(options.stage); progress(`Validating private ${options.stage} stage.`); const result = await validateContractCandidate(options, undefined, run); checks.push(...result.checks.map(check => `${options.stage}: ${check.command}: ${check.status}`)); progress(`Private ${options.stage} checks: ${result.checks.map(check => check.status).join(", ")}.`); return result; },
+      validateContract: async options => {
+        stages.push(options.stage);
+        progress(`Validating private ${options.stage} stage.`);
+        const result = await validateContractCandidate({ ...options, evaluationCache }, undefined, guided ? undefined : run);
+        checks.push(...result.checks.map(check => `${options.stage}: ${check.command}: ${check.status}`));
+        progress(`Private ${options.stage} checks: ${result.checks.map(check => check.status).join(", ")}.`);
+        return result;
+      },
       integrate: integrateApprovedAgentProposal,
+      ...(guided ? { finalizeContract: async (...args: Parameters<typeof finalizeContractStages>) => {
+        // The developer confirmed the exact diff in this fixture. Candidate proof alone still cannot suffice.
+        savedSourceInitiallyRejected = (await chain!.load(true)).links.some(link => link.confidence.status !== "verified");
+        assert.equal(savedSourceInitiallyRejected, true);
+        progress("Starting native saved-source finalization after the fixture's explicit approval.");
+        await finalizeContractStages(...args);
+      } } : {}),
       runProvider: async input => {
         turns++;
         if (input.prompt.includes("Own only the Repository and API contract stage")) {
@@ -173,17 +214,23 @@ it("the new summary reaches Query options through the assembled schema and actua
     });
     tasks.start();
     const context = buildContractCodingContext(changed, "api");
-    const decisions = established(contractDecisions("client", context.affected, context.decisions));
-    const task = tasks.submit({ requestKey: "real-contract-propagation", provider: "codex", prompt: "Expose the new read-only Project summary, preserve ownership and cache rules, and report any consumer that needs a change.", contract: { ...context, decisions }, contractRun: "stage" });
+    const contract = guided ? withContractInstructions(prepareContractRun({ ...changed, fingerprints: "ready", inspection: { status: "ready" } }), {
+      api: { statement: "Expose Project.summary as non-null read-only text with its database default. Preserve ownership, validation and writes.", evidence: "Disposable Project feature specification and repository tests." },
+      client: { statement: "Select summary in ProjectSummary. Preserve operation keys and cache invalidation.", evidence: "Disposable Project operation tests and feature specification." },
+    }) : { ...context, decisions: established(contractDecisions("client", context.affected, context.decisions)) };
+    assert.ok(contract);
+    const task = tasks.submit({ requestKey: "real-contract-propagation", provider: "codex", prompt: "Expose the new read-only Project summary, preserve ownership and cache rules, and report any consumer that needs a change.", contract, contractRun: guided ? "sequential" : "stage" });
     let checkpoint = await settled(tasks, task.id);
-    assert.equal(checkpoint.status, "awaiting_review", taskFailure(checkpoint));
-    assert.equal(checkpoint.contract?.stage, "api");
-    assert.equal(checkpoint.contract?.status, "ready");
-    assert.deepEqual(stages, ["api"], "a stage-only run pauses before Codegen");
-    assert.ok(checkpoint.contract!.checkpoints[0]?.checks.every(check => check.status === "passed"));
-    progress("The individual API stage completed. Continuing the same candidate through Codegen and client.");
-    await tasks.continueContract(task.id, checkpoint.proposalDigest!, undefined, "sequential");
-    checkpoint = await settled(tasks, task.id);
+    if (!guided) {
+      assert.equal(checkpoint.status, "awaiting_review", taskFailure(checkpoint));
+      assert.equal(checkpoint.contract?.stage, "api");
+      assert.equal(checkpoint.contract?.status, "ready");
+      assert.deepEqual(stages, ["api"], "a stage-only run pauses before Codegen");
+      assert.ok(checkpoint.contract!.checkpoints[0]?.checks.every(check => check.status === "passed"));
+      progress("The individual API stage completed. Continuing the same candidate through Codegen and client.");
+      await tasks.continueContract(task.id, checkpoint.proposalDigest!, undefined, "sequential");
+      checkpoint = await settled(tasks, task.id);
+    }
     assert.equal(checkpoint.status, "awaiting_review", taskFailure(checkpoint));
     assert.equal(checkpoint.contract?.status, "ready");
     assert.equal(checkpoint.contract?.stage, "client");
@@ -198,30 +245,35 @@ it("the new summary reaches Query options through the assembled schema and actua
     checkpoint = await settled(tasks, task.id);
     assert.equal(checkpoint.status, "completed", taskFailure(checkpoint));
     assert.equal(checkpoint.sourceOutcome, "applied");
-    progress("One final guarded application completed; saved-source reviews remain unchanged.");
-    const afterApply = await chain.load(true);
-    const savedSourceInitiallyRejected = afterApply.links.some(link => link.confidence.status !== "verified");
-    assert.equal(savedSourceInitiallyRejected, true, "candidate proof cannot accept saved-source evidence");
-    const reviewsBeforeRecheck = await readFile(path.join(root, "graphql-chain.review.json"), "utf8");
-    await assert.rejects(accept({ kind: "client" }), {
-      status: 422,
-      message: /Database|checks|predecessor|API|Codegen|Client documents must validate against the current SDL/i,
-    });
-    assert.equal(await readFile(path.join(root, "graphql-chain.review.json"), "utf8"), reviewsBeforeRecheck);
-    const sourceScratch = path.join(directory, "source-emit"); await mkdir(sourceScratch);
-    const emitted = await run({ provider: "codex", cwd: root, scratchDir: sourceScratch, command: { file: process.execPath, args: [projectCliEntry(root), "db:generate"] }, signal: AbortSignal.timeout(300_000), onEvent: async () => {}, timeoutMs: 300_000 });
-    assert.equal(emitted.exitCode, 0, emitted.stderr);
-    const saved = await chain.load(true);
-    const savedBackend = (["database", "api"] as const).map(stage => {
-      const check = saved.verification[stage];
-      return { stage, status: check.status, codes: check.status === "passed" ? [] : check.diagnostics.slice(0, 8).map(item => item.code) };
-    });
-    progress(`Saved-source database and API checks ${JSON.stringify(savedBackend)}.`);
-    assert.ok(savedBackend.every(check => check.status === "passed"), JSON.stringify(savedBackend));
-    await accept({ kind: "model", model: "Project" });
-    await accept({ kind: "api" });
-    await accept({ kind: "client" });
-    progress("Saved-source model, API and client reviews independently renewed.");
+    if (guided) {
+      assert.equal(checkpoint.contract?.approval?.status, "approved", checkpoint.contract?.approval?.message);
+      progress("The native finalizer independently verified and recorded all three saved stages.");
+    } else {
+      progress("One final guarded application completed; saved-source reviews remain unchanged.");
+      const afterApply = await chain.load(true);
+      savedSourceInitiallyRejected = afterApply.links.some(link => link.confidence.status !== "verified");
+      assert.equal(savedSourceInitiallyRejected, true, "candidate proof cannot accept saved-source evidence");
+      const reviewsBeforeRecheck = await readFile(path.join(root, "graphql-chain.review.json"), "utf8");
+      await assert.rejects(accept({ kind: "client" }), {
+        status: 422,
+        message: /Database|checks|predecessor|API|Codegen|Client documents must validate against the current SDL/i,
+      });
+      assert.equal(await readFile(path.join(root, "graphql-chain.review.json"), "utf8"), reviewsBeforeRecheck);
+      const sourceScratch = path.join(directory, "source-emit"); await mkdir(sourceScratch);
+      const emitted = await run({ provider: "codex", cwd: root, scratchDir: sourceScratch, command: { file: process.execPath, args: [projectCliEntry(root), "db:generate"] }, signal: AbortSignal.timeout(300_000), onEvent: async () => {}, timeoutMs: 300_000 });
+      assert.equal(emitted.exitCode, 0, emitted.stderr);
+      const saved = await chain.load(true);
+      const savedBackend = (["database", "api"] as const).map(stage => {
+        const check = saved.verification[stage];
+        return { stage, status: check.status, codes: check.status === "passed" ? [] : check.diagnostics.slice(0, 8).map(item => item.code) };
+      });
+      progress(`Saved-source database and API checks ${JSON.stringify(savedBackend)}.`);
+      assert.ok(savedBackend.every(check => check.status === "passed"), JSON.stringify(savedBackend));
+      await accept({ kind: "model", model: "Project" });
+      await accept({ kind: "api" });
+      await accept({ kind: "client" });
+      progress("Saved-source model, API and client reviews independently renewed.");
+    }
     const final = await chain.load();
     assert.ok(final.links.every(link => link.confidence.status === "verified"), JSON.stringify(final.links));
     const reports: unknown[] = [];

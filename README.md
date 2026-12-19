@@ -106,6 +106,25 @@ Studio 1.1.0 bundles framework 1.1.0. Existing apps can open on 1.0.0 and keep t
 
 Use `npm run pack` for a new framework build. For a host-only update, pass the original vendored archive to `npm run pack:studio -- <destination> <archive>`. Only the [release qualification workflow](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases) promotes a tested candidate.
 
+### Check contracts from a development checkout
+
+When your app uses the framework pinned in `scripts/studio-release.json`, use the
+following launcher to pair the current Studio UI with that exact released checker.
+The source checkout can have a newer checker even at the same version.
+
+```sh
+npm run studio:pinned -- --project ../aws-studio-projects/my-app
+```
+
+This uses the two prepared repositories above. It reads the framework archive
+from the pinned starter commit, checks its integrity and builds a local distribution
+on first use. Subsequent launches reuse it under `.cache/studio-pinned/` until
+Studio inputs change. Close an old installation before removing its cache directory.
+The app keeps its own runtime, framework and reviews. For a different checker,
+use the corresponding Studio distribution. Ordinary `npm run studio` still uses
+the development sources. If Coding reports an older pinned agent host, finish
+retained work and use **Restart agent host** in the matching installation.
+
 Platform integration tests prepare the recorded starter with a physical development
 release and use an isolated copy when a test changes app source or state. Run app
 generation, deployment and Contract Chain commands inside an independently installed

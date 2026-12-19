@@ -41,7 +41,17 @@ outside the checkout, runs the selected native coding CLI there, captures its pr
 checks the changed files, and retains an immutable file proposal.
 **Approve and apply** is a separate action bound to that proposal's digest.
 
-GraphQL offers **Draft Pothos task**, **Draft Codegen task**, **Draft client task**,
+To propagate a saved change, choose **GraphQL → Check again → Propagate with agent**.
+Review the affected fields and enter the behavior and evidence for each remaining
+scope. **Start propagation** confirms your instructions for all listed fields and
+starts one sequential task. Studio chooses the earliest unverified stage and runs
+its required checks. When saved inputs change before submission, prepare a new
+request from the latest check. An interrupted submission keeps its request key.
+Use **Approve and apply** only after reviewing the candidate and its checks.
+Even if a private field needs no public changes, Studio waits for your
+approval before recording the completed stages.
+
+GraphQL also offers **Draft Pothos task**, **Draft client task**,
 and **Draft full contract task**. Each opens the same Coding composer with a suggested
 prompt. Edit the prompt, then choose **Start coding task**. If a draft is already open,
 **Use suggested prompt** replaces its text and **Keep current draft** preserves it.
@@ -95,9 +105,11 @@ checks recompute trust even when a recorded receipt says it passed. The mandator
 `npm run contract:check` gate repeats those checks without a Coding agent or Studio.
 Receipt integrity and a matching optional CI observation do not authenticate a reviewer
 or CI provider; repository review/access controls remain the decision authority.
-Generated database artifacts stay private to validation and outside source integration.
-If the checkout's emitted database contract is stale after application, generate that
-related contract separately before checking saved-source proof; inspection never emits it.
+Guided validation regenerates stale database artifacts in the private workspace.
+After explicit approval the host copies the fixed runtime outputs during
+finalization and checks the checkout independently. For an ordinary task, generate
+stale database artifacts separately before checking saved source. Inspection alone
+never emits files.
 
 The provider/model selectors reuse native CLI discovery and login. Coding execution
 requires the installed CLI's restricted execution capabilities and boundary checks;

@@ -21,7 +21,9 @@ import { CodingRecoveryPanel } from "./CodingRecoveryPanel";
 import { CodingHostPanel } from "./CodingHostPanel";
 import { CodingTaskActivity } from "./CodingTaskActivity";
 import { AgentModelControls } from "./AgentModelControls";
-import type { ContractDecision } from "../../../shared/contract-propagation";
+import type { ContractCodingContext, ContractDecision } from "../../../shared/contract-propagation";
+import { withContractInstructions } from "../../graphql-chain-agent-request";
+import { ContractDecisionFields, type ContractReviewDecisions } from "../graphql/GraphQLChainReview";
 import { ContractTaskProgress, contractStageNames } from "../graphql/GraphQLContractWorkflow";
 
 /** Unmount the reader while hidden so retained composer state adds no context subscriptions. */
@@ -62,6 +64,9 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const [context, setContext] = useState<Sightline>();
   const { provider, setProvider, model, setModel, includeContext, setIncludeContext } = selection;
   const [draft, setDraft] = useState(""), [composeOpen, setComposeOpen] = useState(false);
+  const [guided, setGuided] = useState<ContractCodingContext>();
+  const [instructions, setInstructions] = useState<ContractReviewDecisions>({});
+  const contract = guided && withContractInstructions(guided, instructions);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
     const showTask = (event: Event) => {
@@ -106,12 +111,17 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const validation = codingValidationChoice(validationKind, testPaths);
   const canSubmit = visible && showComposer && !!draft.trim() && draft.length <= CODING_PROMPT_LIMIT
     && selectedProvider?.available === true && (!model || !!selectedModel && !modelProblem)
-    && !busy && !validation.problem && (!includeContext || context !== undefined);
+    && !busy && (guided ? !!contract : !validation.problem) && (!includeContext || context !== undefined);
   const handledRequest = useRef<string | undefined>(undefined);
   const focusPrepared = useRef(false);
+  useLayoutEffect(() => { if (visible && panel.current) panel.current.scrollTop = 0; }, [visible, starting, showComposer, task?.id]);
   useLayoutEffect(() => {
     if (focusPrepared.current && visible && showComposer && composer.current && !busy) {
-      composer.current.focus({ preventScroll: true });
+      const first = guided && composer.current.form?.querySelector<HTMLTextAreaElement>("fieldset textarea");
+      if (first) {
+        first.focus({ preventScroll: true });
+        first.scrollIntoView?.({ block: "nearest" });
+      } else composer.current.focus({ preventScroll: true });
       focusPrepared.current = false;
     }
   });
@@ -120,7 +130,10 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     if (!incoming || busy) return;
     handledRequest.current = incoming.id;
     focusPrepared.current = true;
+    coding.clearProblem();
     setDraft(incoming.prompt);
+    setGuided(incoming.contract);
+    setInstructions({});
     submission.current = undefined;
     setComposeOpen(true);
     onPreparedHandled?.(incoming.id);
@@ -128,8 +141,9 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   useEffect(() => {
     if (!visible || !incoming || busy) return;
     setComposeOpen(true);
-    if (!draft.trim() || draft.trim() === incoming.prompt.trim()) applyPrepared();
-  }, [visible, incoming, busy, draft]);
+    // An identical prompt can have different saved inputs and developer decisions.
+    if (!guided && (!draft.trim() || !incoming.contract && draft.trim() === incoming.prompt.trim())) applyPrepared();
+  }, [visible, incoming, busy, draft, guided]);
   useEffect(() => { submission.current = undefined; }, [provider, model, includeContext]);
   const submittedContext = submission.current?.context;
   const previewContext = useMemo(() => submittedContext ? JSON.parse(submittedContext) as Sightline : context, [submittedContext, context]);
@@ -138,10 +152,12 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     // A retry keeps the original snapshot and request key until the draft or settings change.
     submission.current ??= {
       requestKey: crypto.randomUUID(), provider, prompt: draft.trim(), ...(model ? { model } : {}),
-      ...(includeContext ? { context: JSON.stringify(context) } : {}), ...(validation.plan ? { validation: validation.plan } : {}),
+      ...(includeContext ? { context: JSON.stringify(context) } : {}),
+      ...(contract ? { contract, contractRun: "sequential" } : validation.plan ? { validation: validation.plan } : {}),
     };
     followNewTask.current = true;
     if (await coding.submit(submission.current)) {
+      setGuided(undefined); setInstructions({});
       setDraft(""); setValidationKind("automatic"); setTestPaths(""); submission.current = undefined; setSettingsOpen(false); setComposeOpen(false);
     } else {
       followNewTask.current = false;
@@ -153,7 +169,6 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     followNewTask.current = false;
     taskHeading.current.focus();
   }, [visible, starting, showComposer, task?.id]);
-  useLayoutEffect(() => { if (visible && panel.current) panel.current.scrollTop = 0; }, [visible, starting, showComposer, task?.id]);
   const taskIsActive = !!task && codingTaskActive(task);
   const activityIsLive = taskIsActive || task?.contract?.approval?.status === "checking";
   const needsReview = task?.status === "awaiting_review" || task?.status === "conflicted";
@@ -185,7 +200,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
       {error ? <Notice role="alert">{error} <Button type="button" variant="link" onClick={coding.retry}>Retry</Button></Notice> : null}
       <CodingRecoveryPanel repository={repository} visible={visible} reportedProblem={error} />
       {incoming ? <Notice tone="warning" role="status">
-        <p className="mt-0">Use the suggested prompt or keep your draft.</p>
+        <p className="mt-0">{guided ? "Using the suggested prompt replaces your current instructions and evidence." : "Use the suggested prompt or keep your draft."}</p>
         <div className="flex flex-wrap gap-2">
           <Button key={incoming.id} autoFocus type="button" disabled={busy} onClick={applyPrepared}>Use suggested prompt</Button>
           <Button type="button" disabled={busy} onClick={() => {
@@ -196,27 +211,39 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
       </Notice> : null}
       {showComposer ? <div hidden={starting}><section aria-label="New coding task" className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-semibold">New coding task</h2>
+          <h2 className="m-0 text-body font-semibold">{guided ? "Propagate contract" : "New coding task"}</h2>
           {previewContext ? <StudioContextControl value={previewContext} includeContext={includeContext} onIncludeContextChange={setIncludeContext}
             description={submittedContext ? "This retry uses the snapshot captured when you first started the task." : "Captured when you start the task. Retries use the original snapshot."}
             previewLabel="Coding task context" /> : null}
         </div>
         <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
+          {guided ? <>
+            <p className="m-0 text-caption text-graphite">Start at <strong>{contractStageNames[guided.stage]}</strong> and check the remaining stages in one private copy. Studio runs generation. You review the result before anything is applied or approved.</p>
+            {guided.affected.length ? <details className="min-w-0 text-caption" open={guided.affected.length <= 3}>
+              <summary className="cursor-pointer font-medium">Inspect saved changes · {guided.affected.length}</summary>
+              <ul aria-label="Saved contract changes" className="mb-0 max-h-32 overflow-y-auto pl-5">
+                {guided.affected.map((diff, index) => <li key={index} className="wrap-anywhere"><code>{diff.path}</code> · {diff.change}</li>)}
+              </ul>
+            </details> : null}
+            <p className="m-0 text-caption text-graphite">Describe your decisions for all affected fields and what supports them. Include any fields that must stay private. These instructions go to the selected agent.</p>
+            <ContractDecisionFields guided required={guided.stage === "api" ? ["api", "client"] : ["client"]} disabled={busy} decisions={instructions}
+              onChange={next => { setInstructions(next); submission.current = undefined; }} />
+          </> : null}
           <div className="grid min-w-0 rounded-lg border border-rule-strong bg-paper focus-within:border-faint">
             <label className="sr-only" htmlFor="coding-prompt">Coding request</label>
             <textarea ref={composer} id="coding-prompt" rows={3} maxLength={CODING_PROMPT_LIMIT} required value={draft} disabled={busy}
               placeholder="Describe a change…" aria-describedby="coding-prompt-help"
               className="block min-w-0 resize-y rounded-lg border-0 bg-transparent px-3 pt-3 pb-1 text-body leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
               onChange={event => { setDraft(event.target.value); submission.current = undefined; }}
-              onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+              onKeyDown={event => { if (!guided && event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
             <div className="flex min-w-0 flex-wrap items-center gap-1 p-2">
               <AgentModelControls id="studio-coding" provider={provider} onProviderChange={setProvider} model={model} onModelChange={setModel}
                 models={catalog.data?.models} modelUnavailable={missingModel} loading={catalog.isFetching && !catalog.data}
                 available={selectedProvider?.available === true} disabled={busy} />
-              <Button type="submit" size="compact" variant="primary" disabled={!canSubmit} className="ml-auto">Start coding task</Button>
+              <Button type="submit" size="compact" variant="primary" disabled={!canSubmit} className="ml-auto">{guided ? "Start propagation" : "Start coding task"}</Button>
             </div>
           </div>
-          <p id="coding-prompt-help" className="m-0 text-caption text-graphite">Studio chooses checks based on the files changed. Ctrl+Enter or Command+Enter starts the task.</p>
+          <p id="coding-prompt-help" className="m-0 text-caption text-graphite">{guided ? "Starting confirms the instructions above. Approve and apply records the completed stages only after independent saved-source checks." : "Studio chooses checks based on the files changed. Ctrl+Enter or Command+Enter starts the task."}</p>
           {choosingProvider && (status.isPending ? <p role="status" className="m-0 text-caption text-graphite">Checking your local agents…</p> : status.error || selectedProvider?.available !== true ? <Notice tone="warning">{status.error?.message ?? selectedProvider?.detail ?? "Check your local CLI installation to get started."} <Button type="button" variant="link" onClick={() => void status.refetch()}>Check again</Button></Notice> : null)}
           {choosingProvider && modelProblem ? <Notice tone="warning">{modelProblem} <Button type="button" variant="link" disabled={catalog.isFetching} onClick={() => { refreshCatalog.current = true; void catalog.refetch(); }}>Refresh models</Button></Notice> : null}
           {studio.draft.dirty ? <p className="m-0 text-caption text-graphite">Unsaved Studio drafts are excluded. The task starts from saved project files.</p> : null}
@@ -225,7 +252,10 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
             {task ? <Button type="button" size="compact" variant="quiet" disabled={busy} onClick={() => setComposeOpen(false)}>Back to task</Button> : null}
             <p className="m-0 text-caption text-graphite">The agent works in a private copy. You review changes before they’re applied.</p>
           </div>
-          <details className="border-t border-rule pt-2 text-caption" open={settingsOpen} onToggle={event => setSettingsOpen(event.currentTarget.open)}>
+          {guided ? <div><Button type="button" size="compact" variant="quiet" disabled={busy} onClick={() => {
+            setDraft(""); setInstructions({}); setGuided(undefined); coding.clearProblem(); submission.current = undefined;
+            requestAnimationFrame(() => composer.current?.focus());
+          }}>Discard propagation draft</Button></div> : <details className="border-t border-rule pt-2 text-caption" open={settingsOpen} onToggle={event => setSettingsOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer font-medium">Task settings{validationKind !== "automatic" ? " · Custom checks" : ""}</summary>
             {settingsOpen ? <div className="mt-3 grid gap-2">
               <label className="grid gap-1" htmlFor="coding-validation">Checks
@@ -238,7 +268,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
                 <p id="coding-validation-help" className="m-0 text-caption text-graphite">{validation.problem ?? "Enter one path per line. Studio runs these tests for the review."}</p>
               </> : null}
             </div> : null}
-          </details>
+          </details>}
         </form>
       </section></div> : null}
       {task && !starting && !showComposer ? <article aria-label="Selected coding task" className="grid min-w-0 gap-3">
@@ -292,7 +322,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
             {task.status === "awaiting_review" && (!task.contract || task.contract.status === "ready") ? <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="primary" disabled={busy || !!error || !!approvalProblem} onClick={() => void coding.approve()}>Approve and apply</Button>
               <Button type="button" disabled={busy} onClick={() => void coding.reject()}>Reject proposal</Button>
-              <span className="text-caption text-graphite">{approvalProblem ?? "Applies exactly this reviewed proposal to saved source."}</span>
+              <span className="text-caption text-graphite">{approvalProblem ?? (task.contract?.run ? "Applies this proposal and records your approvals for the completed stages after independent saved-source checks." : "Applies exactly this reviewed proposal to saved source.")}</span>
             </div> : null}
             {task.status === "awaiting_review" && task.contract && task.contract.status !== "ready" ? <div><Button type="button" disabled={busy} onClick={() => void coding.reject()}>Reject candidate</Button></div> : null}
             {["awaiting_review", "conflicted"].includes(task.status) ? <div><Button type="button" disabled={busy || !!error} onClick={() => void coding.refresh()}>Refresh candidate from saved source</Button><p className="mb-0 mt-1 text-caption text-graphite">Merges non-overlapping saved edits into a new candidate, then validates and creates a new review. Conflicts preserve both versions.</p></div> : null}

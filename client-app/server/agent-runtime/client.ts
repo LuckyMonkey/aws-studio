@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { studioContractControl } from "./contract-control";
+import { checkContractPolicy, studioContractControl } from "./contract-control";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -14,7 +14,6 @@ import type { StudioRuntimeRegistration } from "./activation";
 import { AgentRuntimeUpgradeController, pendingAgentRuntimeRelease, type RuntimeUpgradeIntent, type RuntimeLaunchReceipt } from "./runtime-upgrade";
 import { readAgentRuntimeRelease, type AgentRuntimeRelease } from "./runtime-release-manifest";
 import { inspectProcess, sameUser } from "aws-studio/source/identity";
-import { portableProofPolicy, projectVerifierRoot } from "aws-studio/contract-chain/portable-identity";
 
 export class AgentTaskClient {
   readonly root: string;
@@ -153,9 +152,11 @@ export class AgentTaskClient {
     if (this.registeredHost === undefined) throw new AgentRuntimeError(409, "Use Restart agent host before requesting managed Studio restart.");
     return callAgentHost<CodingTask>(this.endpoint(), `/tasks/${encodeURIComponent(id)}/activate`, { digest, instanceId: this.registration().id });
   }
-  private assertGuidedContractHost(info: AgentHostInfo): void {
-    if (!info.capabilities?.includes("contract-runs-v1")) throw new AgentRuntimeError(409, "The pinned agent host predates one-click contract runs. Finish retained tasks, then use Restart agent host to activate stage and sequential execution.");
+  private assertContractHost(info: AgentHostInfo, guided: boolean): void {
+    if (guided && !info.capabilities?.includes("contract-runs-v1")) throw new AgentRuntimeError(409, "The pinned agent host predates one-click contract runs. Finish retained tasks, then use Restart agent host to activate stage and sequential execution.");
     if (!info.releaseDigest && !info.contractPolicyDigest) return;
+    const current = checkContractPolicy(this.root);
+    if ("code" in current) throw new AgentRuntimeError(409, current.message);
     let policyDigest = info.contractPolicyDigest, controlDigest = info.contractControlDigest;
     if (!policyDigest && info.releaseDigest && /^[a-f0-9]{64}$/.test(info.releaseDigest)) {
       if (this.inspectedContractPolicy?.releaseDigest === info.releaseDigest) { policyDigest = this.inspectedContractPolicy.policyDigest; controlDigest = this.inspectedContractPolicy.controlDigest; }
@@ -167,16 +168,16 @@ export class AgentTaskClient {
         }
       } catch { /* An unverifiable release cannot admit a guided run. */ }
     }
-    let current: string | undefined, control: string | undefined;
-    try { current = portableProofPolicy(projectVerifierRoot(this.root)).digest; control = studioContractControl(path.resolve(__dirname, "../../..")); } catch { /* Report an actionable mismatch. */ }
+    let control: string | undefined;
+    try { control = studioContractControl(path.resolve(__dirname, "../../..")); } catch { /* Report an actionable mismatch. */ }
     // Both the receipts' verifier and Studio's contract code around it must match saved source.
-    if (!policyDigest || policyDigest !== current || !controlDigest || controlDigest !== control) throw new AgentRuntimeError(409, "The agent host's pinned contract checker differs from saved Studio source. Finish active work, then use Restart agent host before running contract stages.");
+    if (!policyDigest || policyDigest !== current.digest || !controlDigest || controlDigest !== control) throw new AgentRuntimeError(409, "The agent host's pinned contract checker differs from saved Studio source. Finish active work, then use Restart agent host before running contract stages.");
   }
   async submit(request: CodingTaskRequest): Promise<CodingTask> {
     if (request.contract) {
       const info = await this.ping();
       if (!info.capabilities?.includes("contract-proof-v1")) throw new AgentRuntimeError(409, "The pinned agent host predates versioned contract proof. Finish retained tasks, then use Restart agent host to activate this capability.");
-      if (request.contractRun) this.assertGuidedContractHost(info);
+      this.assertContractHost(info, !!request.contractRun);
     }
     try { return await this.call("/tasks", request); } catch (error) {
       if (error instanceof AgentRuntimeError || !["ECONNRESET", "ECONNREFUSED", "EPIPE", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
@@ -186,8 +187,15 @@ export class AgentTaskClient {
   async action(id: string, action: "cancel" | "resume" | "continue" | "reject" | "approve" | "refresh" | "cleanup", body: unknown = {}): Promise<CodingTask> {
     if (["resume", "continue", "approve", "refresh"].includes(action)) {
       const info = await this.ping();
-      if (action === "continue" && body && typeof body === "object" && "contractRun" in body) this.assertGuidedContractHost(info);
-      if (!info.capabilities?.includes("contract-proof-v1") && (await this.get(id)).contract) throw new AgentRuntimeError(409, "This retained contract task belongs to an older agent host without versioned proof enforcement. Preserve its candidate and use Restart agent host before renewing or applying it.");
+      const guided = action === "continue" && body && typeof body === "object" && "contractRun" in body;
+      if (guided) this.assertContractHost(info, true);
+      if (!info.capabilities?.includes("contract-proof-v1")) {
+        if ((await this.get(id)).contract) throw new AgentRuntimeError(409, "This retained contract task belongs to an older agent host without versioned proof enforcement. Preserve its candidate and use Restart agent host before renewing or applying it.");
+      } else if (!guided && (info.releaseDigest || info.contractPolicyDigest)) {
+        // Retained runs can advance or apply without repeating contractRun in the request.
+        const contract = (await this.get(id)).contract;
+        if (contract) this.assertContractHost(info, !!contract.run);
+      }
     }
     return this.call(`/tasks/${encodeURIComponent(id)}/${action}`, body);
   }
