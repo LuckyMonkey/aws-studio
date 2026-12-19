@@ -25,10 +25,15 @@ export function currentUserSid(): string {
   return cachedUserSid;
 }
 
+/**
+ * Run before any cmdlet. Without PSModulePath, Windows PowerShell spends about
+ * 12 seconds discovering modules, and an inherited path can load a module that
+ * shadows a system cmdlet. Discovery is limited to the installed system modules.
+ */
+export const WINDOWS_POWERSHELL_PREAMBLE = "$ErrorActionPreference = 'Stop'; $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules');";
+
 function powershell(script: string): string {
-  // Windows PowerShell may expand a system-only module path at startup.
-  // Limit discovery inside the helper before the first cmdlet is loaded.
-  const preamble = "$ErrorActionPreference = 'Stop'; $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules');";
+  const preamble = WINDOWS_POWERSHELL_PREAMBLE;
   const result = spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"), [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `${preamble} ${script}`,
   ], { encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 });
@@ -130,6 +135,8 @@ export function applyWindowsSecurityDescriptor(file: string, descriptor: string)
     $raw = New-Object Security.AccessControl.RawSecurityDescriptor($expected);
     $bytes = New-Object byte[] $raw.BinaryLength; $raw.GetBinaryForm($bytes, 0);
     if (-not [StudioExactFileSecurity]::SetFileSecurityW($file, 7, $bytes)) { throw (New-Object ComponentModel.Win32Exception([Runtime.InteropServices.Marshal]::GetLastWin32Error())) };
-    $actual = [IO.File]::GetAccessControl($file).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group);
-    if ($actual -ne $expected) { throw 'The replacement security descriptor differs from the original' }`);
+    $sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group;
+    $actual = [IO.File]::GetAccessControl($file).GetSecurityDescriptorSddlForm($sections);
+    # Compare canonical SDDL: the same descriptor may be written with numeric or named rights.
+    if ($actual -ne $raw.GetSddlForm($sections)) { throw 'The replacement security descriptor differs from the original' }`);
 }
