@@ -323,6 +323,10 @@ jobs:
       - name: Build and typecheck
         if: inputs.scope == 'release'
         timeout-minutes: 20
+        # The server typecheck includes the Studio and browser test programs.
+        # Node's default 2 GiB heap on hosted Apple Silicon runs out during tsc.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build && npm run typecheck
       - name: Prepare one isolated starter for this job
         shell: pwsh
