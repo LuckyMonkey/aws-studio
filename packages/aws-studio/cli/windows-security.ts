@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import path from "node:path";
+import { runWindowsPowerShell } from "./windows-powershell";
 
 let cachedUserSid: string | undefined;
 
@@ -33,12 +32,10 @@ export function currentUserSid(): string {
 export const WINDOWS_POWERSHELL_PREAMBLE = "$ErrorActionPreference = 'Stop'; $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules');";
 
 function powershell(script: string): string {
-  const preamble = WINDOWS_POWERSHELL_PREAMBLE;
-  const result = spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"), [
-    "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `${preamble} ${script}`,
-  ], { encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 });
-  if (result.error || result.status !== 0 || result.signal) throw new Error("Windows could not verify private Studio filesystem permissions. Use a local NTFS directory owned by this user and run Studio from an unelevated terminal.");
-  return result.stdout.trim();
+  // One long-lived Windows PowerShell per thread runs each check afresh.
+  const output = runWindowsPowerShell(`${WINDOWS_POWERSHELL_PREAMBLE} ${script}`, 10_000);
+  if (output === undefined) throw new Error("Windows could not verify private Studio filesystem permissions. Use a local NTFS directory owned by this user and run Studio from an unelevated terminal.");
+  return output;
 }
 
 function literal(value: string): string { return `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(value).toString("base64")}'))`; }
