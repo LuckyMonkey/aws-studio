@@ -66,6 +66,25 @@ test("picker retries bad input, preserves occupied paths and honours cancellatio
   assert.equal(result?.target, path.join(root, "my-app"));
 });
 
+test("a creation path asks only for the starter and keeps the given directory and name", async t => {
+  const root = scratch(t);
+  const one = { ...item, app: item.directory, commit: "a".repeat(40), files: () => [] };
+  const two = { ...one, id: "two", name: "Two", directory: "two", app: "two" };
+  const answers = ["9", "2", ""];
+  const result = await promptForStarter([one, two], async () => answers.shift()!, root, { directory: path.join(root, "orders") });
+  assert.deepEqual(answers, []);
+  assert.equal(result?.target, path.join(root, "orders"));
+  assert.equal(result?.name, "orders");
+  assert.equal(result?.selected.app, "two");
+  const named = ["", ""];
+  const custom = await promptForStarter([one], async () => named.shift()!, root, { directory: path.join(root, "app-dir"), name: "custom-app" });
+  assert.equal(custom?.target, path.join(root, "app-dir"));
+  assert.equal(custom?.name, "custom-app");
+  const declined = ["1", "n"];
+  assert.equal(await promptForStarter([one], async () => declined.shift()!, root, { directory: path.join(root, "kept") }), undefined);
+  assert.equal(existsSync(path.join(root, "kept")), false);
+});
+
 test("creation records the exact origin and initializes review only in the new copy", t => {
   const root = scratch(t);
   const origin = readStarterSelection();

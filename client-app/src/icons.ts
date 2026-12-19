@@ -20,8 +20,9 @@ export const ICONS = {
   agent: ["aws/agentcore", "Amazon Bedrock AgentCore"],
   stack: ["aws/cloudformation", "AWS CloudFormation stack"],
   unattached: ["generic/unplug", "Not created in application.ts"],
-  /** Issue badges (`src/issues.ts`): a red cross for every error, an amber triangle for a warning without its own glyph. */
+  /** Error badges use the white cross on red in light mode and the red cross on graphite in dark mode. */
   error: ["generic/x", "Error"],
+  errorBadge: ["generic/x-white", "Error"],
   warning: ["generic/triangle-alert", "Warning"],
   managed: ["generic/lock-keyhole", "Framework managed"],
   table: ["aws/dynamodb", "Amazon DynamoDB"],

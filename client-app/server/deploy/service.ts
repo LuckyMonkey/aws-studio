@@ -95,6 +95,7 @@ export class DeployService {
   private warmingSince?: number;
   private logsAttempt?: string;
   private localRead?: Promise<LocalRunView>;
+  private lastLocal?: LocalRunView;
 
   constructor(readonly root: string, private readonly broadcast: (event: string, data: unknown) => void, options: DeployServiceOptions = {}) {
     this.runtimeHost = options.operations === true && options.observeExistingContainers === true;
@@ -304,9 +305,21 @@ export class DeployService {
     await this.context.stopManaged();
   }
 
+  /** Use only an already completed observation. Never probe or reconcile from a cache consumer. */
+  cachedLocalStatus(): LocalRunView | undefined { return this.lastLocal; }
+
   /** Local observations do not trigger AWS discovery or machine prerequisite probes. */
   async localStatus(force = false) {
-    if (this.runtimeHost) return this.operationsClient!.localStatus(force);
+    if (this.runtimeHost) {
+      try {
+        const view = await this.operationsClient!.localStatus(force);
+        this.lastLocal = view;
+        return view;
+      } catch (error) {
+        this.lastLocal = undefined;
+        throw error;
+      }
+    }
     if (this.localRead) return this.localRead;
     this.localRead = this.readLocalStatus(force).finally(() => { this.localRead = undefined; });
     return this.localRead;

@@ -19,7 +19,12 @@ if (manifest.name !== "aws-studio" || !releaseVersion.test(manifest.version) ||
 
 const guides = ["FRAMEWORK", "DEV-DEPLOYMENT", "PROD-DEPLOYMENT", "DATABASE", "DATA-FEATURES", "PRISMA-ACCESS", "AGENTCORE"].map(name => `docs/${name}.md`);
 const playbooks = ["auth", "feature-build", "prod-deployment", "typed-contract-propagation"].map(name => `docs/playbooks/${name}.md`);
-const guidePaths = new Set([...guides, ...playbooks]);
+// Optional, versioned text guidance. Keep the package inventory explicit.
+const skills = [
+  "declarations", "auth-flows", "database-changes", "typed-contracts", "feature-across-workloads",
+  "dev-deployment", "prod-deployment", "agentcore", "network-and-egress", "workflows-and-events", "inputs-and-secrets",
+].map(name => `docs/skills/${name}/SKILL.md`);
+const guidePaths = new Set([...guides, ...playbooks, ...skills]);
 const explicit = new Set(["database/package.json", "cli/database/package.json", "cli/windows-job.ps1", "dev/compose.yml", "dev/Dockerfile", "dev/pgadmin/servers.json"]);
 function ships(file: string): boolean {
   if (explicit.has(file)) return true;
@@ -60,6 +65,9 @@ try {
     copyFileSync(from, to);
   }
   for (const guide of guidePaths) {
+    const from = path.join(root, guide);
+    const stat = lstatSync(from);
+    if (!stat.isFile() || stat.nlink !== 1 || realpathSync(from) !== path.join(realpathSync(root), guide)) throw new Error(`Expected regular guide: ${guide}`);
     const to = path.join(staging, guide);
     mkdirSync(path.dirname(to), { recursive: true });
     writeFileSync(to, guideForInstallation(guide));

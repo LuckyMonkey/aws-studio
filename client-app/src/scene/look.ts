@@ -34,11 +34,12 @@ const WEBSOCKET_BLUE = "#2F6FEB";
  * The map's DOM cards use the matching `map-error` and `map-warning` theme tokens.
  */
 export const ISSUE_COLOR = { error: "#ff5f6d", warning: "#f0b96b" } as const;
+export const ISSUE_COLOR_LIGHT = { error: "#c9303d", warning: "#b7791f" } as const;
 
 /** The dark plate behind a role badge's glyph, unless the badge has a backdrop of its own. */
 export const ROLE_BADGE_PLATE = "#121b28";
 
-/** Role badges with their own backdrop or artwork. Every other badge keeps the dark plate, its own icon and a border in its own tint. */
+/** Badges with their own backdrop and artwork in both themes. */
 export const ROLE_BADGE: Readonly<Partial<Record<IconKey, { readonly fill: string; readonly artwork?: IconKey }>>> = {
   // A solid tile like the event badge's, so it holds its colour on light and dark slabs at overview zoom.
   webSocket: { fill: WEBSOCKET_BLUE, artwork: "webSocketBadge" },
@@ -64,6 +65,7 @@ export const ICON_TINT: Readonly<Record<IconKey, string>> = {
   stack: AWS.integration,
   unattached: ISSUE_COLOR.warning,
   error: ISSUE_COLOR.error,
+  errorBadge: ISSUE_COLOR_LIGHT.error,
   warning: ISSUE_COLOR.warning,
   managed: "#a9c5e8",
   table: AWS.database,
@@ -352,7 +354,7 @@ export interface MapLook {
     readonly hovered: string;
     readonly selectedGlow: number;
   };
-  readonly badge: { readonly shadow: string; readonly plate: string };
+  readonly badge: { readonly shadow: string; readonly plate: string; readonly roles: typeof ROLE_BADGE };
   readonly islandHighlight: { readonly selected: string; readonly hovered: string };
   readonly hull: { readonly selected: string; readonly hovered: string };
   readonly wire: {
@@ -436,7 +438,7 @@ const DARK_LOOK: MapLook = {
     hovered: "rgba(255, 255, 255, 0.75)",
     selectedGlow: 0.4,
   },
-  badge: { shadow: "#04070b", plate: ROLE_BADGE_PLATE },
+  badge: { shadow: "#04070b", plate: ROLE_BADGE_PLATE, roles: ROLE_BADGE },
   islandHighlight: { selected: "rgba(167, 215, 255, 0.85)", hovered: "rgba(207, 229, 248, 0.6)" },
   hull: { selected: "rgba(255, 248, 230, 0.6)", hovered: "rgba(255, 255, 255, 0.35)" },
   wire: {
@@ -478,9 +480,6 @@ const LIGHT_INK: Rgb = [25, 30, 38];
 export const LIGHT_WIRE_CONTRAST = 3.5;
 /** A trim is an edge beside its own wall, not a lone mark; it stays a clear line without going muddy. */
 export const LIGHT_TRIM_CONTRAST = 2.4;
-
-/** The issue colours on a light ground: the theme tokens `--map-error` and `--map-warning` use the same values. */
-export const ISSUE_COLOR_LIGHT = { error: "#c9303d", warning: "#b7791f" } as const;
 
 const LIGHT_LOOK: MapLook = {
   theme: "light",
@@ -536,7 +535,10 @@ const LIGHT_LOOK: MapLook = {
     hovered: "#5b6574",
     selectedGlow: 0.3,
   },
-  badge: { shadow: "rgba(20, 26, 36, 0.35)", plate: ROLE_BADGE_PLATE },
+  badge: {
+    shadow: "rgba(20, 26, 36, 0.35)", plate: ROLE_BADGE_PLATE,
+    roles: { ...ROLE_BADGE, error: { fill: ISSUE_COLOR_LIGHT.error, artwork: "errorBadge" } },
+  },
   // An island answers in Studio's focus indigo (`--focus`), as dark's islands answer in pale blue.
   islandHighlight: { selected: "rgba(66, 82, 205, 0.72)", hovered: "rgba(66, 82, 205, 0.36)" },
   hull: { selected: "#1d2531", hovered: "rgba(29, 37, 49, 0.5)" },

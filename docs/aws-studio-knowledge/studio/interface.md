@@ -433,7 +433,7 @@ own exact-text session and navigation protection.
 | Global Activity | `GlobalActivity` in the persistent shell owns open/selected state and operation reads; shared log storage and one global operation-event observer continue on every route. Execution belongs to the runner or the operation's legacy service |
 | Agent preferences | `useAgentChat` owns the shared Conversation/Coding provider and each provider's model choice. `agent-preferences.ts` caches only these choices in browser local storage across reloads; unavailable storage keeps session choices usable |
 | Agent conversation | `useAgentChat` in the persistent shell owns transcript, draft, pending request and unread state. These survive mode switches, collapse and navigation, and reset on page reload |
-| Sightline display and projection | `GlobalActivity` owns Conversation/Sightline/Coding view selection; only the visible Sightline or Coding consumer subscribes to route, Studio and cached evidence. Workspace owners register lazy typed readers in `sightline/bridge.ts`, removed on unmount; they never read the projection back. Coding can explicitly capture bounded context; Conversation does not receive it |
+| Sightline display and projection | `GlobalActivity` owns Conversation/Sightline/Coding view selection; only the visible Sightline, Conversation or Coding consumer subscribes to route, Studio and cached evidence. Workspace owners register lazy typed readers in `sightline/bridge.ts`, removed on unmount; they never read the projection back. Coding can explicitly capture bounded context. Conversation uses a compact projection and per-project tool preferences |
 | Coding task observation and review | `useCodingTasks` owns browser queries/replay and repository-scoped task selection; durable task/proposal/approval state belongs to the independent host. Browser unmount does not cancel execution. `CodingPanel` owns the disposable composer and explicit task actions |
 | Shared deployment target resolution and observations | Pure mode-aware resolver and one persistent observer; TanStack Query owns data/errors/freshness. Consumer hooks subscribe without polling or issuing reads |
 | Specialized operational destination, inspection and approval | Owning workspace; shared deployment defaults never replace its explicit target, inspection action or review |
@@ -479,8 +479,8 @@ Agent offers editable suggestions, a pinned multiline composer, Codex/Claude and
 Markdown answers, copy, stop, retry and confirmed New chat. Replies can finish while
 Activity is selected without changing modes; a new-reply dot marks the Agent tab.
 Explicit `openActivity(job.id)` switches back to Activity. Conversation provides
-general Q&A with a fixed Studio overview, without reading live source/graph/log context;
-see [local coding agents](../../framework-studio/local-agent-lab.md).
+bounded Q&A with optional captured context, a Tools and skills dialog and expandable read-only results.
+See [local coding agents](../../framework-studio/local-agent-lab.md).
 `GlobalActivity` is memoized and consumes no route or Studio context, so navigation does
 not render it again. Open state, selected job, log DOM, and the reader's scroll position
 survive navigation. Job/log changes and tray interactions still update it normally.

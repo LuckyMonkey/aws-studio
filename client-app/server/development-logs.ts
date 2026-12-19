@@ -211,7 +211,7 @@ function recordedError(event?: DevelopmentLogEvent): string | undefined {
   return text?.replace(/\s*\n\s*/g, " ").trim() || undefined;
 }
 /** Every field comes from this operation's own records and the shared outcome policy. */
-function execution(
+export function developmentExecution(
   operation: DevelopmentLogOperation,
   observedAt: string,
 ): DevelopmentLogExecution {
@@ -270,90 +270,104 @@ function execution(
   };
 }
 
+/** Both consumers must prove a selected-resource observation in this run
+ * before the cache can return a cross-resource trace. */
+export async function readDevelopmentTracePage(
+  owner: DevelopmentLogReadOwner,
+  query: Record<string, unknown>,
+  model: ModeModel,
+  signal?: AbortSignal,
+): Promise<DevelopmentLogTracePage> {
+  if (
+    Object.keys(query).some(
+      (key) => !["mode", "resource", "runId", "traceId"].includes(key),
+    )
+  )
+    bad("Unsupported development trace query field.");
+  const parsed = readDevelopmentLogQuery(
+    { mode: query.mode, resource: query.resource, runId: query.runId },
+    model,
+  );
+  const traceId = text(query.traceId, "trace identity", 256),
+    runId = parsed.query.runId;
+  if (!parsed.scope || parsed.scope.kind === "unsupported")
+    bad("Choose a resource with local development trace evidence.");
+  if (
+    !traceId ||
+    !/^[A-Za-z0-9_.:/-]+$/.test(traceId) ||
+    !runId ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(runId)
+  )
+    bad("Choose a valid trace and its original runtime run.");
+  // Scope ownership is proven from sanitized cache evidence, never from an arbitrary trace ID.
+  const anchor = owner.readTrace
+    ? await readCache(() =>
+        owner.readTrace!({
+          runId: runId!,
+          traceId: traceId!,
+          resourceIds: parsed.query.resourceIds,
+          routeId: parsed.query.routeId,
+          limit: 24,
+        }),
+      )
+    : await readCache(() =>
+        owner.readEntries({ ...parsed.query, search: traceId, limit: 24 }),
+      );
+  signal?.throwIfAborted();
+  const anchored =
+    anchor.run?.runtimeSessionId === runId &&
+    anchor.entries.some(
+      (event) =>
+        event.runtimeSessionId === runId &&
+        event.correlation.traceId === traceId &&
+        parsed.query.resourceIds?.some(id => id === event.resource.id || event.relatedResourceIds.includes(id)) &&
+        (!parsed.query.routeId || event.resource.id === parsed.query.routeId || event.relatedResourceIds.includes(parsed.query.routeId)),
+    );
+  let page: DevelopmentLogTracePage;
+  if (!anchored)
+    page = {
+      ...anchor,
+      entries: [],
+      traceId: traceId!,
+      complete: false,
+      gaps: [
+        ...anchor.gaps,
+        {
+          reason: "source-unavailable",
+          at: anchor.observedAt,
+          message:
+            "This resource has no retained evidence for the requested trace.",
+        },
+      ],
+    };
+  else if (owner.readTrace)
+    page = await readCache(() =>
+      owner.readTrace!({ runId: runId!, traceId: traceId!, limit: 200 }),
+    );
+  else
+    page = {
+      ...anchor,
+      traceId: traceId!,
+      complete: false,
+      gaps: [
+        ...anchor.gaps,
+        {
+          reason: "source-unavailable",
+          at: anchor.observedAt,
+          message:
+            "Cross-resource trace evidence is unavailable from this cache reader.",
+        },
+      ],
+    };
+  return page;
+}
+
 /** Reads sanitized cache bytes only. It never starts a collector or runs operational commands. */
 export function developmentLogsRouter(owner: DevelopmentLogReadOwner) {
   const router = express.Router();
   router.get("/trace", (request, response) =>
     sendJson(response, async (): Promise<DevelopmentTrace> => {
-      const query = request.query;
-      if (
-        Object.keys(query).some(
-          (key) => !["mode", "resource", "runId", "traceId"].includes(key),
-        )
-      )
-        bad("Unsupported development trace query field.");
-      const parsed = readDevelopmentLogQuery(
-        { mode: query.mode, resource: query.resource, runId: query.runId },
-        owner.model(),
-      );
-      const traceId = text(query.traceId, "trace identity", 256),
-        runId = parsed.query.runId;
-      if (!parsed.scope || parsed.scope.kind === "unsupported")
-        bad("Choose a resource with local development trace evidence.");
-      if (
-        !traceId ||
-        !/^[A-Za-z0-9_.:/-]+$/.test(traceId) ||
-        !runId ||
-        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(runId)
-      )
-        bad("Choose a valid trace and its original runtime run.");
-      // Scope ownership is proven from sanitized cache evidence, never from an arbitrary trace ID.
-      const anchor = owner.readTrace
-        ? await readCache(() =>
-            owner.readTrace!({
-              runId: runId!,
-              traceId: traceId!,
-              resourceIds: parsed.query.resourceIds,
-              routeId: parsed.query.routeId,
-              limit: 24,
-            }),
-          )
-        : await readCache(() =>
-            owner.readEntries({ ...parsed.query, search: traceId, limit: 24 }),
-          );
-      const anchored =
-        anchor.run?.runtimeSessionId === runId &&
-        anchor.entries.some(
-          (event) =>
-            event.runtimeSessionId === runId &&
-            event.correlation.traceId === traceId,
-        );
-      let page: DevelopmentLogTracePage;
-      if (!anchored)
-        page = {
-          ...anchor,
-          entries: [],
-          traceId: traceId!,
-          complete: false,
-          gaps: [
-            ...anchor.gaps,
-            {
-              reason: "source-unavailable",
-              at: anchor.observedAt,
-              message:
-                "This resource has no retained evidence for the requested trace.",
-            },
-          ],
-        };
-      else if (owner.readTrace)
-        page = await readCache(() =>
-          owner.readTrace!({ runId: runId!, traceId: traceId!, limit: 200 }),
-        );
-      else
-        page = {
-          ...anchor,
-          traceId: traceId!,
-          complete: false,
-          gaps: [
-            ...anchor.gaps,
-            {
-              reason: "source-unavailable",
-              at: anchor.observedAt,
-              message:
-                "Cross-resource trace evidence is unavailable from this cache reader.",
-            },
-          ],
-        };
+      let page = await readDevelopmentTracePage(owner, request.query, owner.model());
       let result = buildDevelopmentTrace(page);
       let omittedEvents = 0;
       // The reconstructed model and its source events share one bounded response envelope.
@@ -436,7 +450,7 @@ export function developmentLogsRouter(owner: DevelopmentLogReadOwner) {
       const operations = groupDevelopmentLogOperations(read);
       const identified = operations
         .filter((operation) => operation.kind !== "event")
-        .map((operation) => execution(operation, page.observedAt))
+        .map((operation) => developmentExecution(operation, page.observedAt))
         .sort((a, b) => b.sequence - a.sequence);
       const ended = identified.filter((item) => item.endedAt),
         failed = identified.filter(developmentExecutionFailed),

@@ -1,5 +1,12 @@
 /** Compact contextual evidence, never tools, instructions, source access or operational authority. */
 export const CONVERSATION_CONTEXT_LIMIT = 6_000;
+/** The application overview's own allowance, so describing the app never displaces evidence. */
+export const CONVERSATION_APPLICATION_LIMIT = 8_000;
+/** What the server accepts: the evidence envelope plus the application allowance. */
+export const CONVERSATION_SERIALIZED_LIMIT =
+  CONVERSATION_CONTEXT_LIMIT + CONVERSATION_APPLICATION_LIMIT;
+/** At most this many workloads describe the application when nothing is selected. */
+export const CONVERSATION_WORKLOAD_LIMIT = 48;
 export interface ConversationContext {
   readonly schemaVersion: 1;
   readonly capturedAt: string;
@@ -27,15 +34,23 @@ export interface ConversationContext {
     }[];
   } | null;
   readonly application?: {
+    /** The app name from cdk-app/cdk.json. */
+    readonly name?: string;
+    /** The opening paragraph of the project's README: documentation, not a declaration. */
+    readonly summary?: string;
     readonly counts: {
       readonly workloads: number;
       readonly resources: number;
       readonly routes: number;
     };
+    /** Present only with no selection. */
     readonly workloads: readonly {
       readonly id: string;
       readonly name: string;
       readonly kind: string;
+      readonly role?: string;
+      /** The first sentence of the workload's authored Studio description. */
+      readonly description?: string;
     }[];
   };
   readonly observations: {
@@ -324,10 +339,28 @@ const contextCheck = obj(
         },
         ["description"],
       )(value),
-    application: obj({
-      counts: obj({ workloads: num, resources: num, routes: num }),
-      workloads: list(obj({ id: str(600), name: str(240), kind: str(80) }), 6),
-    }),
+    // Captured at 120, 600 and 180; server redaction markers can lengthen a string, as with `excerpt`.
+    application: obj(
+      {
+        name: str(240),
+        summary: str(800),
+        counts: obj({ workloads: num, resources: num, routes: num }),
+        workloads: list(
+          obj(
+            {
+              id: str(600),
+              name: str(240),
+              kind: str(80),
+              role: str(80),
+              description: str(300),
+            },
+            ["role", "description"],
+          ),
+          CONVERSATION_WORKLOAD_LIMIT,
+        ),
+      },
+      ["name", "summary"],
+    ),
     observations: obj(
       {
         availability: str(80),
@@ -409,12 +442,24 @@ const contextCheck = obj(
   },
   ["trace", "application"],
 );
+/** Compact JSON sizes of the application overview and of everything else, the evidence. */
+export function conversationEnvelopes(context: ConversationContext): {
+  readonly evidence: number;
+  readonly application: number;
+} {
+  return {
+    evidence: JSON.stringify({ ...context, application: undefined }).length,
+    application: context.application
+      ? JSON.stringify(context.application).length
+      : 0,
+  };
+}
 export function parseConversationContext(
   serialized: unknown,
 ): ConversationContext {
   if (
     typeof serialized !== "string" ||
-    serialized.length > CONVERSATION_CONTEXT_LIMIT
+    serialized.length > CONVERSATION_SERIALIZED_LIMIT
   )
     throw new Error("Studio context exceeds its budget.");
   const value: unknown = JSON.parse(serialized);

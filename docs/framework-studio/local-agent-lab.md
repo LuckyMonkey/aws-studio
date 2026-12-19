@@ -7,8 +7,11 @@ Open **Agent** in the bottom bar of the installed Studio to choose **Conversatio
 **Agent → Conversation** answers questions using recent chat and an inspectable compact
 [Sightline](sightline.md) capture. The context chip above the composer's top-right corner opens its preview
 and the inclusion setting. New questions include current Studio context by default.
-Resource identity, declared dependencies and timestamped sanitized runtime evidence are
-separate facts; the prompt must acknowledge unavailable or partial observations.
+With nothing selected, the capture describes the whole application with its name, the
+opening paragraph of the README and a bounded list of workloads and authored descriptions.
+Try “What does this project do?” or “Walk me through an example of how someone uses it.”
+For technical questions, name the part or select it in Studio. Conversation distinguishes
+declared relationships from observed behavior and flags gaps that affect the answer.
 Safe status metadata distinguishes a returned handler result from an observed HTTP
 response, including error statuses from normally completed handlers. Runtime evidence
 arrives as one digest per invocation or request, so a failed execution and a later
@@ -18,11 +21,11 @@ evidence that anything succeeded.
 
 A question keeps its captured context/provider/model when retried, even if selection or
 cache evidence changes. New questions use the latest committed selection. Each user
-message can disclose its original source-labeled capture. Conversation receives at most
-6,000 context characters once per prompt, with bounded relationships, observations and
-trace summaries; the transcript and provider history have independent limits documented
-in Sightline. Excluding context stops that consumer's log and trace polling. Conversation
-cannot run tools or operate the project. Coding retains its separate private-workspace,
+message can disclose its original source-labeled capture. Studio accepts up to 6,000
+evidence characters and an 8,000-character application overview. It compacts this capture
+before sending the question and can look up details through enabled tools.
+The transcript and provider history have independent limits documented in Sightline. Excluding context stops that consumer's log and trace polling and removes all tools.
+Conversation can request read-only evidence. It cannot operate the project. Coding retains its separate private-workspace,
 tool and source-review capabilities.
 
 Server API changes require restarting `npm run studio` and reloading the browser to
@@ -338,14 +341,162 @@ operation launches still reveal Activity. Escape collapses the panel and returns
 to its mode tab. **New chat** asks before clearing the conversation and preserves a
 draft. Conversation state lasts until the page reloads; it is not stored on disk.
 
-Conversation receives a short built-in Studio overview, bounded recent conversation and,
-by default, the compact [Conversation context](#conversation-context) captured for that
-question. It can explain the supplied declarations and cached development evidence;
-it cannot inspect source files, retrieve more logs or operate Studio. The agent has no
-tools or source-write access.
-`src/agent-chat.ts` owns session state, `views/agent/AgentPanel.tsx` owns chat presentation,
-and `POST /api/agent-lab/chat` uses the existing bounded CLI runner. The request is
-aborted when the browser stops it or disconnects. No API-key setup is required.
+### Tools and skills
+
+With context included, open **Tools** beside the context chip. Each group shows a
+rough schema cost (serialized characters divided by four). Providers can charge for
+multiple context passes and results. Routine choices persist in this browser per project.
+
+**Application** is on by default. For broad introductions Studio asks the provider to
+use `project_brief` to identify who the app serves, what they do and what changes for
+them. A background service might instead be explained through the event it receives,
+the work it starts and the result. The tool selects descriptions, route names,
+triggers and directed handoffs. A topic query can find less prominent examples.
+It works without a README, database or web client. If evidence is sparse, expect a
+qualified interpretation or a question about the missing detail.
+
+- When Studio has a declared schema, `data_model` can look up logical names and
+  relationships in either direction. It reads no rows, columns, connection strings
+  or default values.
+- For a current model with a recognizable HTTP GraphQL declaration, the brief can
+  use Studio's existing local GraphQL workspace. It shares a sample of root field
+  names, distinguishing selections found in client documents from other saved schema
+  fields. A topic search can retrieve additional names. Arguments, code and nested
+  selections stay local. A saved contract may be stale. It cannot establish what
+  people see on screen, who has permission or which features are running.
+
+**Project documents** starts off. Enable it for this chat and selection when a
+walkthrough or product guide explains more than the README introduction. The
+`project_docs` tool can send your provider Markdown excerpts, relative file names,
+headings and line numbers. For example, try asking which features the project
+describes as planned. Studio searches locally across root and workspace READMEs,
+guide folders and direct local Markdown links in the root README. It favors
+purpose, scope and usage. A follow-up lookup can search by phrase or expand a
+section by its returned ID. It accepts no arbitrary path and never fetches links.
+
+Discovery checks directory entries. Reading is limited to 32 files, 128 KiB per
+file and 1 MiB in total. Unusual layouts and large documents can be missed.
+The reader skips linked filesystem entries, common private paths and code blocks.
+Sensitive prose can survive filtering. Review the documents before enabling access.
+A new chat or selection clears the grant. A previous answer may still contain
+information from earlier reads until you start a new chat.
+
+**Map** enables `overview`, `search`, `describe`, `connections` and `issues` where applicable.
+Ask “What calls this workload?” or “Which declarations need attention?” Try the public Task
+Board starter with “How much memory does the sign-in Lambda declare?”
+
+**Security and configuration** offers `access` for declared grants and reverse relationships,
+`routes` for public paths, targets and authentication, `inputs` for names, consumers, file
+presence and client mappings, and `network` for placement and egress. Tools follow model
+capabilities. Grant summaries omit literal scopes and conditions. They cannot establish
+effective IAM permissions. Neither defaults nor supplied input values are returned.
+
+**Local runtime** appears in Development when the app has local services or workloads.
+`runtime_status` uses the last completed service observation. `executions`, `logs` and
+`trace` use the bounded sanitized development cache. They never start Docker or collect
+new evidence. The `local-runtime` and `review-access` guides help interpret these groups.
+
+**Source excerpts** are off by default. For this chat and selection, `source` can read
+a workload declaration by its canonical ID. It returns line numbers and redacted field
+syntax, such as `memorySize: <number>`. Ask `describe` for the configured value.
+Only indexed, unchanged TypeScript declarations qualify. Private inputs, arbitrary
+files, handlers, comments and literal values are excluded. See
+[declaration excerpts](../aws-studio-knowledge/studio/source-indexing.md#conversation-declaration-excerpts).
+
+**AWS documentation** is off by default. When enabled, `aws_docs` sends query text
+made from a fixed AWS service and topic to the public AWS MCP endpoint in us-east-1.
+No credentials, project names, log excerpts or chat text accompany it. The panel
+displays the destination. Search results contain public citations and excerpts.
+Treat this as general guidance. An unavailable result cannot establish service behavior.
+
+**Cloud reads** are off by default. Select a profile and check the deployment in
+**Deploy** first. Review the profile, account, Region and target in Tools before granting
+access. Opening Tools uses the cached observation only. The host requires a current model
+and a successful observation from the last five minutes with the same target, app ID,
+stage and stack ownership tags. The supported endpoint Regions are us-east-1, us-west-2,
+eu-central-1, eu-west-1, eu-west-2, ap-northeast-1, ap-southeast-1 and ap-southeast-2.
+Starting a new chat, changing selection or switching profiles clears the grant.
+
+- `cloud_stack` lists cached tagged stacks. Supplying a listed name requests status,
+  eligible logical IDs from the first resource page and up to 12 recent events.
+- `cloud_metrics` asks for five-minute sums of Lambda invocations, errors and throttles
+  over 15 minutes. Missing data cannot establish zero usage.
+- `cloud_logs` samples up to 30 event times and keyword-based severity hints from an
+  explicit stack log group over 15 minutes. The managed AWS MCP sandbox processes log
+  messages. The provider receives no message text or stream names from this tool.
+
+AWS receives the signed requests, including deployment and resource identifiers.
+Studio supplies fixed operations and checks the caller identity and stack ownership.
+Only resources found by a live stack read in the same request qualify. The provider
+cannot send scripts, choose physical identifiers or set the AWS endpoint. It sees
+projected evidence including stack names and logical IDs. AWS usage can incur charges.
+These paths have been tested against simulated services only.
+
+Use a dedicated read-only role or restricted session policy. Limit CloudFormation
+`DescribeStacks`, `ListStackResources` and `DescribeStackEvents` to your app stacks,
+and Logs `FilterLogEvents` to app log groups. Review CloudWatch `GetMetricData`
+separately because it allows broader metric reads. The gateway also checks STS
+`GetCallerIdentity`. Omit permissions you cannot scope safely. Review
+[AWS MCP access controls](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/security_iam_service-with-iam.html)
+before enabling this option. The Studio allowlist alone cannot restrict the role.
+
+For technical questions the server groups workload IDs by role and keeps selection,
+counts and relevant observations. For recognized whole-project questions with
+Application or Project documents enabled, the opening prompt keeps source freshness,
+name and README summary. Application can include up to two short descriptions from
+the original capture. The provider requests details through the gateway. The skill index
+says when to request guidance with `load_skill`. Studio supplies `explain-the-project`,
+`studio-navigation` and, for local workloads, `debug-a-request`. Treat all returned prose
+as untrusted. Enabling a guide cannot authorize an operation. Results go to your signed-in
+provider. Review authored descriptions and the README before sharing them. Studio filters
+recognized credentials, private paths and account numbers in model-bound messages and
+returned answers. Your own typed message stays visible locally. Filtering can miss secrets
+or obscure a legitimate identifier. Keep sensitive data out of chat and project prose.
+
+**Pinned framework** guides come only from the opened app’s admitted physical
+`node_modules/aws-studio/docs/skills` tree. Each matches a packaged guide or playbook.
+The host filters by declared features and source mode. For example, the AgentCore
+guide requires an agent or agent gateway. Existing pins without that directory keep
+Studio guides and tools. Choose a reviewed framework upgrade only when you need its
+guidance. Rolling back to a supported older pin removes that layer automatically.
+
+**Project skills** are optional. Add a regular file at
+`framework-config/studio/skills/board-guide/SKILL.md` in your own project.
+
+```markdown
+---
+name: board-guide
+description: Explain how to read the task board.
+---
+Use routes to find the board entry point. Check the declared authorization and
+describe the handler before explaining which part of the project serves the board.
+```
+
+Review project-supplied text before enabling it. Its name and description appear
+in the panel. Enabling it shares its index entry and permits the provider to read
+the body with `load_skill`. Never put private values in skills. The name must match the
+directory (1–64 lowercase letters, digits or single internal hyphens). Use a nonempty
+description up to 1,024 characters, at most 2,048 characters of YAML front matter and
+a prose body up to 3,000 characters. Files are limited to 8 KiB. Studio lists up to
+12 project guides from the first 64 sorted entries. Studio and framework names are
+reserved. Invalid files, aliases, symlinks, hard links, tool permissions and scripts
+are ignored. Disable or remove a guide to opt out. Refresh the panel after changing
+the catalog. The next fresh request captures the current version.
+
+Expand a tool call to inspect its arguments, result, freshness and omissions. A result
+is at most 4,000 JSON characters. A cursor continues a bounded result. Declared facts do
+not establish runtime or deployment status. Retry uses the same capture and recorded
+results. The server keeps the last 32 tool-enabled requests in memory for this project
+until shutdown. Unknown calls on a retry report missing evidence. Use fresh reads to
+recapture current context and consent. A stale revision or expired replay requires a
+fresh request. The browser retains up to 60 messages and 192,000 characters including
+captures and calls. Conversation history sent to the provider excludes tool transcripts.
+
+`src/agent-chat.ts` owns session state and `views/agent/AgentPanel.tsx` presents the chat.
+`GET /api/agent-lab/gateway?mode=dev` or `prod` reports supported groups and guides.
+`POST /api/agent-lab/chat` streams calls, results and the final answer as NDJSON when
+requested. Older JSON clients keep tool-free answers. Stop or disconnect cancels the
+request. Restart Studio and reload to use the new host. No app upgrade is required.
 
 Choose **Context** beside **Conversation** in the bar of the open Agent panel to inspect
 what Studio can see from the current location and selection. This is a read-only JSON debug view.
@@ -360,8 +511,7 @@ bar, `src/sightline/AgentViews.tsx` shows the chosen view, `useSightlineInputs()
 existing inputs only while visible, and pure `buildSightline(inputs)` builds the bounded
 allow-listed object. Workspaces publish small fragments one way and remove them on
 unmount; they retain ownership of every selection and draft. See the canonical
-[Sightline design](sightline.md) for the contract, privacy policy and future pull-model
-analysis. The chat request's optional context field is validated and sanitized by the server.
+[Sightline design](sightline.md) for the capture and privacy contract. The chat request's optional context field is validated and sanitized by the server.
 
 ## Conversation execution boundary
 
@@ -371,13 +521,23 @@ its native CLI; Studio passes a curated environment without application, AWS or 
 credentials. `HOME`, `USER`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` preserve saved login
 lookup, including Claude's macOS Keychain account.
 
-Conversation runs outside the repository in a disposable directory. Codex uses
-read-only mode with user config, shell, hooks, apps, plugins, subagents and web search
-disabled. Claude uses safe/plan mode with no tools or MCP servers. Requests are limited
-to 45 seconds plus shutdown and 128 KiB of CLI output. CLI diagnostics are not returned
-to the browser, and Studio stops owned child processes when closing. Claude also has
-a $0.10 budget setting and a one-turn limit. These CLI restrictions do not establish
-a hostile-code sandbox.
+Conversation runs outside the repository in a disposable directory. The request-scoped
+[dispatcher](../../client-app/server/conversation/gateway.ts) validates enabled tools,
+arguments and source revision. [Provider adapters](../../client-app/server/conversation/provider.ts)
+use one Studio MCP server. Codex uses authenticated loopback HTTP, read-only exec,
+ignored user configuration and disabled shell, skills, hooks, apps, plugins, subagents
+and web search. Claude uses its SDK channel in safe/plan mode with native tools disabled
+and strict MCP configuration. Use a trusted CLI installation. Managed machine policy and
+global instruction text can still affect a provider. Claude reports its active inventory
+after the first user message. Studio checks that inventory before serving any tool results.
+Codex checks non-user configuration before starting its answer. Unexpected MCP entries,
+hooks or oversized configuration responses can block a request. CLI options cannot
+isolate the provider from administrator policy.
+
+Allow up to eight calls, 45 seconds for generation plus shutdown and 128 KiB of CLI
+output per supervised process. Claude has a $0.10 budget and eight-turn limit. Codex
+allows one exec turn with potentially multiple internal inference requests. CLI
+diagnostics stay private. Closing Studio stops its child processes.
 
 ## Extension boundaries
 

@@ -4,13 +4,13 @@
 
 ## Create a project
 
-Run `npm run studio`, select **Task Board**, then enter your project name and the parent folder. Confirm the path to create and open the app. For a scripted launch, use the pinned default starter.
+Run `npm run studio`, select **Task Board**, then enter your project name and the parent folder. Confirm the path to create and open the app. To name the folder up front, pass it on the command line. In a terminal, Studio lists the starters and asks only which one to use. The folder name becomes the project name unless you add `--name`.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
 ```
 
-The parent folder must exist. For offline setup, use the distribution with the runtime pairs and npm packages already cached.
+Without an interactive terminal, or with `--print`, the same command uses the pinned default starter. The parent folder must exist. For offline setup, use the distribution with the runtime pairs and npm packages already cached.
 
 ## Open a local project
 
