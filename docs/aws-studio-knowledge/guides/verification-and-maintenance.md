@@ -106,7 +106,8 @@ arbitrary source rewrite needs explicit qualification.
    dispatch `verify.yml` on the branch with `publish=false` and
    `scope=windows` for the restricted installer,
    `scope=windows-runtime` for CLI supervision, log persistence, the pinned
-   agent host's named pipe, credential-file permissions and Docker job
+   agent host's named pipe, upgrade polling, the PowerShell helper, private
+   directories, source and credential-file permissions and Docker job
    supervision under that same user, including child environment
    preservation, or `scope=drawer` for both Chromium themes and viewport
    sizes. These focused scopes cannot qualify a release.
@@ -132,8 +133,12 @@ The exporter fixture uses the CDK project configuration for source analysis
 and excludes unrelated ambient test types from its TypeScript program.
 
 The development framework sets `PSModulePath` inside the Windows PowerShell
-supervisor and file permission probes before loading cmdlets. These helpers
-use only built-in modules. The supervised app keeps its own environment.
+supervisor, process identity and file permission probes before loading cmdlets.
+The startup token probe runs in a fresh process and loads directly in Node
+before dependency installation. Repeated permission checks share one PowerShell
+process per thread. Each check reads the current ACL again. The worker runs
+only built-in modules, independent of the calling thread's loader hooks.
+The supervised app keeps its own environment.
 The Studio 1.0.1 installer still uses the original 1.0.0 framework archive.
 Its existing apps do not automatically receive this source fix. They can keep
 their pin and may still encounter slow shell startup on Windows hosts with

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createLineHost } from "../cli/windows-powershell";
+import { createLineHost } from "../cli/windows-security";
 
 // A stand-in for the Windows PowerShell loop that speaks the same line protocol.
 const FAKE = String.raw`
@@ -32,6 +33,24 @@ function host(t: test.TestContext) {
   t.after(() => { line.stop(); rmSync(directory, { recursive: true, force: true }); });
   return line;
 }
+
+test("the pre-install Windows probe loads in plain Node and its permission worker isolates caller preload hooks", () => {
+  // The real probe runs before npm ci. A worker inheriting a caller's loader
+  // would need to initialize it while the calling thread waits synchronously.
+  const preload = 'import { isMainThread } from "node:worker_threads"; if (!isMainThread) throw Error("unexpected worker preload");';
+  const script = `
+    import { assertWindowsUserContext, createLineHost } from "./windows-security.ts";
+    if (typeof assertWindowsUserContext !== "function") throw Error("missing installer probe");
+    const line = createLineHost(process.execPath, ["-e", ${JSON.stringify(FAKE)}]);
+    try {
+      if (line?.run("echo:ready", 5000) !== "ready") throw Error("permission worker failed to start");
+    } finally { line?.stop(); }
+  `;
+  const result = spawnSync(process.execPath, [
+    "--import", "data:text/javascript," + encodeURIComponent(preload), "--input-type=module", "-e", script,
+  ], { cwd: path.resolve(__dirname, "../cli"), encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+});
 
 test("one long-lived process answers synchronous requests in order with trimmed output", t => {
   const line = host(t);

@@ -359,6 +359,9 @@ test("starting development needs Docker, starts the stack detached, then watches
   const observer = new DeployService(root, () => {}, { env: { ...localEnvironment, LOCAL_AWS_PROFILE: "read-only-log-observer" },
     stateDirectory: observerState, observeExistingContainers: true });
   try {
+    // Join the constructor's in-flight Docker discovery. On Windows each
+    // supervised probe starts a native job before the log follower can launch.
+    await observer.localStatus();
     const deadline = Date.now() + 10_000;
     while (!observer.jobs.list().some(job => job.kind === "local-logs" && observer.jobs.log(job.id).lines.some(line => line.text.includes("Lambda invocation fixture: next"))) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
     const follower = observer.jobs.list().find(job => job.kind === "local-logs");
