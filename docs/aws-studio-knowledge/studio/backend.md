@@ -221,7 +221,9 @@ Node's synthetic Windows mode bits do not represent those permissions.
 The coordination database also retains a native checkout directory identity and prior
 locations, so reopening an idle renamed folder preserves its publication epoch and
 completed journal history. An active lease or pending recovery prevents adoption; a
-copied database cannot claim the original directory's identity. Legacy records without
+copied database cannot claim the original directory's identity. POSIX hosts match the
+recorded inode without its device number, which a restart can reassign; Windows also
+matches the persistent volume serial number. Legacy records without
 that identity require an absent former location and idle source before adoption.
 Operations storage can follow those verified prior locations only after its executions
 are finished and resolved and all operation locks and recovery holds are released. It
