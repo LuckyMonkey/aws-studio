@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { frameworkCompatibility as readCompatibility, studioDistribution } from "../../scripts/release-compatibility";
-import { readFrameworkArchive } from "../../scripts/framework-archive";
+import { assertStudioReviewExports, readFrameworkArchive } from "../../scripts/framework-archive";
 import { testProjectRoot } from "../../scripts/test-project";
 import { readStarterFiles, readStarterSelection } from "../../scripts/test-project-source.mjs";
 import { assertProjectReleaseLock, assertSupportedProjectRelease, bundledFrameworkVersion, describeStudioRelease, projectProtocol, readProjectRelease, resolveProjectInstallation, studioDistributionMetadata, studioInstallation, studioRelease, studioReleaseArchive } from "../server/project-release";
@@ -68,6 +68,19 @@ function bundledFixture(root: string) {
   const engines = manifest?.engines;
   return { bytes: entry.bytes, compatibility, ...(typeof engines?.node === "string" && typeof engines.npm === "string" ? { engines: { node: engines.node, npm: engines.npm } } : {}) };
 }
+
+test("the actual starter archive supplies the review modules used by the installed host", () => fixture((root) => {
+  // testProjectRoot uses a fresh source pack, which can mask stale vendor bytes.
+  const { bytes } = bundledFixture(root);
+  const file = path.join(root, "host.tgz");
+  writeFileSync(file, bytes);
+  const { manifest } = readFrameworkArchive(file);
+  assert.ok(manifest);
+  assertStudioReviewExports(manifest);
+  const exports = { ...manifest.exports as Record<string, string> };
+  delete exports["./contract-chain/ownership"];
+  assert.throws(() => assertStudioReviewExports({ exports }), /contract-chain\/ownership/);
+}));
 
 test("Studio finds the framework archive bundled in its own installation", () => fixture((root) => {
   const { bytes, ...expected } = bundledFixture(root);

@@ -34,7 +34,7 @@ changes. GraphQL's **Draft full contract task** opens the same Coding workflow.
 **Activity** lists Studio operations independently of provider availability.
 [Local agent setup and review](docs/framework-studio/local-agent-lab.md)
 
-From Studio 1.0.1, a new Task Board project records its creation source in
+A new Task Board project records its creation source in
 `aws-studio.starter.json` and starts with an unreviewed `graphql-chain.review.json`.
 Commit both with the app. Open **GraphQL → Schema** and choose **Check again**.
 Inspect the API, Codegen and client evidence in order, then record only the
@@ -56,6 +56,14 @@ Use **Review framework upgrade** from the app name to review the bundled release
 explicitly. Ordinary compatible edits keep the current pin. Commit the reviewed
 files with the new vendored archive so another clone can install the same release.
 Studio extends the starter's exact Git ignore exception for a new framework.
+
+Framework 1.1.0 adds [GraphQL access controls](docs/PRISMA-ACCESS.md) for
+additional rows written by a mutation. To refresh authorization facts after
+writes, pass a runtime factory to `createGraphQLAccessContext` as Task Board
+does. Existing integrations can keep a fixed runtime. Review the source and
+test both allowed and denied writes before removing app-specific guards.
+The new contract verifier can flag older proof as stale. Keep the existing
+receipts and review each affected stage before accepting new evidence.
 
 If an installation is interrupted, run the Studio launcher with
 `--project /path/to/projects/my-app --recover-upgrade` and follow its recovery
