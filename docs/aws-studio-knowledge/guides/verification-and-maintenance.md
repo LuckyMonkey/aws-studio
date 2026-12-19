@@ -69,7 +69,10 @@ Open a clean clone with `--project`. The [project installer](../../../client-app
 
 ### Support policy and publication
 
-Studio 1.0.1 targets protocol 1 and the exact public 1.0.0 Task Board framework.
+Studio 1.1.0 targets protocol 1 and bundles the same framework 1.1.0 archive as Task Board.
+The packer and startup tests check the review exports in the pinned archive because
+the development fixture installs a fresh build from source. Keep older apps on
+their own framework until a developer reviews an upgrade.
 No project pin advance or structural migration is required. Retain the original
 [Studio distribution](https://github.com/drmatt13/aws-studio/releases/tag/v1.0.0)
 with SHA-256 `3f8b70b00cfea7515c1604edc3a33b7262ba6fbf7ab16b42b5c78bd30c107162`
@@ -105,8 +108,11 @@ arbitrary source rewrite needs explicit qualification.
    pushes and merges never trigger release qualification. For a native regression,
    dispatch `verify.yml` on the branch with `publish=false` and
    `scope=windows` for the restricted installer,
-   `scope=windows-runtime` for CLI supervision and log persistence under
-   that same user, including child environment preservation, or `scope=drawer` for both Chromium themes and viewport
+   `scope=windows-runtime` for CLI supervision, log persistence, the pinned
+   agent host's named pipe, upgrade polling, the PowerShell helper, private
+   directories, source and credential-file permissions and Docker job
+   supervision under that same user, including child environment
+   preservation, or `scope=drawer` for both Chromium themes and viewport
    sizes. These focused scopes cannot qualify a release.
 5. With publication authority, dispatch once on main with `scope=release`
    and `publish=true`. **Release qualification** requires source, catalog,
@@ -130,14 +136,16 @@ The exporter fixture uses the CDK project configuration for source analysis
 and excludes unrelated ambient test types from its TypeScript program.
 
 The development framework sets `PSModulePath` inside the Windows PowerShell
-supervisor and file permission probes before loading cmdlets. These helpers
-use only built-in modules. The supervised app keeps its own environment.
-The Studio 1.0.1 installer still uses the original 1.0.0 framework archive.
-Its existing apps do not automatically receive this source fix. They can keep
-their pin and may still encounter slow shell startup on Windows hosts with
-large module catalogs. Qualify the fix with the next independent framework
-release before offering its reviewed pin update. No app edits or migrations
-are needed to keep using the existing release.
+supervisor, process identity and file permission probes before loading cmdlets.
+The startup token probe runs in a fresh process and loads directly in Node
+before dependency installation. Repeated permission checks share one PowerShell
+process per thread. Each check reads the current ACL again. The worker runs
+only built-in modules, independent of the calling thread's loader hooks.
+The supervised app keeps its own environment.
+The Studio 1.1.0 installer includes these changes. Existing apps on framework
+1.0.0 can keep their pin and may still encounter slow shell startup on Windows
+hosts with large module catalogs. To update app-side behavior, review the
+framework upgrade separately.
 
 The [CI test reporter](../../../.github/scripts/required-tests.mjs) rejects
 pending tests, unexpected skips and empty suites. Review [named exclusions](../../../.github/scripts/reviewed-skips.json)
@@ -209,7 +217,7 @@ artifact in the new Studio distribution. [Independent release decision](../archi
 | Historical packer and fixture pins | Studio toolchain | Reference application toolchain |
 | --- | --- | --- |
 | Studio 1.0.0 with Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
-| Studio 1.0.1 candidate with retained Framework 1.0.0 | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
+| Studio 1.1.0 candidate with Framework 1.1.0 or retained 1.0.0 apps | Node 26.13.0 and npm 11.20.0 | Node 24.22.2 and npm 11.19.1 |
 
 Use the archive integrity to distinguish the public 1.0.0 build from earlier internal fixtures. Qualify an actual artifact on each intended
 native host and runtime pair before advertising support. A source workspace
@@ -221,7 +229,7 @@ directory whose parent exists.
 
 ```sh
 npm_config_cache=/path/to/npm-cache /path/to/node26/bin/node scripts/verify-studio-distribution.mjs \
-  /path/to/aws-studio-1.0.1-distribution.tar.gz /path/to/node26/bin/node \
+  /path/to/aws-studio-1.1.0-distribution.tar.gz /path/to/node26/bin/node \
   /path/to/node24/bin/node /path/to/new-smoke-directory
 ```
 

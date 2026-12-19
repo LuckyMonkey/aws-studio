@@ -176,5 +176,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
   if (!root || !state) process.exitCode = 2;
   else void Promise.resolve().then(() => startAgentHost(root, state, undefined, releaseDirectory ? readAgentRuntimeRelease(releaseDirectory) : undefined)).then(host => {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => { void host.close().then(() => process.exit(0), () => process.exit(1)); });
-  }, error => { process.exitCode = error instanceof AgentRuntimeError && error.status === 409 ? 0 : 1; });
+  }, error => {
+    // A launcher that captures stderr can show why the host stopped.
+    process.stderr.write(`Agent host could not start: ${error instanceof Error ? error.message : "unknown error"}\n`);
+    process.exitCode = error instanceof AgentRuntimeError && error.status === 409 ? 0 : 1;
+  });
 }

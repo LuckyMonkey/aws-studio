@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { MessagePort } from "node:worker_threads";
 import { createPrivateDirectorySync } from "aws-studio/cli/private-files";
 import { assertWindowsPrivatePaths, currentUserSid } from "aws-studio/cli/windows-security";
 import { createAwsExecutionSnapshot, disposeAwsExecutionSnapshots } from "aws-studio/cli/aws-connections";
@@ -83,6 +84,7 @@ test("private directory disposal preserves a replacement path", () => {
 
 test("Windows private groups batch native preparation and verification without passing contents in arguments", { skip: process.platform !== "win32" }, context => {
   const f = fixture(); currentUserSid();
+  const requests = context.mock.method(MessagePort.prototype, "postMessage");
   const spawn = childProcess.spawnSync, marker = "SYNTHETIC_PRIVATE_CONTENTS"; let launches = 0;
   context.mock.method(childProcess, "spawnSync", ((command: string, args: readonly string[], options: object) => {
     launches++; assert.equal(JSON.stringify(args).includes(marker), false); assert.equal(JSON.stringify(options).includes(marker), false);
@@ -91,7 +93,15 @@ test("Windows private groups batch native preparation and verification without p
   syncBuiltinESMExports();
   try {
     const owned = createPrivateDirectorySync(path.join(f.root, "group-"), { "owner.json": marker, config: marker, credentials: marker });
-    try { assert.equal(launches, 2); }
+    try {
+      const scripts = requests.mock.calls.map(call => call.arguments[0]?.script).filter(script => typeof script === "string");
+      assert.equal(launches, 0, "no PowerShell process per file");
+      assert.equal(scripts.length, 2, "one directory creation and one group verification");
+      for (const script of scripts) {
+        assert.equal(script.includes(marker), false);
+        assert.equal(script.includes(Buffer.from(marker).toString("base64")), false);
+      }
+    }
     finally { owned.dispose(); }
   } finally { context.mock.restoreAll(); syncBuiltinESMExports(); f.dispose(); }
 });

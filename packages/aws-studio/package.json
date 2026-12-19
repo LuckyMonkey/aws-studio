@@ -1,6 +1,6 @@
 {
   "name": "aws-studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Framework configuration, backend runtime, and local execution through explicit entry points.",
   "private": true,
   "engines": {

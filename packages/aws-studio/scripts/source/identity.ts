@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
-import { currentUserSid } from "../../cli/windows-security";
+import { currentUserSid, WINDOWS_POWERSHELL_PREAMBLE } from "../../cli/windows-security";
 export { currentUserSid } from "../../cli/windows-security";
 
 import type { ExecutionIdentity } from "./execution-identity";
@@ -15,7 +15,7 @@ const windowsPowerShell = () => path.join(process.env.SystemRoot ?? "C:\\Windows
 function windowsProbe(script: string): unknown {
   // Use the installed Windows component directly, without profiles, a shell,
   // request-controlled script text, or a dependency on PowerShell 7 / WMIC.
-  const result = spawnSync(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; ${script}`], {
+  const result = spawnSync(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `${WINDOWS_POWERSHELL_PREAMBLE} ${script}`], {
     encoding: "utf8", timeout: 5000, maxBuffer: 32 * 1024, windowsHide: true, shell: false,
   });
   if (result.error || result.signal || result.status !== 0) return undefined;
@@ -85,7 +85,7 @@ export async function observeExecutions(identities: readonly ExecutionIdentity[]
   if (pids.length) try {
     if (process.platform === "win32") {
       const filter = pids.map(pid => `ProcessId = ${pid}`).join(" OR ");
-      const script = `$ErrorActionPreference='Stop'; $items=@(Get-CimInstance -ClassName Win32_Process -Filter '${filter}' | ForEach-Object { $o=Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid; if ($o.ReturnValue -ne 0) { throw 'Process owner unavailable' }; [ordered]@{ pid=[int]$_.ProcessId; userSid=[string]$o.Sid; started=$_.CreationDate.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } }); ConvertTo-Json -InputObject $items -Compress`;
+      const script = `${WINDOWS_POWERSHELL_PREAMBLE} $items=@(Get-CimInstance -ClassName Win32_Process -Filter '${filter}' | ForEach-Object { $o=Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid; if ($o.ReturnValue -ne 0) { throw 'Process owner unavailable' }; [ordered]@{ pid=[int]$_.ProcessId; userSid=[string]$o.Sid; started=$_.CreationDate.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } }); ConvertTo-Json -InputObject $items -Compress`;
       const { stdout } = await execute(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], { timeout: 5000, maxBuffer: 1024 * 1024, windowsHide: true, shell: false });
       const values: unknown = JSON.parse(stdout.trim());
       if (!Array.isArray(values)) throw new Error("Process evidence is not an array.");

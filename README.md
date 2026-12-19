@@ -102,7 +102,7 @@ on a recent Mac. Run `npm run verify` for the full local suites. To open Task Bo
 run `npm run studio -- --project ../aws-studio-starter-projects/task-board`.
 Use the picker to create an independent app for your own changes.
 
-Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
+Studio 1.1.0 bundles framework 1.1.0. Existing apps can open on 1.0.0 and keep their lockfile, local changes and review records. To use the updated GraphQL authorization APIs, [review the framework upgrade](QUICKSTART.md#adopt-a-framework-capability). New Task Board apps use the new framework, record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
 
 Use `npm run pack` for a new framework build. For a host-only update, pass the original vendored archive to `npm run pack:studio -- <destination> <archive>`. Only the [release qualification workflow](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases) promotes a tested candidate.
 
