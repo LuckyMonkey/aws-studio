@@ -19,6 +19,14 @@ Use [Data features](DATA-FEATURES.md) for changes inside the existing GraphQL en
 Use [AgentCore](AGENTCORE.md) for the `agents`, `gateways` and `tools` sections: agents, the tools they
 call through explicit reusable Gateways, and the browser and local lanes for both.
 
+## Conversation guidance
+
+This release source includes short read-only guides in `docs/skills/<name>/SKILL.md`.
+They summarize the installed guides and playbooks for Studio’s Conversation panel.
+The host can load a relevant guide on demand with the reader’s choices. It never
+executes skill scripts. Apps on a release without these files can continue on their
+existing pin. A Studio update alone does not replace the framework or its guidance.
+
 ## Package boundaries
 
 The shared packages have distinct responsibilities:

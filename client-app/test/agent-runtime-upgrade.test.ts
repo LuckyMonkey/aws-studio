@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { MessagePort } from "node:worker_threads";
 import { AGENT_RUNTIME_VERSION } from "../shared/agent-runtime";
 import { AgentRuntimeUpgradeController, pendingAgentRuntimeRelease, readAgentRuntimeUpgrade, readAgentRuntimeUpgradeHistory, type RuntimeUpgradeHooks, type UpgradeHost } from "../server/agent-runtime/runtime-upgrade";
 import { readAgentRuntimeRelease, releaseHash } from "../server/agent-runtime/runtime-release-manifest";
@@ -368,9 +369,11 @@ test("upgrade controller acquisition rejects aliased databases without changing 
 test("warm Windows upgrade polling does not launch native permission probes", { skip: process.platform !== "win32" }, t => {
   const f = fixture(), controller = f.controller();
   const probe = t.mock.method(childProcess, "spawnSync");
+  const requests = t.mock.method(MessagePort.prototype, "postMessage");
   syncBuiltinESMExports();
   try {
     for (let index = 0; index < 10; index++) assert.equal(controller.status(), undefined);
     assert.equal(probe.mock.callCount(), 0);
+    assert.equal(requests.mock.calls.some(call => typeof call.arguments[0]?.script === "string"), false);
   } finally { probe.mock.restore(); syncBuiltinESMExports(); f.cleanup(); }
 });

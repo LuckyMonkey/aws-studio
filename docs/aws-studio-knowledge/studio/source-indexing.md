@@ -6,6 +6,7 @@ read_when:
   - Explaining a read-only field or missing inferred edge
 source:
   - client-app/server/source/index.ts
+  - client-app/server/conversation/source.ts
   - client-app/server/source/capabilities.ts
   - client-app/server/source/permission-rules.ts
   - client-app/shared/permission-readiness.ts
@@ -109,6 +110,24 @@ error. The application retains its strict CDK cloud-edge check before stack comp
 | Native relationship inference | `scanCdkLinks` in [cdk-links.ts](../../../client-app/server/source/cdk-links.ts): supported direct constructors/aliases and native S3/SQS/SNS/DynamoDB/Cognito/EventBridge patterns |
 | Safe evidence snippets | `sourceEvidence` in [evidence.ts](../../../client-app/server/source/evidence.ts): strips comments/redacts literal/template/regex contents while retaining structural names |
 | Description and display-name metadata | [string-map.ts](../../../client-app/server/source/string-map.ts) shares literal-map reading for `descriptions.ts` and `naming-metadata.ts`; those writers retain their own validation and exact original AST spans |
+
+## Conversation declaration excerpts
+
+The optional [source tool](../../../client-app/server/conversation/source.ts) is off by default.
+It accepts a canonical workload ID in the selected mode. A fresh model, matching declaration
+origin, indexed value span and accepted file fingerprint are required. The tool checks the
+configuration path, rejects links and files over 512 KiB, and compares SHA-256 before parsing
+the current bytes. Private inputs, generated files, stacks, Studio metadata, templates, CDK
+output, caches and lockfiles are outside its scope. It never follows imports or opens handlers.
+
+The provider receives up to 32 excerpts in authored order with one-based line numbers.
+They show direct public field syntax such as `methods: […]`, conditional expressions and
+spread markers. The tool renders only approved names and syntax from the exact declaration.
+It omits values, identifiers inside expressions, comments, neighboring declarations, environment
+maps and secrets. A spread can change the effective setting. Use `describe` for evaluated
+facts and the relative file location. See the [privacy and freshness tests](../../../client-app/test/conversation-source.test.ts).
+
+## Native CDK evidence
 
 CDK inference deliberately skips unsupported loops, conditions, helper indirection and dynamic expressions. A missing edge is not proof of absence. A source-supported edge is not proof that its stack is constructed or deployed. Edges retain provenance and supported-removal metadata; arbitrary native statements must remain source-owned. [Graph model](graph-model.md) owns how those distinctions reach the UI.
 

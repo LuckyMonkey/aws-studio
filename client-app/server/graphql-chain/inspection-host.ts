@@ -10,6 +10,7 @@ import { DependencyObservationChangedError, dependencyObservationGeneration, wit
 import { watchContractSources, type SourceWatcher } from "./source-watcher";
 import { assertContractInspectionNode, ChainInspectionError, inspectionFailure } from "aws-studio/contract-chain/inspection-diagnostics";
 import { EditError } from "aws-studio/source/io";
+import { checkContractPolicy } from "../agent-runtime/contract-control";
 
 const root = process.argv[2];
 if (!root || !path.isAbsolute(root) || !process.send) throw new Error("The fixed inspection host requires its repository and private IPC.");
@@ -38,8 +39,7 @@ function flushInputs(): void {
   try {
     const scan = fullScan, files = [...pendingInputs];
     pendingInputs.clear(); fullScan = false;
-    let changed = scan ? inputs.notified(undefined) : false;
-    if (!scan) for (const file of files) changed = inputs.notified(file) || changed;
+    const changed = scan ? inputs.notified(undefined) : inputs.notifiedAll(files);
     if (changed) { generation++; process.send?.({ type: "invalidated", generation }); publishSources(); }
   } catch { lease = undefined; watcher?.close(); watcher = undefined; process.send?.({ type: "watch-unavailable" }); }
 }
@@ -55,6 +55,14 @@ const watching = (async () => { try {
   inputs = new GraphQLChainWatchInputs(root);
 } catch { process.send?.({ type: "watch-unavailable" }); } })();
 
+function assertCompatiblePolicy(root: string): void {
+  const policy = checkContractPolicy(root);
+  if ("code" in policy) {
+    lease = undefined;
+    throw new ChainInspectionError(409, policy);
+  }
+}
+
 process.on("message", async (message: { type?: string; id?: number; fresh?: boolean; cacheOnly?: boolean }) => {
   if (message.type !== "inspect" || !Number.isSafeInteger(message.id)) return;
   if (closing || activeInspectionId !== undefined) return;
@@ -63,6 +71,8 @@ process.on("message", async (message: { type?: string; id?: number; fresh?: bool
   try {
     assertContractInspectionNode();
     await watching;
+    // Includes the cache-only revalidation under the approval writer's source lease.
+    assertCompatiblePolicy(root);
     const began = generation;
     if (!inspector) {
       loadedDependencyGeneration = dependencyObservationGeneration(root);
@@ -87,6 +97,7 @@ process.on("message", async (message: { type?: string; id?: number; fresh?: bool
     flushInputs();
     assertLoadedDependencyGeneration(root);
     if (began !== generation) observation = await inspector.inspect(false, true);
+    assertCompatiblePolicy(root);
     progress("publish");
     lease = undefined;
     if (watcher && inputs) try { lease = establishContractSourceLease(root, observation, captureContractSourceProjection(root), inputs.dependencyStamp()); } catch { /* A failed projection cannot preserve old approval. */ }

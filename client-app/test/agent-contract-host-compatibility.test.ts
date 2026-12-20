@@ -1,16 +1,98 @@
 import { platformSourceRoot, testProjectRoot, testProjectScratch } from "../../scripts/test-project";
 import assert from "./support/assert";
-import { studioContractControl } from "../server/agent-runtime/contract-control";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { checkContractPolicy, studioContractControl } from "../server/agent-runtime/contract-control";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { AgentTaskClient } from "../server/agent-runtime/client";
 import { nativeAgentOptions } from "../server/agent-runtime/host";
+import { GraphQLChainService } from "../server/graphql-chain/service";
+import { projectContractInspection } from "../server/agent-runtime/contract-validation";
+import { fingerprint } from "aws-studio/contract-chain/core";
+import { GraphQLChainReviews } from "../server/graphql-chain/review";
 import type { AgentRuntimeRelease } from "../server/agent-runtime/runtime-release-manifest";
 import type { AgentWorkspace } from "aws-studio/source/workspace";
 import { contractTaskFixture } from "./support/contract-propagation";
-import { portableProofPolicy, projectVerifierRoot } from "aws-studio/contract-chain/portable-identity";
+import { CONTRACT_PROOF_POLICY_FILES, portableProofPolicy, projectVerifierRoot } from "aws-studio/contract-chain/portable-identity";
+import { ChainInspectionError } from "aws-studio/contract-chain/inspection-diagnostics";
+
+function verifierFixture(t: TestContext) {
+  const directory = testProjectScratch("verifier-policy-"), root = path.join(directory, "project");
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  function copy(name: string) {
+    const target = path.join(root, name);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(testProjectRoot, name), target);
+  }
+  for (const name of [".nvmrc", "package.json", "node_modules/aws-studio/package.json"]) copy(name);
+  for (const name of CONTRACT_PROOF_POLICY_FILES) copy("node_modules/aws-studio/" + name);
+  const gate = "node_modules/aws-studio/scripts/source/source-gate.ts";
+  return { root, state: path.join(directory, "state"),
+    drift: () => appendFileSync(path.join(root, gate), '\nthrow new Error("Do not execute project code");\n'),
+    restore: () => copy(gate), remove: () => rmSync(path.join(root, gate)) };
+}
+
+test("the inspection child and agent build the same real worker for a project outside Studio", async t => {
+  const { root } = verifierFixture(t);
+  const service = new GraphQLChainService(root);
+  try {
+    // Exercise the actual fork and worker bundles. Substituting fixed worker bytes
+    // hides any difference between the two bundlers' working directories.
+    const { chain } = await service.inspect(true);
+    const identity = await projectContractInspection().identity!(root);
+    assert.equal(chain.revision, fingerprint([identity, null]));
+  } finally { await service.dispose(); }
+});
+
+test("explicit inspection, review, renewal and cache-only acceptance refuse incompatible project verifier bytes", async t => {
+  const fixture = verifierFixture(t), { root } = fixture;
+  assert.deepEqual(checkContractPolicy(root), portableProofPolicy());
+  fixture.drift();
+  const service = new GraphQLChainService(root), reviews = new GraphQLChainReviews(service);
+  try {
+    const { revision: expectedRevision } = await service.read();
+    assert.equal((await service.read()).inspection?.status, "stale", "ordinary reads do not start policy checks");
+    const mismatch = (error: unknown) => error instanceof ChainInspectionError && error.status === 409 &&
+      error.diagnostic.code === "CONTRACT_POLICY_MISMATCH" && /Studio distribution.*pinned framework/.test(error.message);
+    await assert.rejects(service.inspect(true), mismatch);
+    const failed = await service.read();
+    assert.equal(failed.inspection?.diagnostics?.[0]?.code, "CONTRACT_POLICY_MISMATCH");
+    assert.ok(failed.links.every(link => !link.actions.length));
+    await assert.rejects(reviews.review({ expectedRevision, scope: { kind: "baseline" } }), mismatch);
+    await assert.rejects(reviews.renew({ expectedRevision, stage: "api", run: "sequential" }), mismatch);
+    await assert.rejects(service.revalidate(), mismatch);
+    for (const file of ["graphql-chain.review.json", "graphql-chain.approvals.json"]) assert.equal(existsSync(path.join(root, file)), false);
+    fixture.remove();
+    await assert.rejects(service.revalidate(), (error: unknown) => error instanceof ChainInspectionError && error.diagnostic.code === "CONTRACT_POLICY_UNAVAILABLE");
+    fixture.restore();
+    assert.deepEqual(checkContractPolicy(root), portableProofPolicy());
+  } finally { await service.dispose(); }
+});
+
+test("a matching pinned agent cannot mask Studio and project drift or block ordinary Coding", async t => {
+  const fixture = verifierFixture(t), client = new AgentTaskClient(fixture.root, fixture.state);
+  const task = contractTaskFixture(), forwarded: string[] = [];
+  const prompt = { requestKey: "project-checker-drift", provider: "codex" as const, prompt: "Preserve current source behavior." };
+  const request = { ...prompt, contract: task.contract!.context, contractRun: "sequential" as const };
+  const info = { capabilities: ["contract-proof-v1", "contract-runs-v1"], contractPolicyDigest: portableProofPolicy().digest, contractControlDigest: studioContractControl(platformSourceRoot) };
+  Object.assign(client, { ping: async () => info, get: async () => task, call: async (route: string) => { forwarded.push(route); return task; } });
+  const mismatch = { status: 409, message: /Studio distribution.*pinned framework/ };
+  try {
+    await client.submit(request);
+    fixture.drift();
+    await assert.rejects(client.submit(request), mismatch);
+    await assert.rejects(client.action(task.id, "continue", { contractRun: "sequential" }), mismatch);
+    for (const action of ["resume", "continue", "approve", "refresh"] as const) await assert.rejects(client.action(task.id, action), mismatch);
+    assert.deepEqual(forwarded, ["/tasks"]);
+    Object.assign(client, { get: async () => ({ ...task, contract: undefined }) });
+    await client.submit(prompt);
+    await client.action(task.id, "approve");
+    fixture.restore();
+    await client.submit(request);
+    assert.deepEqual(forwarded, ["/tasks", "/tasks", `/tasks/${task.id}/approve`, "/tasks"]);
+  } finally { client.close(); }
+});
 
 test("an obsolete host cannot receive bypassed advancing or Apply requests for retained contracts", async t => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-contract-old-host-"));

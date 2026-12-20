@@ -3,7 +3,7 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFrameworkArchive } from "./framework-archive";
+import { assertStudioReviewExports, readFrameworkArchive } from "./framework-archive";
 import { frameworkCompatibility, projectProtocol, releaseIsOlder, studioDistribution } from "./release-compatibility";
 import { readStarterFiles, readStarterSelection, writeStarterFiles } from "./test-project-source.mjs";
 import { vpcEndpointServicesModule } from "../packages/aws-studio/scripts/vpc-endpoint-services";
@@ -52,6 +52,7 @@ try {
     release.frameworkIntegrity && framework.integrity !== release.frameworkIntegrity) {
     throw new Error(`The Studio distribution must bundle the exact aws-studio ${release.frameworkVersion} archive.`);
   }
+  assertStudioReviewExports(framework.manifest);
   const compatibility = frameworkCompatibility(release.frameworkVersion, framework.manifest.studioCompatibility);
   if (!compatibility || compatibility.protocol !== projectProtocol || releaseIsOlder(release.version, compatibility.minimumStudio)) {
     throw new Error(`Studio ${release.version} cannot bundle framework ${release.frameworkVersion}.`);
@@ -64,7 +65,7 @@ try {
   }).split("\0").filter(Boolean);
   for (const file of new Set(gitFiles)) {
     if (!existsSync(path.join(root, file)) || /(?:^|\/)(?:\.[^/]+|node_modules|test|tests|fixtures)(?:\/|$)/.test(file) ||
-      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || !/\.(?:[cm]?[jt]s|tsx|json|ps1)$/.test(file)) continue;
+      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || (!/\.(?:[cm]?[jt]s|tsx|json|ps1)$/.test(file) && !/^client-app\/server\/conversation\/skills\/[a-z0-9-]+\/SKILL\.md$/.test(file))) continue;
     copyReleaseFile(installation, file);
   }
   for (const file of [

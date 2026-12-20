@@ -331,13 +331,20 @@ saved schema and authored operations and can run without a Coding task.
 The chain has the same source-only meaning in both Source modes. Sightline identifies
 all GraphQL routes but captures no chain contents, tokens, variables or execution results.
 
+**Propagate with agent** opens a sequential Coding draft from a current inspection.
+It starts at the earliest unverified stage, includes downstream decision scopes,
+and requires explicit behavior and evidence for every scope. **Start propagation**
+checks the revision before the first submission. Only **Approve and apply** can
+integrate the proposal and request fresh saved-source approval. A completed run
+observed in progress refreshes the chain even when matching hashes arrive first.
+
 **Draft Pothos task**, **Draft client task**, and **Draft full
 contract task** open **Agent → Coding** with an editable suggested prompt. The developer
 starts the task from the shared composer and reviews any proposed files before applying
 them. An existing unsent Coding draft is retained until the developer chooses which
 prompt to use. For an existing contract run, **Open in Coding** on the **Contract update**
 card selects the saved task, which retains its checkpoint evidence and continuation
-controls. Saved-source checks and approval stay in GraphQL. The rail shows
+controls. The rail shows
 **Source SHA-256** on the left and **Generated SHA-256** on the right of each
 downstream block. Database has only the output hash. Source shows the upstream content
 bound by the recorded approval, or **Not recorded**; it never copies the live predecessor
@@ -363,15 +370,19 @@ never starts the runtime. The Cognito ID token stays in the transient composer a
 only with execution. Selected mutations require confirmation. The page reports stopped,
 starting, unavailable, validation, loading, error and response states separately.
 
-With no recorded review, **Record reviewed baseline** first asks for explicit API and client
-behavior decisions and their source or user evidence, then opens the exact record diff before
-**Record review** saves it. All independent checks must pass. API and client reviews use the
+With no recorded review, choose **Check again**. Once all independent checks pass,
+**Record reviewed baseline** leads the chain header on all three tabs. This single review
+covers all models and all three handoffs, including when their hashes are already in sync.
+Enter the explicit API and client behavior decisions and their source or user evidence.
+**Review evidence** opens the exact record diff before **Record review** saves it.
+Background reads pause submission while keeping the text fields editable. API and client reviews use the
 same decision form; it starts empty and never silently adopts Coding decisions. Preparation
 errors preserve the typed decisions and focus their explanation. Later Prisma changes
 are acknowledged per model, followed by a repository/API review against the current compiled
 contract. Client review requires verified API/Codegen confidence and passing client/consumer/
 integration checks. Identical downstream outputs permit explicit no-op reconciliation; they
-do not bypass upstream review. These actions update only `graphql-chain.review.json`.
+do not bypass upstream review. Studio saves receipts in `graphql-chain.review.json` and
+records who accepted each new receipt in `graphql-chain.approvals.json`.
 The details distinguish local checks from effective confidence and explain changed inputs,
 blocking predecessors and the next required check/review. Previous fingerprints and results
 remain labeled historical information when their inputs are stale or unavailable; they
@@ -433,7 +444,7 @@ own exact-text session and navigation protection.
 | Global Activity | `GlobalActivity` in the persistent shell owns open/selected state and operation reads; shared log storage and one global operation-event observer continue on every route. Execution belongs to the runner or the operation's legacy service |
 | Agent preferences | `useAgentChat` owns the shared Conversation/Coding provider and each provider's model choice. `agent-preferences.ts` caches only these choices in browser local storage across reloads; unavailable storage keeps session choices usable |
 | Agent conversation | `useAgentChat` in the persistent shell owns transcript, draft, pending request and unread state. These survive mode switches, collapse and navigation, and reset on page reload |
-| Sightline display and projection | `GlobalActivity` owns Conversation/Sightline/Coding view selection; only the visible Sightline or Coding consumer subscribes to route, Studio and cached evidence. Workspace owners register lazy typed readers in `sightline/bridge.ts`, removed on unmount; they never read the projection back. Coding can explicitly capture bounded context; Conversation does not receive it |
+| Sightline display and projection | `GlobalActivity` owns Conversation/Sightline/Coding view selection; only the visible Sightline, Conversation or Coding consumer subscribes to route, Studio and cached evidence. Workspace owners register lazy typed readers in `sightline/bridge.ts`, removed on unmount; they never read the projection back. Coding can explicitly capture bounded context. Conversation uses a compact projection and per-project tool preferences |
 | Coding task observation and review | `useCodingTasks` owns browser queries/replay and repository-scoped task selection; durable task/proposal/approval state belongs to the independent host. Browser unmount does not cancel execution. `CodingPanel` owns the disposable composer and explicit task actions |
 | Shared deployment target resolution and observations | Pure mode-aware resolver and one persistent observer; TanStack Query owns data/errors/freshness. Consumer hooks subscribe without polling or issuing reads |
 | Specialized operational destination, inspection and approval | Owning workspace; shared deployment defaults never replace its explicit target, inspection action or review |
@@ -479,8 +490,8 @@ Agent offers editable suggestions, a pinned multiline composer, Codex/Claude and
 Markdown answers, copy, stop, retry and confirmed New chat. Replies can finish while
 Activity is selected without changing modes; a new-reply dot marks the Agent tab.
 Explicit `openActivity(job.id)` switches back to Activity. Conversation provides
-general Q&A with a fixed Studio overview, without reading live source/graph/log context;
-see [local coding agents](../../framework-studio/local-agent-lab.md).
+bounded Q&A with optional captured context, a Tools and skills dialog and expandable read-only results.
+See [local coding agents](../../framework-studio/local-agent-lab.md).
 `GlobalActivity` is memoized and consumes no route or Studio context, so navigation does
 not render it again. Open state, selected job, log DOM, and the reader's scroll position
 survive navigation. Job/log changes and tray interactions still update it normally.

@@ -132,6 +132,26 @@ exit 0 only for a complete current accepted receipt lineage, 1 for known drift, 
 or pending reviews, and 2 for unavailable evidence or command failure, including unavailable
 prerequisites beneath blocked stages. Missing receipts cannot pass.
 
+For an unreviewed app, choose **Check again** in GraphQL. When every check passes,
+**Record reviewed baseline** appears in the chain header. Review the API and client
+decisions and their evidence together. **Review evidence** shows the proposed changes
+before **Record review** saves the approval. A matching hash ledger alone displays
+**In sync** and still needs this first review.
+
+Studio checks the installed application's verifier against its own when checking
+saved source, revalidating approvals and starting guided work. A mismatch leaves
+the checkout untouched. With a development checkout and an app on the current
+release pin, use [the pinned launcher](../README.md#check-contracts-from-a-development-checkout).
+For another pin, open its matching Studio distribution.
+
+If Studio and `contract:check` disagree, compare the checker policy digest in **Proof
+lineage** with `policy.digest` in the latest local
+`.cache/framework-studio/graphql-chain/ci-report.json`. A source checkout can contain
+newer verifier code than a released archive with the same version. Use a Studio
+distribution built with the app's exact framework archive for that review. For a
+compatible host-only build follow [the packaging instructions](../README.md#work-on-studio-and-the-release).
+Recheck saved source in the matching installation before recording decisions.
+
 `contract:check` is the standalone `verify` CLI verb of the framework's verifier
 (`packages/aws-studio/scripts/contract-chain/cli.ts`, with `record` and `init`; `npm run contract:record`
 runs `record`). It independently executes the fixed
@@ -219,7 +239,20 @@ after checking the verified API, current generated files and passing client, con
 integration checks. Use `npm run contract:check` to verify the resulting chain. A private field can leave public SDL and
 generated GraphQL unchanged, but still requires model, API and client proof renewal.
 
-The GraphQL page has stage-specific draft shortcuts and **Draft full contract task**.
+For a saved Prisma edit, choose **Continue contract update** in Database, then
+**Check again** in GraphQL. **Propagate with agent** opens Coding at the earliest
+stage needing work. Describe the behavior and evidence for all affected fields.
+API decisions cover exposure, ownership, validation and writes. Client decisions
+cover selections and caching. State which fields must remain private. Only the
+remaining scopes appear. Choose **Start propagation** to check one candidate
+through the client stage. If saved input changes while drafting, check again
+and prepare a new request. The checkout stays unchanged until **Approve and apply**.
+
+Manual acceptance also updates stale hash entries for the stages you just
+reviewed. Existing matching timestamps and unrelated stages stay intact.
+When a stage has no ledger entry the rail reads its accepted receipt.
+
+The GraphQL page also has stage-specific draft shortcuts and **Draft full contract task**.
 They open **Agent → Coding** with a suggested prompt. Edit it and choose **Start coding
 task**, then review and apply proposed source changes. Return to GraphQL to check saved
 source and review the affected stages. Existing structured contract runs remain available

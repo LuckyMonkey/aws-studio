@@ -2,6 +2,29 @@ import assert from "./support/assert";
 import { test } from "node:test";
 import { buildContractCodingContext, contractDecisions, contractLinkForStage, contractStageForLink, nextContractStage, readContractCodingContext, readContractDecisions } from "../shared/contract-propagation";
 import { graphqlChainFixture, withChainLink } from "./support/graphql-chain";
+import { prepareContractRun, withContractInstructions } from "../src/graphql-chain-agent-request";
+
+test("guided runs cover only the remaining stages and require explicit instructions before submission", () => {
+  const chain = { ...graphqlChainFixture(), inspection: { status: "ready" as const }, fingerprints: "ready" as const };
+  const api = { statement: "Withhold this field. Preserve write restrictions.", evidence: "Product owner request." };
+  const client = { statement: "Preserve selections and cache keys.", evidence: "Existing operation tests." };
+  assert.throws(() => prepareContractRun(chain));
+  for (const link of chain.links) {
+    const changed = withChainLink(chain, { ...link, confidence: { status: "stale", blockedBy: [], diagnostics: [] } });
+    const draft = prepareContractRun(changed);
+    assert.equal(draft.stage, contractStageForLink(link.id));
+    assert.equal(draft.decisions.length, draft.stage === "api" ? 7 : 2);
+    assert.equal(withContractInstructions(draft, { api }), undefined);
+    assert.equal(withContractInstructions(draft, { api, client: { ...client, evidence: " " } }), undefined);
+    if (draft.stage === "api") assert.equal(withContractInstructions(draft, { client }), undefined);
+    const context = readContractCodingContext(withContractInstructions(draft, draft.stage === "api" ? { api, client } : { client }));
+    assert.ok(context.decisions.every(item => item.status === "established" && item.value === (["selection", "cache"].includes(item.kind) ? client : api).statement));
+    assert.ok(draft.decisions.every(item => item.status === "unresolved"));
+    for (const status of ["checking", "failed", "stale"] as const) assert.throws(() => prepareContractRun({ ...changed, inspection: { status } }));
+    assert.throws(() => prepareContractRun({ ...changed, record: "invalid" }));
+    assert.throws(() => prepareContractRun({ ...changed, fingerprints: "failed" }));
+  }
+});
 
 test("earliest stage uses chain confidence and preserves fully verified predecessors", () => {
   const chain = graphqlChainFixture();

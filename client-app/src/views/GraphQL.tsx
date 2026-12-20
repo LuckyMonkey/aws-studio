@@ -7,14 +7,14 @@ import type { GraphQLDocument } from "../../shared/graphql-workspace";
 import { codingTaskActive } from "../../shared/agent-runtime";
 import { graphqlChainApi } from "../graphql-chain-api";
 import { graphqlWorkspaceApi } from "../graphql-workspace-api";
-import { graphQLCodingDrafts } from "../graphql-chain-agent-request";
+import { graphQLCodingDrafts, prepareContractRun, propagationPrompt } from "../graphql-chain-agent-request";
 import { CONTRACT_STAGES, contractLinkForStage, contractStageForLink, nextContractStage, type ContractStage } from "../../shared/contract-propagation";
 import { openCodingTask, prepareCodingTask } from "../coding-task-navigation";
 import { useCodingTasks } from "../agent-tasks";
 import { api } from "../api";
 import { codegenProofRecovery, ledgerStatus, stageStatus, type ChainAvailability } from "../graphql-chain";
 import { ApiError } from "../http";
-import { AppWindow, CircleHelp, Compass, FileCode2, History, PenLine, RefreshCw } from "lucide-react";
+import { AppWindow, CircleHelp, ClipboardCheck, Compass, FileCode2, History, PenLine, RefreshCw } from "lucide-react";
 import { useStudio } from "../studio";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -83,10 +83,12 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const checking = chain.isFetching || chain.data?.inspection?.status === "checking";
   const reviewEvidenceCurrent = !chain.data?.inspection || chain.data.inspection.status === "ready";
   const { refetch } = chain;
-  const approvalChecks = useRef({ repository: repositoryRoot, covered: new Set<string>() });
+  const approvalChecks = useRef({ repository: repositoryRoot, covered: new Set<string>(), observed: new Set<string>() });
   useEffect(() => {
-    if (approvalChecks.current.repository !== repositoryRoot) approvalChecks.current = { repository: repositoryRoot, covered: new Set() };
-    if (!coding.list.data || coding.listError || chain.isFetching || chain.status === "pending" || chain.data?.inspection?.status === "checking" || chain.data?.fingerprints === "checking") return;
+    if (approvalChecks.current.repository !== repositoryRoot) approvalChecks.current = { repository: repositoryRoot, covered: new Set(), observed: new Set() };
+    if (!coding.list.data || coding.listError) return;
+    for (const task of coding.list.data.tasks) if (task.contract && task.contract.approval?.status !== "approved") approvalChecks.current.observed.add(task.id);
+    if (chain.isFetching || chain.status === "pending" || chain.data?.inspection?.status === "checking" || chain.data?.fingerprints === "checking") return;
     const pending = coding.list.data.tasks.filter(task => task.contract?.approval?.status === "approved" && !approvalChecks.current.covered.has(task.id));
     if (!pending.length) return;
     const checkedAt = Date.parse(chain.data?.inspection?.checkedAt ?? "");
@@ -94,7 +96,8 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
     // check cannot repeatedly restart it, including after a completed-task reload.
     for (const task of pending) approvalChecks.current.covered.add(task.id);
     if (chain.data?.inspection?.status === "ready" && pending.every(task => Date.parse(task.updatedAt) <= checkedAt)) return;
-    if (pending.every(task => task.contract && ledgerStatus(contractLinkForStage(task.contract.stage), chain.data?.nodes)?.shape === "passed")) return;
+    // The watcher can publish matching hashes before the new approval's independent check.
+    if (pending.every(task => !approvalChecks.current.observed.has(task.id) && task.contract && ledgerStatus(contractLinkForStage(task.contract.stage), chain.data?.nodes)?.shape === "passed")) return;
     readMode.current = "refresh"; void refetch(); void workspace.refetch();
   }, [repositoryRoot, coding.list.data, coding.listError, chain.data, chain.isFetching, chain.status, refetch, workspace.refetch]);
   const previousRevision = useRef(snapshotRevision);
@@ -114,12 +117,18 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const checkingEvidence = readOutdated || chain.data?.inspection?.status === "checking";
   const readingHashes = !chain.error && (chain.isPending || chain.data?.fingerprints === "checking");
   const checkingChain = readingHashes || checkingEvidence;
+  const reviewRevision = savedSourceCurrent && !chain.error && !readingHashes ? chain.data?.revision : undefined;
+  const baselineAvailable = !!reviewRevision && !!chain.data?.links.some(item =>
+    item.id === "prisma-pothos" && item.actions.some(action => action.kind === "acknowledge" && action.scope.kind === "baseline"));
   const loadingChain = chain.isPending && !chain.isFetched;
   const taskHistoryUnavailable = Boolean(coding.listError);
   const chainStatus = chain.data?.inspection?.status === "checking"
     ? chain.data.inspection.message ?? "Checking the contract chain in the background…"
     : readingHashes && !loadingChain ? "Reading saved contract hashes…"
-    : taskHistoryUnavailable ? "Task history is unavailable." : undefined;
+    : chain.data?.inspection?.status === "failed" ? "Check failed. See the contract details below."
+    : taskHistoryUnavailable ? "Task history is unavailable."
+    : chain.data?.inspection?.status === "stale" ? "Choose Check again to review saved changes or propagate them with an agent."
+    : baselineAvailable ? "All checks passed. Review the API and client decisions once to approve all three stages." : undefined;
   useEffect(() => {
     if (previousRevision.current !== snapshotRevision) { previousRevision.current = snapshotRevision; setReadOutdated(true); void refetch(); void workspace.refetch(); }
   }, [snapshotRevision, refetch, workspace.refetch]);
@@ -153,21 +162,21 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   const changeSection = (next: GraphQLSection, documentId?: string) => { if (onSectionChange) onSectionChange(next, documentId); else setLocalSection(next); };
   const explore = (document: GraphQLDocument) => { setPrepared({ id: crypto.randomUUID(), document }); changeSection("explorer", document.id); };
   const prepareReview = async (scope: ReviewScope, expectedRevision: string, decisions?: ContractReviewDecisions) => {
-    if (!chain.data || checking || !reviewEvidenceCurrent || pending !== "idle" || chain.data.revision !== expectedRevision) return;
+    if (checking || pending !== "idle" || reviewRevision !== expectedRevision) return;
     setProblem(undefined); setRecorded(undefined); setPending("reviewing");
     try { setReview(await graphqlChainApi.review({ expectedRevision, scope, ...(decisions ? { decisions } : {}) })); setDecisionReview(undefined); }
     catch (error) { restoreReviewOrigin.current = true; setProblem(error instanceof Error ? error.message : "The review could not be prepared."); }
     finally { setPending("idle"); }
   };
   const acknowledge = async (scope: ReviewScope) => {
-    if (!chain.data || checking || !reviewEvidenceCurrent || pending !== "idle") return;
+    if (!reviewRevision || pending !== "idle" || regenerating || (checking && scope.kind === "model")) return;
     reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setProblem(undefined); setRecorded(undefined);
-    if (scope.kind !== "model") { setDecisionReview({ scope, expectedRevision: chain.data.revision }); return; }
-    await prepareReview(scope, chain.data.revision);
+    if (scope.kind !== "model") { setDecisionReview({ scope, expectedRevision: reviewRevision }); return; }
+    await prepareReview(scope, reviewRevision);
   };
   const accept = async () => {
-    if (!review || checking || !reviewEvidenceCurrent || pending !== "idle" || chain.data?.revision !== review.expectedRevision) return;
+    if (!review || checking || pending !== "idle" || reviewRevision !== review.expectedRevision) return;
     setProblem(undefined); setPending("recording");
     try {
       const result = await graphqlChainApi.accept({ reviewId: review.reviewId, expectedRevision: review.expectedRevision });
@@ -219,6 +228,16 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   };
   const contractTasks = coding.list.data?.tasks.filter(task => task.contract && task.status !== "rejected") ?? [];
   const contractTask = contractTasks.find(task => codingTaskActive(task) || task.contract?.approval?.status === "checking") ?? contractTasks[0];
+  const canPrepare = !!reviewRevision && !!nextStage && chain.data?.inspection?.status === "ready"
+    && chain.data.fingerprints === "ready" && chain.data.record !== "invalid";
+  const checkFirst = chain.data?.inspection?.status === "stale" || chain.data?.inspection?.status === "failed";
+  const recommendDraft = !checkFirst && !baselineAvailable && !canPrepare;
+  const preparePropagation = () => {
+    if (!chain.data || !canPrepare) return;
+    setProblem(undefined);
+    try { prepareCodingTask(repositoryRoot, { id: crypto.randomUUID(), prompt: propagationPrompt, contract: prepareContractRun(chain.data) }); }
+    catch (error) { setProblem(error instanceof Error ? error.message : "Could not prepare contract propagation. Check saved source again."); }
+  };
   return (
     <div data-ui="graphql-workbench" className="flex h-full min-h-0 flex-col overflow-hidden">
       <h1 className="sr-only">GraphQL</h1>
@@ -237,9 +256,11 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
       <div ref={scrollRegion} data-ui="graphql-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
         <GraphQLChainBand chain={chain.data} selected={selectedId} focused={sectionLinks[activeSection]} availability={availability} status={chainStatus} checking={checkingEvidence} retained={!readOutdated} onSelect={id => { const target = linkSections[id]; if (target !== activeSection) changeSection(target); else setSelected(selectedId === id ? null : id); }}
           actions={<>
-            <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled("full")} onClick={() => draftContractTask("full")}><PenLine size={14} aria-hidden />{graphQLCodingDrafts.full.label}</Button>
-            <Button type="button" variant="quiet" className={taskHistoryUnavailable ? undefined : "invisible"} disabled={!taskHistoryUnavailable} onClick={coding.retry}><History size={14} aria-hidden />Retry task history</Button>
-            <Button ref={refreshButton} type="button" variant="quiet" disabled={checkingChain || regenerating || pending !== "idle"} aria-busy={checkingChain} onClick={check}><RefreshCw size={14} aria-hidden className={checkingChain ? "motion-safe:animate-spin" : undefined} />
+            {baselineAvailable ? <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={pending !== "idle" || regenerating} onClick={() => void acknowledge({ kind: "baseline" })}><ClipboardCheck size={14} aria-hidden />Record reviewed baseline</Button> : null}
+            {canPrepare ? <Button type="button" variant={baselineAvailable ? "quiet" : "primary"} className={baselineAvailable ? undefined : contractPrimaryClasses} disabled={pending !== "idle" || regenerating || taskHistoryUnavailable || !!contractTask && (codingTaskActive(contractTask) || contractTask.contract?.approval?.status === "checking")} onClick={preparePropagation}>Propagate with agent</Button> : null}
+            <Button type="button" variant={recommendDraft ? "primary" : "quiet"} className={recommendDraft ? contractPrimaryClasses : undefined} disabled={actionDisabled("full")} onClick={() => draftContractTask("full")}><PenLine size={14} aria-hidden />{graphQLCodingDrafts.full.label}</Button>
+            {taskHistoryUnavailable || !baselineAvailable && !canPrepare ? <Button type="button" variant="quiet" className={taskHistoryUnavailable ? undefined : "invisible"} disabled={!taskHistoryUnavailable} onClick={coding.retry}><History size={14} aria-hidden />Retry task history</Button> : null}
+            <Button ref={refreshButton} type="button" variant={checkFirst ? "primary" : "quiet"} className={checkFirst ? contractPrimaryClasses : undefined} disabled={checkingChain || regenerating || pending !== "idle"} aria-busy={checkingChain} onClick={check}><RefreshCw size={14} aria-hidden className={checkingChain ? "motion-safe:animate-spin" : undefined} />
               {/* Both labels share one cell so the button keeps the wider width: a background check never re-wraps the header. */}
               <span className="grid">
                 <span aria-hidden={checkingChain} className={cx("col-start-1 row-start-1", checkingChain && "invisible")}>Check again</span>
@@ -264,7 +285,7 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
             {recorded ? <Notice role="status" tone="success">{recorded}</Notice> : null}
             {/* The open gate's stem lands on the review it opens, so that review is the first card under the chain. */}
             {!chain.error && link && selectedStage ? <GraphQLChainDetails link={link} standing={standing} verification={chain.data?.verification} proof={chain.data?.proof} proofCurrent={savedSourceCurrent} retained={!readOutdated} onAcknowledge={scope => { void acknowledge(scope); }} pending={pending === "idle" && (checking || regenerating) ? "checking" : pending} onDraft={draftContractTask} onRegenerate={() => void runCodegenAction()} codegenLabel={codegenLabel} regenerating={regenerating} actionDisabled={actionDisabled(selectedStage)} /> : null}
-            <GraphQLContractWorkflow stage={nextStage} task={contractTask} taskCurrent={!coding.listError} sourceCurrent={!!chain.data && !chain.error && savedSourceCurrent} checking={regenerating || (nextStage !== null && actionDisabled(nextStage))} onStart={draftContractTask} onRegenerate={() => void runCodegenAction()} codegenLabel={codegenLabel} onOpen={task => openCodingTask(repositoryRoot, task)} />
+            <GraphQLContractWorkflow stage={nextStage} baseline={baselineAvailable} task={contractTask} taskCurrent={!coding.listError} sourceCurrent={!!chain.data && !chain.error && savedSourceCurrent} checking={regenerating || (nextStage !== null && actionDisabled(nextStage))} onStart={draftContractTask} onRegenerate={() => void runCodegenAction()} codegenLabel={codegenLabel} onOpen={task => openCodingTask(repositoryRoot, task)} />
             {chain.data?.history ? <GraphQLChainHistory history={chain.data.history} /> : null}
             {!loadingChain && (workspace.isPending ? <p role="status" className={workbenchEmptyClasses}>Reading GraphQL source…</p> : workspace.error ? <RetryNotice message={<>Couldn’t read GraphQL source. {workspace.error.message}</>} retryLabel="Retry source read" retrying={workspace.isFetching} onRetry={() => { void workspace.refetch(); }} /> : workspace.data ? <>
               <div hidden={activeSection !== "schema"} inert={activeSection !== "schema"}><GraphQLSchema schema={workspace.data.schema} /></div>
@@ -275,8 +296,8 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
           </div>
         </div>
       </div>
-      {decisionReview ? <GraphQLChainDecisionReview key={`${decisionReview.scope.kind}:${decisionReview.expectedRevision}`} scope={decisionReview.scope} expectedRevision={decisionReview.expectedRevision} currentRevision={chain.error || !reviewEvidenceCurrent ? undefined : chain.data?.revision} pending={pending === "reviewing" ? "reviewing" : checking ? "checking" : "idle"} problem={problem} onBack={() => { if (pending === "idle") { restoreReviewOrigin.current = true; setDecisionReview(undefined); setProblem(undefined); } }} onPrepare={decisions => { void prepareReview(decisionReview.scope, decisionReview.expectedRevision, decisions); }} /> : null}
-      {review ? <GraphQLChainReview review={review} pending={pending === "recording" ? "recording" : checking ? "checking" : "idle"} currentRevision={chain.error || !reviewEvidenceCurrent ? undefined : chain.data?.revision} problem={problem} onBack={() => { if (pending === "idle") { restoreReviewOrigin.current = true; setReview(undefined); setProblem(undefined); } }} onAccept={() => { void accept(); }} /> : null}
+      {decisionReview ? <GraphQLChainDecisionReview key={`${decisionReview.scope.kind}:${decisionReview.expectedRevision}`} scope={decisionReview.scope} expectedRevision={decisionReview.expectedRevision} currentRevision={reviewRevision} pending={pending === "reviewing" ? "reviewing" : checkingChain ? "checking" : chain.isFetching ? "reading" : "idle"} problem={problem} onBack={() => { if (pending === "idle") { restoreReviewOrigin.current = true; setDecisionReview(undefined); setProblem(undefined); } }} onPrepare={decisions => { void prepareReview(decisionReview.scope, decisionReview.expectedRevision, decisions); }} /> : null}
+      {review ? <GraphQLChainReview review={review} pending={pending === "recording" ? "recording" : checking ? "checking" : "idle"} currentRevision={reviewRevision} problem={problem} onBack={() => { if (pending === "idle") { restoreReviewOrigin.current = true; setReview(undefined); setProblem(undefined); } }} onAccept={() => { void accept(); }} /> : null}
     </div>
   );
 }

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { codingTaskActive, type CodingTask, type CodingTaskRequest } from "../shared/agent-runtime";
 import { agentTasksApi, type CodingEventPage } from "./agent-tasks-api";
+import { graphqlChainApi } from "./graphql-chain-api";
+import { STUDIO_REQUEST_BYTES } from "../shared/protocol";
 import { ApiError } from "./http";
 import { mergeCodingEvents } from "./coding-presentation";
 import { codingTaskSelectionKey, OPEN_CODING_TASK_EVENT, type CodingTaskNavigation } from "./coding-task-navigation";
@@ -108,8 +110,24 @@ export function useCodingTasks(visible: boolean, repository: string, options: { 
     catch (error) { setProblem(error instanceof Error ? error.message : String(error)); return false; }
     finally { action.current = false; setPending(undefined); }
   };
+  // Reject a stale draft before starting the agent host. Replaying the same POST after
+  // a lost response must still retrieve the task, even if the checkout has moved on.
+  const submittedKey = useRef<string | undefined>(undefined);
   return { list, listError, selected, select, task, events, eventsError, proposal, proposalError, problem, pending,
-    submit: (request: CodingTaskRequest) => run("Starting task", () => agentTasksApi.submit(request)),
+    clearProblem: () => setProblem(undefined),
+    submit: (request: CodingTaskRequest) => run("Starting task", async () => {
+      if (request.contract && request.requestKey !== submittedKey.current) {
+        if (new TextEncoder().encode(JSON.stringify(request)).byteLength > STUDIO_REQUEST_BYTES) {
+          throw new Error("The contract request is too large. Shorten the instructions or split the saved edits into smaller changes. Your draft is preserved.");
+        }
+        const current = await graphqlChainApi.load();
+        if (current.inspection?.status !== "ready" || current.fingerprints !== "ready" || current.revision !== request.contract.sourceRevision) {
+          throw new Error("Saved source changed or its check expired. Choose Check again in GraphQL, then prepare propagation from the current revision.");
+        }
+        submittedKey.current = request.requestKey;
+      }
+      return agentTasksApi.submit(request);
+    }),
     cancel: () => task && run("Cancelling task", () => agentTasksApi.cancel(task.id)),
     approve: () => task && proposal.data && run(task.status === "completed" ? "Retrying saved-source approval" : "Applying approved files", () => agentTasksApi.approve(task.id, proposal.data!.digest)),
     activate: () => task && proposal.data && run("Requesting Studio restart", () => agentTasksApi.activate(task.id, proposal.data!.digest)),

@@ -713,6 +713,8 @@ export interface Snapshot {
   readonly displayNames?: { readonly values: Readonly<Record<string, string>>; readonly problem?: string };
   readonly namingCapabilities?: Readonly<Record<string, import("./naming").NamingCapability>>;
   readonly descriptions: { readonly values: Readonly<Record<string, string>>; readonly problem?: string };
+  /** The opening paragraph of the project's README, as plain text: its own account of what it is. Documentation only. */
+  readonly projectSummary?: { readonly text: string; readonly file: string };
   readonly schema: DeclaredSchema;
   readonly databaseProblems: readonly string[];
   /** Changes whenever any watched file or input changes. */

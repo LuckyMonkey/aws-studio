@@ -336,9 +336,22 @@ test("Database publishes local choices and unsaved state without schema text or 
   expect(studio.requests.filter(request => /\/(apply|inspect|save|plan)$/.test(request.path))).toEqual([]);
 });
 
-test("WebSocket connection state updates without URLs, tokens or messages", async ({ page, studio }) => {
+test("WebSocket defaults that carry credentials stay unconfigured and out of Sightline", async ({ page, studio }) => {
   studio.reply("GET", "/api/websockets/defaults", route => route.fulfill({ json: {
     local: "ws://studio-fixture.invalid/local?token=SIGHTLINE_PRIVATE_SOCKET_TOKEN", apiGateway: "wss://studio-fixture.invalid/gateway?token=SIGHTLINE_PRIVATE_AWS_TOKEN",
+  } }));
+  await studio.goto("/websockets");
+  await openSightline(page);
+  await matches(page, { workspace: { panels: { local: { connection: "disconnected", configured: false }, aws: { availability: "not-loaded" } } } });
+  await expect(page.getByRole("region", { name: "Local", exact: true }).getByRole("textbox", { name: "Local connection URL", exact: true })).toHaveValue("");
+  const capture = await copied(page);
+  for (const marker of ["SIGHTLINE_PRIVATE_SOCKET_TOKEN", "SIGHTLINE_PRIVATE_AWS_TOKEN", "studio-fixture.invalid"]) expect(capture.text).not.toContain(marker);
+});
+
+test("WebSocket connection state updates without URLs, tokens or messages", async ({ page, studio }) => {
+  // The URLs themselves stay private. Credentials in a query are refused before they reach a panel, so the markers live in the path.
+  studio.reply("GET", "/api/websockets/defaults", route => route.fulfill({ json: {
+    local: "ws://studio-fixture.invalid/SIGHTLINE_PRIVATE_SOCKET_TOKEN/local?mode=local", apiGateway: "wss://studio-fixture.invalid/SIGHTLINE_PRIVATE_AWS_TOKEN/gateway",
   } }));
   await studio.goto("/websockets");
   await openSightline(page);

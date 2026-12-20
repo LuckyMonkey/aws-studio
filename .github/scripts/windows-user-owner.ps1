@@ -89,8 +89,15 @@ public static class StudioCiTokenOwner
                     case "runtime-tests":
                         args = "scripts/with-test-project.mjs node --import tsx --test --test-concurrency=1 " +
                             "packages/aws-studio/test/cdk/aws-connections.test.ts " +
+                            "packages/aws-studio/test/windows-powershell.test.ts " +
                             "packages/aws-studio/local/invocation/test/development-log-collector.test.ts " +
-                            "client-app/test/deploy-tether.test.ts";
+                            "client-app/test/deploy-tether.test.ts " +
+                            "client-app/test/agent-runtime-release.test.ts " +
+                            "client-app/test/agent-runtime-upgrade.test.ts " +
+                            "client-app/test/private-directory.test.ts " +
+                            "client-app/test/source-safety.test.ts " +
+                            "client-app/test/aws-connections-configuration.test.ts " +
+                            "client-app/test/deploy-service.test.ts";
                         break;
                     default: throw new ArgumentException("Unknown CI check");
                 }

@@ -6,7 +6,7 @@ import type { Prop, Scene, SceneEdge, SceneNode } from "./types";
 import { worldToScreen, type Bounds, type Camera, type Point, type Viewport } from "./camera";
 import { project } from "./iso";
 import { searchOpacity, type LandscapeFocus } from "./focus";
-import { bandTrim, DECK, GRAPHITE, hexRgb, ICON_TINT, MAP_LOOK, ROLE_BADGE, trimColor, type MapLook, type MapTheme } from "./look";
+import { bandTrim, DECK, GRAPHITE, hexRgb, ICON_TINT, MAP_LOOK, trimColor, type MapLook, type MapTheme } from "./look";
 import { connectionHoverEase, connectionVisible, EDGE_ALPHA, EDGE_HOVER_DURATION, inLens, offLens, restingAlpha } from "./connections";
 import type { EdgeCategory } from "../lookup";
 import { placeIslandTitle, surfaceOutline, type CardHit } from "./picking";
@@ -360,17 +360,20 @@ export class SceneRenderer {
       this.icons.set(key, entry.image);
       needed.add(entry);
     };
+    const artwork = new Set<IconKey>();
     for (const item of [...scene.nodes, ...scene.props]) {
-      load(item.icon, iconUrl(item.icon));
+      artwork.add(item.icon);
       if ("artworkUrl" in item && item.artworkUrl) load(item.artworkUrl, item.artworkUrl);
-      // Include both Errors-filter states so toggling it needs no additional load.
+      // Neither theme nor Errors-filter changes rebuild the scene.
       for (const errors of [true, false]) {
         for (const badge of Object.values(cornerBadges(item, errors))) {
-          const artwork = ROLE_BADGE[badge]?.artwork ?? badge;
-          load(artwork, iconUrl(artwork));
+          for (const look of Object.values(MAP_LOOK)) {
+            artwork.add(look.badge.roles[badge]?.artwork ?? badge);
+          }
         }
       }
     }
+    for (const key of artwork) load(key, iconUrl(key));
     for (const prop of scene.props) if (prop.serviceIcon) load(prop.serviceIcon, prop.serviceIcon);
     this.iconsPending = [...needed].some(entry => !entry.settled);
     if (this.iconsPending) void Promise.all([...needed].map(entry => entry.ready)).then(() => {
@@ -1123,7 +1126,7 @@ export class SceneRenderer {
     const mute = muted && this.mutes();
     const { y, size, padding } = ICON_BADGE;
     const x = management ? -ICON_BADGE.x - size : ICON_BADGE.x;
-    const badge = ROLE_BADGE[key];
+    const badge = this.look.badge.roles[key];
     const artwork = badge?.artwork ?? key;
     context.save();
     context.translate(tile.x, tile.y);
@@ -1155,7 +1158,8 @@ export class SceneRenderer {
     context.beginPath();
     context.roundRect(x, y, size, size, 4);
     context.setLineDash(ghost ? [3 * this.pixel, 3 * this.pixel] : []);
-    context.strokeStyle = ghost ? this.look.plaque.ghostStroke : rgba(mute ? this.mutedTint(hex(ICON_TINT[key])) : hex(ICON_TINT[key]), 0.75);
+    const tint = hex(ICON_TINT[artwork]);
+    context.strokeStyle = ghost ? this.look.plaque.ghostStroke : rgba(mute ? this.mutedTint(tint) : tint, 0.75);
     context.lineWidth = this.pixel;
     context.stroke();
     context.setLineDash([]);

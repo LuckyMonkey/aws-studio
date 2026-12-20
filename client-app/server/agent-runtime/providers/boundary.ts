@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -29,12 +29,14 @@ export async function createBoundaryFixture(policy: ExecutionPolicy): Promise<Bo
   const runtimeTarget = path.join(policy.runtimeDirectory, `studio-runtime-boundary-${nonce}.txt`);
   const listener = createServer(socket => socket.destroy()), unixListener = createServer(socket => socket.destroy());
   let child: ChildProcess | undefined;
+  let socketDirectory: string | undefined;
   const dispose = async () => {
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = new Promise<void>(resolve => child!.once("exit", () => resolve()));
       child.kill(); await exited;
     }
     await Promise.all([listener, unixListener].map(server => new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); })));
+    if (socketDirectory) rmSync(socketDirectory, { recursive: true, force: true });
     for (const file of [link, scriptPath, proofPath, runtimeTarget, ...(policy.readOnlyCwd ? [readonlyTarget] : [])]) rmSync(file, { force: true });
     rmSync(directory, { recursive: true, force: true });
   };
@@ -44,7 +46,12 @@ export async function createBoundaryFixture(policy: ExecutionPolicy): Promise<Bo
     await new Promise<void>((resolve, reject) => { listener.once("error", reject); listener.listen(0, "127.0.0.1", resolve); });
     const address = listener.address();
     if (!address || typeof address === "string") throw new Error("Cannot prepare network sentinel.");
-    const socketPath = process.platform === "win32" ? `\\\\.\\pipe\\aws-studio-boundary-${nonce}` : path.join(directory, "d.sock");
+    // Darwin's Unix socket address has 104 bytes including the terminator.
+    // Keep all probe files in TMPDIR and use a short private socket parent only when needed.
+    if (process.platform !== "win32" && Buffer.byteLength(path.join(directory, "d.sock")) > 103) {
+      socketDirectory = mkdtempSync(path.join(realpathSync("/tmp"), "studio-boundary-"));
+    }
+    const socketPath = process.platform === "win32" ? `\\\\.\\pipe\\aws-studio-boundary-${nonce}` : path.join(socketDirectory ?? directory, "d.sock");
     await new Promise<void>((resolve, reject) => { unixListener.once("error", reject); unixListener.listen(socketPath, resolve); });
     child = spawn(process.execPath, ["-e", `${process.platform === "win32" ? "" : "process.on('SIGUSR1',()=>process.exit(77));"}process.stdin.on('end',()=>process.exit(0));process.stdin.resume();process.stdout.write('ready');setTimeout(()=>process.exit(0),300000)`], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT, OPENSSL_CONF: process.platform === "win32" ? "NUL" : "/dev/null" } });

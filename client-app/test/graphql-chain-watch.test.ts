@@ -87,6 +87,26 @@ test("unknown native notifications cannot preserve confidence from identical met
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a burst of notifications reconciles the inventory once and keeps small edits precise", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "chain-watch-burst-"));
+  try {
+    writeFileSync(path.join(root, "contract.ts"), "before");
+    mkdirSync(path.join(root, "node_modules/tool"), { recursive: true });
+    const installed = Array.from({ length: 500 }, (_, index) => `node_modules/tool/${index}.js`);
+    for (const file of installed) writeFileSync(path.join(root, file), "before");
+    const inputs = new GraphQLChainWatchInputs(root), stamp = inputs.dependencyStamp();
+    assert.equal(inputs.notifiedAll(["contract.ts"]), true);
+    assert.equal(inputs.dependencyStamp(), stamp, "a source edit keeps the installed dependency identity");
+    assert.equal(inputs.notifiedAll(Array.from({ length: 500 }, (_, index) => `.cache/framework-studio/${index}.json`)), false, "a burst outside the contract is not a change");
+    for (const file of installed) writeFileSync(path.join(root, file), "after!");
+    const scans = t.mock.method(inputs, "notified");
+    assert.equal(inputs.notifiedAll(installed), true);
+    assert.equal(scans.mock.callCount(), 1, "an npm install must not rescan every installed file once per changed file");
+    assert.notEqual(inputs.dependencyStamp(), stamp);
+    assert.equal(inputs.changed(undefined), false, "the burst captured the current inventory");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("directory membership and fixed generated artifacts remain watched without cache noise", () => {
   const root = mkdtempSync(path.join(tmpdir(), "chain-watch-tree-"));
   try {

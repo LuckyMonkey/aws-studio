@@ -29,6 +29,8 @@ source:
   - client-app/src/operations/live.ts
   - client-app/src/operations/queries.ts
   - client-app/server/agent-runtime/
+  - client-app/server/conversation/
+  - client-app/shared/agent-cloud.ts
   - packages/aws-studio/scripts/source/source-gate.ts
   - client-app/server/evaluator/restricted.ts
   - client-app/server/graphql-chain/service.ts
@@ -219,7 +221,9 @@ Node's synthetic Windows mode bits do not represent those permissions.
 The coordination database also retains a native checkout directory identity and prior
 locations, so reopening an idle renamed folder preserves its publication epoch and
 completed journal history. An active lease or pending recovery prevents adoption; a
-copied database cannot claim the original directory's identity. Legacy records without
+copied database cannot claim the original directory's identity. POSIX hosts match the
+recorded inode without its device number, which a restart can reassign; Windows also
+matches the persistent volume serial number. Legacy records without
 that identity require an absent former location and idle source before adoption.
 Operations storage can follow those verified prior locations only after its executions
 are finished and resolved and all operation locks and recovery holds are released. It
@@ -280,7 +284,7 @@ All prefixes in this table are relative to `/api`.
 | `/stateful-resources` | `server/stateful-resources.ts`: lifecycle inventory, reviews and operations |
 | `/websockets/defaults` | Starting endpoint URLs; not a proxy for WebSocket traffic |
 | `/commands/:name` | Fixed allowlisted commands with bounded output and runtime |
-| `/agent-lab` | `/status` checks native CLI login; `/models?provider=codex\|claude` discovers the CLI's model choices without inference; `/chat` answers a bounded conversation with optional validated model selection, fixed product context and cancellation on disconnect. See [local coding agents](../../framework-studio/local-agent-lab.md) |
+| `/agent-lab` | `/status` checks native CLI login; `/models?provider=codex\|claude` discovers the CLI's model choices without inference; `/chat` answers a bounded conversation with optional validated model selection, optional captured context and cancellation on disconnect. `/gateway?mode=dev` or `prod` lists available read-only tools and skills. Tool-enabled chats stream NDJSON and support in-memory replay. See [local coding agents](../../framework-studio/local-agent-lab.md) |
 | `/agent-tasks` | Durable Coding list/submission; `/:id/events?after=<seq>` replay; proposal, cancel/resume, permission, reject, digest-bound contract continue/approve/refresh/activate and terminal cleanup; `/recovery` inspection and explicit typed restore/keep; `/runtime-upgrade` inspected host status and explicit UUID-bound host restart |
 
 Unknown API routes return JSON 404. There are no `/edits/undo` or `/edits/redo` routes.
@@ -471,6 +475,16 @@ that policy; its integrity is Studio's contract-control identity
 ([contract-control.ts](../../../client-app/server/agent-runtime/contract-control.ts)): the
 source host refuses contract work after it changes, each pinned host release records it, and
 the client admits a pinned host for contract runs only when policy and control both match.
+Explicit inspections and revalidation compare the actual Studio policy with the
+project's installed policy before evaluating source. A mismatch or unreadable
+policy leaves lightweight hash reads and ordinary Coding available. Use the
+[pinned launcher](../../../README.md#check-contracts-from-a-development-checkout)
+for a source checkout paired with the current release. A retained agent host
+must still match both identities before continuing or applying contract work.
+The inspection child uses Studio's loader and inherits the working directory in
+which Studio pins the agent. Both builds include relative paths in the validator
+and test reporter bytes that bind the task revision. The project root is an
+explicit argument and its selected Node runtime still runs the inspection.
 The host release records separate digests for Studio's installed control dependencies and
 the selected application's installed dependencies.
 The gate recomputes identities, executes independent checks, checks accepted predecessor
@@ -505,9 +519,9 @@ review-record changes cannot influence cached application-schema evaluation. The
 and captured baseline identity are preserved; source importing that record is unsupported.
 Coding task workspaces retain the record as source context. Guided contract tasks reject
 changes to it: candidate validation and source application cannot accept saved-source
-reviews. A guided stage or sequential action authorizes guarded integration of its exact
-passing proposal within the requested scope and established decisions. Editable Coding
-requests retain explicit proposal approval. `agent-runtime/contract-finalization.ts` follows
+reviews. A guided stage or sequential request authorizes preparation and validation.
+The developer must approve the exact passing proposal, including a no-change
+candidate, before integration or saved-source approval. `agent-runtime/contract-finalization.ts` follows
 a guided run with fresh saved-source checks and `GraphQLChainReviews.reviewStages`. This writer
 approves only completed stages in dependency order, binds established decisions, and records
 the hash ledger and review receipts together under the same exact-revision write gate as

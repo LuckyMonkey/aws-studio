@@ -110,6 +110,9 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
   const checkNames = { database: "Database artifacts", api: "Repository and API behavior", client: "Operations and cache behavior", consumers: "Consumer compatibility", integration: "API and generated client integration" };
   const commands = link.actions.filter(action => action.kind === "command");
   const acknowledgements = link.actions.filter(action => action.kind === "acknowledge");
+  // The baseline covers every tab and is offered once in the chain header.
+  const baseline = proofCurrent && acknowledgements.some(action => action.scope.kind === "baseline");
+  const reviews = acknowledgements.filter(action => action.scope.kind !== "baseline");
   const stage = contractStageForLink(link.id);
   const proofStages: readonly ProofStage[] = link.id === "prisma-pothos" ? ["database", "api"] : link.id === "pothos-generated" ? ["codegen"] : ["client"];
   return <DocumentCard aria-labelledby="graphql-chain-detail-heading">
@@ -119,12 +122,15 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
     </div>
     {link.id === "pothos-generated"
       ? onRegenerate ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{codegenLabel ?? "Regenerate GraphQL"}</Button></div> : null
-      : onDraft ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
-    {diagnostics.length ? <Notice tone={link.confidence.status === "failed" ? "error" : "neutral"}><Diagnostics diagnostics={diagnostics} /></Notice> : null}
+      : onDraft ? <div><Button type="button" variant={baseline ? "neutral" : "primary"} className={baseline ? undefined : contractPrimaryClasses} disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
+    {baseline ? <p className={documentProseClasses}>Use <strong>Record reviewed baseline</strong> above to review all models, Pothos, Codegen and client operations together. A coding task cannot record it.</p> : null}
+    {diagnostics.length ? baseline
+      ? <details className={documentSupportClasses}><summary className="cursor-pointer">Pending review details</summary><Diagnostics diagnostics={diagnostics} /></details>
+      : <Notice tone={link.confidence.status === "failed" ? "error" : "neutral"}><Diagnostics diagnostics={diagnostics} /></Notice> : null}
     <h4 className={documentSubheadingClasses}>Local evidence</h4>
     {state.status === "reviewed" ? <p className={documentProseClasses}>{link.id === "prisma-pothos" ? "Recorded model shapes match the current database contract." : "Recorded client review matches the current schema surface."}</p> : null}
     {state.status === "current" ? <p className={documentProseClasses}>{link.confidence.status === "verified" ? "The generated schema, documents and files match their source." : "Generated files match the current schema and documents; upstream confidence is reported separately."}</p> : null}
-    {state.status === "no-review" ? <p className={documentProseClasses}>Record the current source as the reviewed baseline after checking {link.id === "prisma-pothos" ? "Pothos exposure" : "client selections and query options"}.</p> : null}
+    {state.status === "no-review" && !baseline ? <p className={documentProseClasses}>Record the current source as the reviewed baseline after checking {link.id === "prisma-pothos" ? "Pothos exposure" : "client selections and query options"}.</p> : null}
     {state.status === "changed" ? <ChainDiffTable diffs={state.diffs} /> : null}
     {link.id === "prisma-pothos" && state.status !== "unknown" ? <ul aria-label="Model reviews" className="m-0 grid list-none gap-2 p-0">{Object.entries(link.models).map(([name, model]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption"><strong className="font-semibold">{name}</strong><ChainStatusLabel status={modelStatus[model.status]} /></li>)}</ul> : null}
     {state.status === "out-of-date" ? <>
@@ -151,10 +157,10 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
     {proof ? <GraphQLProofLineage proof={proof} stages={proofStages} current={retained && link.confidence.status === "verified" || proofCurrent && pending !== "checking"} /> : null}
     {commands.map(action => <CopyCode key={action.command} code={action.command} label="command" />)}
     {state.status === "changed" && link.id === "prisma-pothos" ? <p className={documentSupportClasses}>A database change needs review; it does not grant permission to expose a field.</p> : null}
-    {onAcknowledge && acknowledgements.length ? <div className="grid gap-2">
-      <div className="flex flex-wrap gap-2">{acknowledgements.map(action => <Button key={action.scope.kind === "model" ? action.scope.model : action.scope.kind} type="button" disabled={pending !== "idle"} aria-busy={pending === "reviewing"} onClick={() => onAcknowledge(action.scope)}>{acknowledgeLabel(action.scope)}</Button>)}</div>
+    {onAcknowledge && reviews.length ? <div className="grid gap-2">
+      <div className="flex flex-wrap gap-2">{reviews.map(action => <Button key={action.scope.kind === "model" ? action.scope.model : action.scope.kind} type="button" disabled={pending !== "idle"} aria-busy={pending === "reviewing"} onClick={() => onAcknowledge(action.scope)}>{acknowledgeLabel(action.scope)}</Button>)}</div>
       {pending === "reviewing" ? <p role="status" className={documentSupportClasses}>Preparing review…</p> : null}
-      <p className={documentSupportClasses}>Updates only graphql-chain.review.json; application source is unchanged.</p>
+      <p className={documentSupportClasses}>Studio saves the review in graphql-chain.review.json and records who approved it in graphql-chain.approvals.json.</p>
     </div> : null}
   </DocumentCard>;
 }

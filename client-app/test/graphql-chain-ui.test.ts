@@ -309,6 +309,45 @@ test("the baseline is explicit and review controls pause while preparing the pla
   assert.deepEqual(reviews[0]?.scope, { kind: "baseline" });
 });
 
+test("an unreviewed chain whose checks pass leads with the baseline instead of a coding task", async () => {
+  chain = { ...chain, record: "missing" };
+  useLink({ id: "prisma-pothos", kind: "reviewed", state: { status: "no-review" }, models: { Project: { status: "no-review" } }, actions: [{ kind: "acknowledge", scope: { kind: "baseline" } }] });
+  mount(); await details();
+  const record = ui.screen.getByRole("button", { name: "Record reviewed baseline" }), draft = ui.screen.getByRole("button", { name: "Draft Pothos task" });
+  assert.ok(record.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING, "the baseline comes before the coding task");
+  assert.ok(ui.screen.getByText(/A coding task cannot record it/));
+  assert.ok(ui.screen.getByRole("heading", { name: "Next: Record reviewed baseline" }));
+  assert.equal(ui.screen.queryByRole("button", { name: "Draft next task" }), null);
+  assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
+});
+
+test("the first review is available on every tab and an ordinary read never interrupts typing", async () => {
+  chain = { ...chain, inspection: { status: "ready" }, fingerprints: "ready", nodes: staleLedgerChain(false).nodes };
+  useLink({ id: "prisma-pothos", kind: "reviewed", state: { status: "no-review" }, models: {}, actions: [{ kind: "acknowledge", scope: { kind: "baseline" } }] });
+  mount("client"); await ui.screen.findByRole("heading", { name: "Client operations review" });
+  const header = ui.within(ui.screen.getByRole("region", { name: "Contract chain" }));
+  const start = header.getByRole("button", { name: "Record reviewed baseline" });
+  assert.equal(header.getAllByRole("button", { name: /: In sync$/ }).length, 3);
+  assert.equal(header.queryByRole("button", { name: /: Approved$/ }), null);
+  assert.equal(start.hasAttribute("disabled"), false);
+  assert.equal(start.getAttribute("data-variant"), "primary");
+  assert.ok(start.compareDocumentPosition(header.getByRole("button", { name: "Draft full contract task" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+  ui.fireEvent.click(start);
+  const field = ui.screen.getByRole("textbox", { name: "Accepted API behavior" });
+  field.focus();
+  let release!: () => void;
+  waiting = new Promise(resolve => { release = resolve; });
+  ui.act(() => { query.focusManager.setFocused(false); query.focusManager.setFocused(true); });
+  await ui.waitFor(() => assert.equal(ui.screen.getByRole("button", { name: "Checking…" }).hasAttribute("disabled"), true));
+  assert.equal(start.hasAttribute("disabled"), false);
+  assert.equal(field.matches(":disabled"), false);
+  assert.equal(document.activeElement, field);
+  await ui.act(async () => release());
+  await ui.screen.findByRole("button", { name: "Review evidence" });
+  assert.equal(document.activeElement, field);
+  assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
+});
+
 for (const [section, label, subject] of [
   ["schema", "Draft Pothos task", /repository and Pothos GraphQL API/],
   ["client", "Draft client task", /authored client operations/],
@@ -546,6 +585,8 @@ function staleLedgerChain(approved: boolean): GraphQLChain {
 test("a committed approval reads Approved on the rail and in the open card before any live check", async () => {
   chain = staleLedgerChain(true);
   mount(); await details();
+  assert.equal(ui.screen.getByRole("button", { name: "Check again" }).getAttribute("data-variant"), "primary");
+  assert.equal(ui.screen.queryByRole("button", { name: "Propagate with agent" }), null);
   const card = ui.screen.getByRole("heading", { name: "Pothos review" }).closest("section, article, div[aria-labelledby]") as HTMLElement;
   assert.equal(ui.screen.getAllByRole("button", { name: /: Approved$/ }).length, 3);
   assert.ok(ui.within(card).getByText("Approved", { exact: true }));
@@ -787,10 +828,10 @@ test("a failed approval-driven refresh is not restarted by later polling failure
   assert.equal(calls.filter(call => call === "refresh").length, 1);
 });
 
-test("an approval completed while the page stays mounted starts one refresh", async () => {
+for (const matching of [false, true]) test(`an approval completed while mounted starts one refresh with ${matching ? "matching" : "pending"} hashes`, async () => {
   const approved = approvedTaskForInspection();
   retainedTasks = [{ ...approved, contract: { ...approved.contract!, approval: { status: "checking", message: "Checking saved source." } } }];
-  chain = { ...chain, inspection: { status: "stale", message: "Review write is pending." } };
+  chain = matching ? staleLedgerChain(true) : { ...chain, inspection: { status: "stale", message: "Review write is pending." } };
   refreshReturnsApproved(); mount(); await details();
   assert.equal(calls.includes("refresh"), false);
   retainedTasks = [approved];

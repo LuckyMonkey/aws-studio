@@ -44,7 +44,7 @@ export function readChainAcceptRequest(value: unknown): AcceptRequest {
 }
 
 /** The exact same deterministic record update is used by Studio and the CLI. */
-export function reviewedRecord(observation: ChainObservation, scope: ReviewScope, decisions: ReviewDecisions = {}): GraphQLChainReviewRecordV3 {
+export function reviewedRecord(observation: ChainObservation, scope: ReviewScope, decisions: ReviewDecisions = {}, recordedAt: string): GraphQLChainReviewRecordV3 {
   if (observation.chain.record === "invalid") throw new EditError(422, "Resolve the invalid review record before acknowledging source.");
   const before = currentReviewRecord(observation.record);
   const requireDecision = (kind: "api" | "client") => {
@@ -55,8 +55,12 @@ export function reviewedRecord(observation: ChainObservation, scope: ReviewScope
     const proof = buildContractProof({ ...observation.proofInput, record, decisions });
     const proofs = { ...record.proofs };
     for (const stage of stages) proofs[stage] = proof.receipts[stage];
-    return { ...record, proofs, bindings: { api: stages.includes("api") ? proof.bindings.api : record.bindings.api,
+    const reviewed = { ...record, proofs, bindings: { api: stages.includes("api") ? proof.bindings.api : record.bindings.api,
       client: stages.includes("client") ? { inputs: proof.bindings.client, upstream: proof.bindings.upstream } : record.bindings.client } };
+    // Existing ledger entries take precedence over receipts on the rail. Refresh only
+    // entries covered by this review. Missing entries already use the receipt hashes.
+    const existing = contractStages.filter(stage => stages.includes(stage) && record.ledger?.[stage]);
+    return withReviewedHashes(reviewed, existing, recordedAt);
   };
   const { verification } = observation.chain;
   const requireChecks = (name: string, checks: readonly CheckEvidence[]) => {
@@ -115,12 +119,21 @@ export function reviewedStageRecord(observation: ChainObservation, stages: reado
     const before = buildContractProof({ ...observation.proofInput, record });
     if (stage !== "api" && before.view.stages.find(item => item.stage === "api")?.status !== "verified") throw new EditError(422, "Approve the current API predecessor first.");
     if (stage === "client" && before.view.stages.find(item => item.stage === "codegen")?.status !== "verified") throw new EditError(422, "Approve the current Codegen predecessor first.");
+    if (stage === "api" && !decisions.api) throw new EditError(422, "An established API decision is required.");
+    if (stage === "client" && !decisions.client) throw new EditError(422, "An established client decision is required.");
+    if (stage !== "codegen" && !observation.surface) {
+      // A worker failure must not be presented as a missing developer decision.
+      const code = observation.proofInput.evaluation.schemaDiagnostics.find(item => /^[A-Z][A-Z0-9_]{0,63}$/.test(item.code))?.code;
+      const next = code === "SANDBOX_UNAVAILABLE" || code === "CODEX_UNAVAILABLE"
+        ? "Check the local Codex command sandbox and retry saved-source approval."
+        : "Choose Check again in GraphQL and resolve the schema diagnostics before retrying approval.";
+      throw new EditError(422, `The saved GraphQL schema is unavailable${code ? ` (${code})` : ""}. ${next}`);
+    }
     if (stage === "api") {
-      if (!decisions.api || !observation.models || !observation.surface) throw new EditError(422, "An established API decision and current database/schema evidence are required.");
+      if (!observation.models) throw new EditError(422, "The saved Prisma shape is unavailable. Check the database contract in GraphQL.");
       record = { ...record, prisma: { models: observation.models } };
     }
     if (stage === "client") {
-      if (!decisions.client || !observation.surface) throw new EditError(422, "An established client decision and current schema are required.");
       record = { ...record, client: observation.surface };
     }
     const proof = buildContractProof({ ...observation.proofInput, record, decisions });
@@ -131,7 +144,11 @@ export function reviewedStageRecord(observation: ChainObservation, stages: reado
       client: stage === "client" ? { inputs: proof.bindings.client, upstream: proof.bindings.upstream } : record.bindings.client,
     } };
   }
-  if (!recordedAt) return record;
+  return recordedAt ? withReviewedHashes(record, stages, recordedAt) : record;
+}
+
+function withReviewedHashes(record: GraphQLChainReviewRecordV3, stages: readonly ContractStage[], recordedAt: string): GraphQLChainReviewRecordV3 {
+  if (!stages.length) return record;
   const ledger = { ...record.ledger };
   for (const stage of stages) {
     const receipt = record.proofs[stage]!;
@@ -150,7 +167,7 @@ function recordReceipts(text: string | null): ContractProofReceipts {
 }
 
 export class GraphQLChainReviews {
-  private readonly plans = new Map<string, { plan: ReviewPlan; scope: ReviewScope; decisions?: ReviewDecisions; stages?: readonly ContractStage[]; recordedAt?: string }>();
+  private readonly plans = new Map<string, { plan: ReviewPlan; scope: ReviewScope; decisions?: ReviewDecisions; stages?: readonly ContractStage[]; recordedAt: string }>();
   /**
    * `approver` names the person accepting. Every caller of accept is a
    * person's act: the Studio page, the interactive terminal command, or the
@@ -217,14 +234,15 @@ export class GraphQLChainReviews {
   async review(request: ReviewRequest): Promise<ReviewPlan> {
     const input = readChainReviewRequest(request), observation = await this.service.inspect();
     if (observation.chain.revision !== input.expectedRevision) throw new EditError(409, "Source changed. Check again before recording this review.");
-    const after = serializeReviewRecord(reviewedRecord(observation, input.scope, input.decisions));
+    const recordedAt = new Date().toISOString();
+    const after = serializeReviewRecord(reviewedRecord(observation, input.scope, input.decisions, recordedAt));
     if (Buffer.byteLength(after) > 2 * 1024 * 1024) throw new EditError(422, "The GraphQL review record exceeds its 2 MiB limit. Nothing was saved.");
     if (after === observation.recordText) throw new EditError(422, "This review is already recorded. No record update is needed.");
     const plan: ReviewPlan = { reviewId: randomUUID(), expectedRevision: input.expectedRevision, expiresAt: new Date(Date.now() + TTL).toISOString(), file: REVIEW_FILE, before: observation.recordText, after,
-      effects: [`Updates only ${REVIEW_FILE}; application source is unchanged.`, "Does not generate artifacts, apply migrations, query a database or deploy."] };
+      effects: [`Updates ${REVIEW_FILE} and records who approved each new receipt in ${APPROVALS_FILE}.`, "Does not generate artifacts, apply migrations, query a database or deploy."] };
     for (const [id, value] of this.plans) if (Date.parse(value.plan.expiresAt) <= Date.now()) this.plans.delete(id);
     if (this.plans.size >= 32) this.plans.delete(this.plans.keys().next().value!);
-    this.plans.set(plan.reviewId, { plan, scope: input.scope, decisions: input.decisions });
+    this.plans.set(plan.reviewId, { plan, scope: input.scope, decisions: input.decisions, recordedAt });
     return plan;
   }
   async accept(request: AcceptRequest): Promise<AcceptResult> {
@@ -242,7 +260,7 @@ export class GraphQLChainReviews {
       const file = reviewRecordPath(this.service.root);
       if (recordContents(this.service.root) !== plan.before) throw new EditError(409, "The review record changed after review. Check again before recording this review.");
       const current = await this.service.revalidate();
-      if (current.chain.revision !== plan.expectedRevision || serializeReviewRecord(saved.stages ? reviewedStageRecord(current, saved.stages, saved.decisions ?? {}, saved.recordedAt) : reviewedRecord(current, saved.scope, saved.decisions)) !== plan.after) throw new EditError(409, "Source changed. Check again before recording this review.");
+      if (current.chain.revision !== plan.expectedRevision || serializeReviewRecord(saved.stages ? reviewedStageRecord(current, saved.stages, saved.decisions ?? {}, saved.recordedAt) : reviewedRecord(current, saved.scope, saved.decisions, saved.recordedAt)) !== plan.after) throw new EditError(409, "Source changed. Check again before recording this review.");
       // Read the approvals before writing anything, so an unreadable file
       // refuses the acceptance instead of leaving receipts without approval.
       const approvalsBefore = approvalsContents(this.service.root);

@@ -9,6 +9,7 @@ import { codexArguments, executionPolicy, providerEnvironment, tomlValue } from 
 import { JsonLinesProcess } from "../server/agent-runtime/providers/transport";
 import { readSourceManifest } from "aws-studio/source/workspace";
 import { CodexConnection, runCodex } from "../server/agent-runtime/providers/codex";
+import { createBoundaryFixture } from "../server/agent-runtime/providers/boundary";
 import type { ProviderEvent } from "../server/agent-runtime/providers/types";
 import { claudePermissionAllowed, runClaude } from "../server/agent-runtime/providers/claude";
 import { assertNarrowReadPaths, installedNpm, nodeToolchainReadPaths, parseMachImage } from "../server/agent-runtime/providers/toolchain";
@@ -24,6 +25,28 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root, cwd, scratch };
 }
+
+test("a long temporary path still creates and cleans up the private Unix socket probe", async t => {
+  if (process.platform === "win32") return;
+  const { root, cwd, scratch } = fixture(t), policy = executionPolicy(cwd, scratch);
+  const deep = path.join(root, "é".repeat(55));
+  mkdirSync(deep);
+  const temp = t.mock.method(os, "tmpdir", () => deep);
+  syncBuiltinESMExports();
+  try {
+    const probe = await createBoundaryFixture(policy);
+    let socket: string;
+    try {
+      assert.ok(probe.sentinelPath.startsWith(deep + path.sep));
+      const script = readFileSync(probe.command[1]!, "utf8");
+      socket = JSON.parse(/connect\(\{path:(".*?")\},'unix-socket'/.exec(script)![1]!);
+      assert.ok(Buffer.byteLength(socket) <= 103);
+      assert.ok(fs.lstatSync(socket).isSocket());
+      assert.equal(fs.statSync(path.dirname(socket)).mode & 0o077, 0);
+    } finally { await probe.dispose(); }
+    assert.equal(existsSync(path.dirname(socket)), false);
+  } finally { temp.mock.restore(); syncBuiltinESMExports(); }
+});
 
 test("provider dispatch reaches both audited adapters and respects cancellation before setup", async t => {
   const { cwd, scratch } = fixture(t), policy = executionPolicy(cwd, scratch), called: string[] = [];

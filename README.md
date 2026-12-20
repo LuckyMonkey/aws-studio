@@ -36,7 +36,7 @@ Explicitly opening a clean checkout installs its locked dependencies and execute
 
 ### Create an independent project
 
-For automation, use the pinned default starter with a new or empty project directory whose parent exists.
+Pass a new or empty project directory whose parent exists. In a terminal, Studio shows the starter catalog and asks only which starter to use. Scripts without a terminal, and runs with `--print`, use the pinned default starter.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
@@ -102,9 +102,28 @@ on a recent Mac. Run `npm run verify` for the full local suites. To open Task Bo
 run `npm run studio -- --project ../aws-studio-starter-projects/task-board`.
 Use the picker to create an independent app for your own changes.
 
-Studio 1.0.1 retains the published 1.0.0 framework. Existing Task Board apps can keep their lockfile, local changes and review records. New apps record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
+Studio 1.1.0 bundles framework 1.1.0. Existing apps can open on 1.0.0 and keep their lockfile, local changes and review records. To use the updated GraphQL authorization APIs, [review the framework upgrade](QUICKSTART.md#adopt-a-framework-capability). New Task Board apps use the new framework, record their starter origin and begin with their own [GraphQL review](QUICKSTART.md#use-the-agent-with-the-opened-project).
 
 Use `npm run pack` for a new framework build. For a host-only update, pass the original vendored archive to `npm run pack:studio -- <destination> <archive>`. Only the [release qualification workflow](docs/aws-studio-knowledge/guides/verification-and-maintenance.md#qualify-studio-and-framework-releases) promotes a tested candidate.
+
+### Check contracts from a development checkout
+
+When your app uses the framework pinned in `scripts/studio-release.json`, use the
+following launcher to pair the current Studio UI with that exact released checker.
+The source checkout can have a newer checker even at the same version.
+
+```sh
+npm run studio:pinned -- --project ../aws-studio-projects/my-app
+```
+
+This uses the two prepared repositories above. It reads the framework archive
+from the pinned starter commit, checks its integrity and builds a local distribution
+on first use. Subsequent launches reuse it under `.cache/studio-pinned/` until
+Studio inputs change. Close an old installation before removing its cache directory.
+The app keeps its own runtime, framework and reviews. For a different checker,
+use the corresponding Studio distribution. Ordinary `npm run studio` still uses
+the development sources. If Coding reports an older pinned agent host, finish
+retained work and use **Restart agent host** in the matching installation.
 
 Platform integration tests prepare the recorded starter with a physical development
 release and use an isolated copy when a test changes app source or state. Run app

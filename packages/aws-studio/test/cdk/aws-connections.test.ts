@@ -166,13 +166,28 @@ test("private CLI timeout and cancellation clean their snapshots", async () => {
   } finally { f.dispose(); }
 });
 
+function writeHangingCli(file: string) {
+  // The first heartbeat must mean the receipt is complete, even if the parent
+  // is suspended immediately after spawning the descendant.
+  const descendant = `
+    const fs = require("node:fs");
+    fs.writeFileSync(process.env.RECEIPT, JSON.stringify({
+      pid: process.ppid, child: process.pid, config: process.env.AWS_CONFIG_FILE
+    }));
+    setInterval(() => fs.appendFileSync(process.env.HEARTBEAT, "x"), 10);
+  `;
+  writeFileSync(file, `
+    import { spawn } from "node:child_process";
+    spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "inherit"] });
+    setInterval(() => {}, 1000);
+  `);
+}
+
 test("private CLI cancellation waits for child closure and stops its descendants before releasing snapshots", async () => {
   const f = fixture('[profile base]\nregion = eu-west-1\n', staticCredentials);
   try {
     const fake = path.join(f.directory, "parent.mjs"), receipt = path.join(f.directory, "receipt.json"), heartbeat = path.join(f.directory, "heartbeat");
-    writeFileSync(fake, `import fs from "node:fs"; import {spawn} from "node:child_process";
-const child=spawn(process.execPath,["-e",'const fs=require("node:fs"); setInterval(()=>fs.appendFileSync(process.env.HEARTBEAT,"x"),10);'],{stdio:["ignore","inherit","inherit"]});
-fs.writeFileSync(process.env.RECEIPT,JSON.stringify({pid:process.pid,config:process.env.AWS_CONFIG_FILE})); setInterval(()=>{},1000);`);
+    writeHangingCli(fake);
     const controller = new AbortController();
     const command = runPrivateAws(["unused"], { env: { ...f.env, FRAMEWORK_AWS_CLI: fake, RECEIPT: receipt, HEARTBEAT: heartbeat }, signal: controller.signal });
     void command.catch(() => {});
@@ -211,9 +226,7 @@ setInterval(()=>{if(fs.existsSync(process.env.HEARTBEAT)){process.stdout.write("
 test("POSIX private CLI supervision stops descendants when its calling process is killed", { skip: process.platform === "win32" }, async () => {
   const f = fixture('[profile base]\nregion = eu-west-1\n', staticCredentials);
   const fake = path.join(f.directory, "hanging-cli.mjs"), ownerFile = path.join(f.directory, "owner.mjs"), receiptFile = path.join(f.directory, "receipt.json"), heartbeat = path.join(f.directory, "heartbeat");
-  writeFileSync(fake, `import fs from "node:fs"; import {spawn} from "node:child_process";
-const child=spawn(process.execPath,["-e",'const fs=require("node:fs");setInterval(()=>fs.appendFileSync(process.env.HEARTBEAT,"x"),10);'],{stdio:["ignore","inherit","inherit"]});
-fs.writeFileSync(process.env.RECEIPT,JSON.stringify({pid:process.pid,child:child.pid,config:process.env.AWS_CONFIG_FILE}));setInterval(()=>{},1000);`);
+  writeHangingCli(fake);
   const entry = pathToFileURL(require.resolve("aws-studio/cli/aws-connections")).href;
   writeFileSync(ownerFile, `import {runPrivateAws} from ${JSON.stringify(entry)};await runPrivateAws(["unused"],{timeoutMs:60000});`);
   const loader = pathToFileURL(createRequire(path.join(testProjectRoot, "cdk-app/package.json")).resolve("tsx")).href;

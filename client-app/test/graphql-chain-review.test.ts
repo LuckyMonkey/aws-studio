@@ -7,7 +7,11 @@ import path from "node:path";
 import { GraphQLChainService, PRISMA_FILE, REVIEW_FILE, recordContents, reviewRecordPath } from "../server/graphql-chain/service";
 import { GraphQLChainReviews, readChainAcceptRequest, readChainReviewRequest } from "../server/graphql-chain/review";
 import { runChainCli } from "../server/graphql-chain/cli";
-import { canonicalPrisma, fingerprint, parseReviewRecord, serializeReviewRecord, sdlSurface } from "aws-studio/contract-chain/core";
+import { canonicalPrisma, currentReviewRecord, fingerprint, parseReviewRecord, serializeReviewRecord, sdlSurface } from "aws-studio/contract-chain/core";
+import { withLedgerEntries } from "aws-studio/contract-chain/ledger";
+import { sourceFingerprints } from "aws-studio/contract-chain/source-fingerprints";
+import type { LedgerStage, ReviewScope } from "aws-studio/contract-chain/graphql-chain";
+import { ledgerStatus } from "../src/graphql-chain";
 import type { ChainEvaluation } from "aws-studio/contract-chain/worker";
 import { putRuntimeArtifacts, verifiedEvaluation } from "./support/chain-verification";
 import { readSourceManifest } from "aws-studio/source/workspace";
@@ -27,12 +31,27 @@ function fixture(baseline = true) {
   return { root, service, value };
 }
 
+test("a saved-source sandbox failure identifies the failed check without exposing diagnostic text or requesting new decisions", async () => {
+  const { root, service, value } = fixture(false);
+  value.sdl = null;
+  value.schemaDiagnostics = [{ code: "SANDBOX_UNAVAILABLE", message: "private output" }];
+  const reader = service();
+  try {
+    const observation = await reader.inspect(true);
+    await assert.rejects(new GraphQLChainReviews(reader).reviewStages(observation.chain.revision, ["api"], fixtureReviewDecisions, observation),
+      (error: Error) => /SANDBOX_UNAVAILABLE/.test(error.message) && !/private output|decision/.test(error.message));
+    assert.equal(recordContents(root), null);
+    assert.equal(approvalsContents(root), null);
+  } finally { await reader.dispose(); }
+});
+
 /** Stands in for the person at the terminal; the default confirmation refuses without one. */
 const confirmed = async () => true;
 
 test("accepting a review records who approved each stage, bound to the receipt it wrote", async () => {
   const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader, () => "Dev <dev@example.test>");
   const chain = await reader.load(), plan = await reviews.review({ expectedRevision: chain.revision, scope: { kind: "baseline" }, decisions: fixtureDecisionsFor({ kind: "baseline" }) });
+  assert.ok(plan.effects.some(effect => effect.includes(REVIEW_FILE) && effect.includes(APPROVALS_FILE)));
   assert.equal(approvalsContents(root), null, "preparing a review records no approval");
   const result = await reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision });
   const record = parseReviewRecord(recordContents(root)!), approvals = parseApprovals(approvalsContents(root));
@@ -58,13 +77,75 @@ test("baseline review is read-only, exact apply creates the record once, and rea
   const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader);
   const chain = await reader.load(), plan = await reviews.review({ expectedRevision: chain.revision, scope: { kind: "baseline" }, decisions: fixtureDecisionsFor({ kind: "baseline" }) });
   assert.equal(recordContents(root), null); assert.equal(plan.before, null);
-  assert.equal(parseReviewRecord(plan.after).prisma?.models.Project.fields.name.type, "String");
+  const baseline = parseReviewRecord(plan.after);
+  assert.equal(baseline.prisma?.models.Project.fields.name.type, "String");
+  assert.ok(!Object.hasOwn(baseline, "ledger"));
   const result = await reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision });
   assert.equal(result.status, "recorded"); assert.equal(recordContents(root), plan.after);
   assert.equal(result.revision, (await reader.load()).revision);
   assert.deepEqual((await reader.load()).links.map(link => link.state.status), ["reviewed", "current", "reviewed"]);
   await assert.rejects(reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision }), /expired|unavailable/);
   await assert.rejects(reviews.review({ expectedRevision: (await reader.load()).revision, scope: { kind: "baseline" }, decisions: fixtureDecisionsFor({ kind: "baseline" }) }), /only available/);
+});
+
+function ledgerFixture(stages: readonly LedgerStage[]) {
+  const { root, service } = fixture(false);
+  const put = (name: string, text: string) => {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text);
+  };
+  const api = "compute/http/graphql-api/schema/project.ts", client = "client-app/src/api/projects/operations.ts";
+  put(api, "export const project = true;");
+  put("client-app/src/api/generated/schema.graphql", sdl);
+  put(client, "export const keys = ['projects'];");
+  const initial = withLedgerEntries(currentReviewRecord(null), sourceFingerprints(root), stages, "2025-01-01T00:00:00.000Z");
+  put(REVIEW_FILE, serializeReviewRecord(initial));
+  const reader = service(), reviews = new GraphQLChainReviews(reader, () => "Fixture reviewer");
+  const review = async (scope: ReviewScope) => {
+    const { revision } = await reader.load();
+    const plan = await reviews.review({ expectedRevision: revision, scope, decisions: fixtureDecisionsFor(scope) });
+    assert.equal(recordContents(root), plan.before);
+    await reviews.accept({ reviewId: plan.reviewId, expectedRevision: revision });
+    assert.equal(recordContents(root), plan.after);
+    return currentReviewRecord(parseReviewRecord(plan.after));
+  };
+  const rail = () => {
+    const nodes = sourceFingerprints(root);
+    return (["prisma-pothos", "pothos-generated", "generated-client"] as const).map(link => ledgerStatus(link, nodes)?.label);
+  };
+  return { put, api, client, initial, review, rail };
+}
+
+test("manual baseline refreshes stale ledger entries and uses receipts for absent entries", async () => {
+  const { put, api, initial, review, rail } = ledgerFixture(["api", "codegen"]);
+  put(api, "export const project = false;");
+  assert.deepEqual(rail(), ["Output changed", "Upstream changed", "Not recorded"]);
+  const baseline = await review({ kind: "baseline" });
+  assert.deepEqual(rail(), ["In sync", "In sync", "In sync"]);
+  assert.equal(baseline.ledger?.client, undefined);
+  for (const stage of ["api", "codegen"] as const) {
+    assert.equal(baseline.ledger?.[stage]?.source, baseline.proofs[stage]!.inputs.upstreamContent);
+    assert.equal(baseline.ledger?.[stage]?.output, baseline.proofs[stage]!.outputs.content);
+    assert.notEqual(baseline.ledger?.[stage]?.recordedAt, initial.ledger?.[stage]?.recordedAt);
+  }
+});
+
+test("manual reviews refresh only their own stale hashes and preserve matching timestamps", async () => {
+  const { put, api, client, initial, review, rail } = ledgerFixture(["api", "codegen", "client"]);
+  const baseline = await review({ kind: "baseline" });
+  assert.deepEqual(baseline.ledger, initial.ledger);
+  put(PRISMA_FILE, prisma.replace(" name String", " name String\n privateNote String?"));
+  put(api, "export const project = false;");
+  put(client, "export const keys = ['projects', 'list'];");
+  const model = await review({ kind: "model", model: "Project" });
+  assert.deepEqual(model.ledger, initial.ledger, "model review alone cannot refresh the API handoff");
+  const backend = await review({ kind: "api" });
+  assert.deepEqual(rail(), ["In sync", "Upstream changed", "Output changed"]);
+  assert.deepEqual(backend.ledger?.codegen, initial.ledger?.codegen);
+  assert.deepEqual(backend.ledger?.client, initial.ledger?.client);
+  const frontend = await review({ kind: "client" });
+  assert.deepEqual(rail(), ["In sync", "In sync", "In sync"]);
+  assert.deepEqual(frontend.ledger?.api, backend.ledger?.api);
 });
 
 test("Project acknowledgement is deterministic and preserves User/client entries", async () => {

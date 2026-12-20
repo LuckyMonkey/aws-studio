@@ -96,10 +96,15 @@ browser glue, not a second application state store or an API for workspaces to d
 
 Conversation uses `buildConversationContext` over the same privacy-reviewed Sightline
 projection, plus an allow-listed public model overview and a same-run resource-anchored
-trace synopsis. Its separate ceiling is **6,000 compact JSON characters**. It includes
+trace synopsis. Its evidence envelope is **6,000 compact JSON characters**. It includes
 selected identity, declared relationships, source freshness, at most three execution
-digests, four records outside them and eight trace spans. No selection supplies workload
-counts and at most six workload names/identities. HTTP status, status provenance, duration
+digests, four records outside them and eight trace spans. The `application` overview has
+its own **8,000-character allowance**, so describing the app never displaces evidence; the
+server accepts at most 14,000 in total. Every capture names the app (`framework:app`) and
+carries the opening prose paragraph of the project's README, at most 600 characters, read
+by the server as text. No selection adds workload counts and up to 48 workloads, each with
+the first sentence of its authored Studio description. Within the allowance, descriptions
+yield from the end of the list before any workload is dropped. HTTP status, status provenance, duration
 and cold/warm metadata remain available independently of omitted authentication payloads.
 Outside records keep their `level` and `attribution`, so log severity and worker-level
 output are not mistaken for an execution's outcome. `window`, `excluded` and `gapReasons`
@@ -123,8 +128,15 @@ messages. Only the latest question's snapshot enters a prompt; old JSON is not r
 resent. The local transcript retains at most 60 messages / 192,000 characters including
 snapshots and reports eviction. Provider history keeps its existing 12-message / 30,000
 character ceiling. The server validates the closed context shape, repeats credential text
-redaction and supplies explicit untrusted-evidence instructions. Conversation has no tools,
-source access or operational authority. Tests use model-free provider fixtures; they do
+redaction and supplies explicit untrusted-evidence instructions. The provider usually receives a compact role index. For recognized whole-project
+questions with Application or Project documents enabled, the server omits the
+inventory and runtime window from the initial message. It keeps the name, source
+freshness, README summary and up to two existing description sentences when
+Application is enabled. The saved capture stays intact for inspection and retry.
+Mapped data relationships, saved API names and additional project prose reach the
+provider through explicit gateway calls under the corresponding tool choices.
+Opting into context also permits the enabled read-only [Conversation tools](local-agent-lab.md#tools-and-skills).
+Tool events count against local transcript retention and stay separate from provider history. Tests use model-free provider fixtures; they do
 not establish paid-model quality or availability.
 
 The Coding composer serializes the full 12,000-character bounded Sightline object. The
@@ -765,30 +777,15 @@ permissions or operational authority. Conversation uses the separately bounded,
 inspectable question-time projection described above; opening Sightline does not append
 its full JSON to chat history.
 
-## Future pull tools: analysis only
+## Conversation lookups
 
-The current Coding integration captures the bounded JSON once at submission. The
-following narrower pull-based design remains a future option; it is not an implemented
-tool API. Conversation currently receives its compact submission-time capture and has
-no evidence-fetching tools.
-
-A pull model is preferable to sending the full debug JSON with every question. Send a
-small question-time Sightline containing version, location, accepted source revision/mode,
-focus identity/status/rename, local selection and draft flags, deployment availability and
-target identity, running operation summaries and relevant diagnostic counts. Capture once
-per submitted question; do not stream navigation or hover into a conversation. Browser-only
-facts include unsaved flags, active filters/tabs, editor selection and connection booleans.
-Do not transmit unsaved text or protected values.
-
-Read-only lookups could later resolve source-backed details by canonical ID and revision:
-effective fields/provenance, bounded related entities, group members, source locations,
-safe schema metadata, fresh deployment evidence under explicit policy, and structured
-diagnostics. The server would validate workspace/ID/revision and independently resolve
-its own accepted model, permissions and destination; browser JSON cannot authorize reads
-or writes. Any new AWS read needs its own policy rather than this cache-only feature.
-Descriptions/tags remain untrusted data separated from trusted system instructions.
-An operation proposal would still need the existing target-bound review/approval flow.
-None of that delivery or lookup machinery is implemented here.
+The host validates the submitted revision and mode against its accepted snapshot.
+A question pins a per-request inventory. The gateway projects declared fields by ID,
+with explicit privacy omissions, result caps and opaque continuation cursors. Calls and
+results stream under the question. The browser supplies no executable code or file root.
+The server retains bounded replay data separately from the capture. Replaying cannot fetch
+new evidence. A fresh retry starts another capture. Context opt-out disables lookups.
+Coding continues to use its existing explicit capture and reviewed workflow.
 
 ## Critique, revisions and gaps
 

@@ -18,7 +18,7 @@ import { isGatewayOperation, readGatewayOperation } from "../shared/gateway-oper
 import { readWorkloadOperation } from "../shared/workload-operations";
 import { readIamPolicyEdit } from "../shared/permission-rules";
 import { apiGuard, hostGuard, studioAllowedHostnames } from "./guards";
-import { developmentLogsRouter } from "./development-logs";
+import { developmentLogsRouter, type DevelopmentLogReadOwner } from "./development-logs";
 import { runLocalCustomResources } from "./custom-resources";
 import { runLocalWorkflow } from "./workflow-run";
 import { CombinedDevelopmentLogReader, developmentLogCacheDirectory } from "aws-studio/local/development-logs";
@@ -41,7 +41,7 @@ import { appNameRouter } from "./app-name-routes";
 import { readIdentityPolicyEdit } from "./identity-policy-source";
 import { IdentityPolicyService, identityPolicyRouter } from "./identity-policy";
 import { sendJson } from "./http";
-import { STUDIO_PROTOCOL_VERSION, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
+import { STUDIO_PROTOCOL_VERSION, STUDIO_REQUEST_BYTES, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
 import { DatabaseWorkbenchService } from "./database-workbench";
 import { DatabaseHistoryService } from "./database-history";
@@ -66,7 +66,7 @@ import { GraphQLChainService } from "./graphql-chain/service";
 import { graphqlChainRouter } from "./graphql-chain/routes";
 import { graphqlWorkspaceRouter } from "./graphql-workspace/routes";
 import { GraphQLRuntimeService } from "./graphql-workspace/runtime";
-import { isStudioDistribution, readProjectRelease, releaseIsOlder, studioDistributionMetadata, studioInstallation, studioReleaseArchive } from "./project-release";
+import { isStudioDistribution, readProjectRelease, releaseIsOlder, studioInstallation, studioReleaseArchive } from "./project-release";
 import { PluginRuntime } from "./plugins/runtime";
 import { pluginApiRouter, pluginConsoleRouter, pluginFilesRouter } from "./plugins/router";
 import { readStudioSurface } from "./plugins/styles";
@@ -328,8 +328,6 @@ async function configureServer(
   const graphqlChain = new GraphQLChainService(repositoryRoot);
   defer(() => graphqlChain.dispose());
   defer(() => commands.dispose());
-  const agentLab = new AgentLabService();
-  defer(() => agentLab.dispose());
   const agentTasks = new AgentTaskClient(repositoryRoot, process.env.FRAMEWORK_STUDIO_AGENT_STATE_DIRECTORY, () => ({
     id: runtimeId, identity: processIdentity(runtimeId), port, token, protocol: STUDIO_PROTOCOL_VERSION, restartKey,
     entry: path.join(STUDIO_ROOT, "server/index.ts"), loader: createRequire(path.join(STUDIO_ROOT, "package.json")).resolve("tsx"),
@@ -349,6 +347,18 @@ async function configureServer(
     return new Set(model?.status === "ok" && !model.stale ? model.targets.filter(target => target.kind === "service" && !target.lanes.local).map(target => target.id) : []);
   } });
   defer(() => deploy.dispose());
+  const logs: DevelopmentLogReadOwner = {
+    model: () => { const state = builder.current; if (!state) throw new Error("Studio source is not available yet."); return state.snapshot.models.dev; },
+    readRuns: () => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).runs(),
+    readEntries: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).entries(query),
+    readTrace: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).trace(query),
+  };
+  const agentLab = new AgentLabService({ owner: {
+    snapshot: () => builder.current?.snapshot,
+    logs, deploy,
+    cachedLocal: () => deploy.cachedLocalStatus(),
+  } });
+  defer(() => agentLab.dispose());
   let activeAwsRequests = 0;
   const connections = new AwsConnectionsService(repositoryRoot, {
     busy: profiles => activeAwsRequests > 0 || deploy.hasUnobservedOperations() || deploy.activeJobs().some(job => !isLocalProcessKind(job.kind) && typeof job.params.profile === "string" && profiles.includes(job.params.profile)),
@@ -421,7 +431,7 @@ async function configureServer(
   app.get("/_studio/runtime-ready", (_request, response) => response.json({ pid: process.pid, activation: process.env.FRAMEWORK_STUDIO_ACTIVATION_NONCE ?? null }));
 
   const api = express.Router();
-  api.use(express.json({ limit: "640kb" }));
+  api.use(express.json({ limit: STUDIO_REQUEST_BYTES }));
   api.use(apiGuard(token, publicOrigins));
   api.use((request, response, next) => {
     if (request.method !== "GET" && request.get("x-studio-protocol") !== STUDIO_PROTOCOL_VERSION) {
@@ -430,7 +440,8 @@ async function configureServer(
     next();
   });
   api.use((request, response, next) => {
-    const awsOperation = request.method === "POST" && /^\/(?:operations|deploy\/operations|identity\/(?:operations|domain-dns)|frontend-release|database\/(?:cloud|application)|stateful-resources)(?:\/|$)/.test(request.path);
+    const chatRead = /^\/agent-lab\/chat\/?$/i.test(request.path) && request.body?.tools?.cloud && request.body.tools.replay !== true;
+    const awsOperation = request.method === "POST" && (chatRead || /^\/(?:operations|deploy\/operations|identity\/(?:operations|domain-dns)|frontend-release|database\/(?:cloud|application)|stateful-resources)(?:\/|$)/.test(request.path));
     if (!awsOperation) { next(); return; }
     if (connections.hasCredentialMutation) {
       response.status(409).json({ error: "AWS session sign-out is in progress. Wait for it to finish before starting an AWS operation." }); return;
@@ -681,12 +692,7 @@ async function configureServer(
     localStatus: () => deploy.localStatus(true),
     runnerCommand: local => deploy.local.invocationRunnerCommand(local),
   })));
-  api.use("/development-logs", developmentLogsRouter({
-    model: () => { const state = builder.current; if (!state) throw new Error("Studio source is not available yet."); return state.snapshot.models.dev; },
-    readRuns: () => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).runs(),
-    readEntries: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).entries(query),
-    readTrace: query => new CombinedDevelopmentLogReader(developmentLogCacheDirectory(repositoryRoot, deploy.local.project)).trace(query),
-  }));
+  api.use("/development-logs", developmentLogsRouter(logs));
   api.get("/operations", (_request, response) => send(response, async () => ({ jobs: await deploy.listOperations() })));
   api.post("/operations", (request, response) => send(response, () => deploy.perform(request.body)));
   api.post("/operations/:id/cancel", (request, response) => send(response, () => deploy.cancelOperation(String(request.params.id))));

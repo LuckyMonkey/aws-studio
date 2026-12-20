@@ -4,13 +4,13 @@
 
 ## Create a project
 
-Run `npm run studio`, select **Task Board**, then enter your project name and the parent folder. Confirm the path to create and open the app. For a scripted launch, use the pinned default starter.
+Run `npm run studio`, select **Task Board**, then enter your project name and the parent folder. Confirm the path to create and open the app. To name the folder up front, pass it on the command line. In a terminal, Studio lists the starters and asks only which one to use. The folder name becomes the project name unless you add `--name`.
 
 ```sh
 npm run studio -- --create-project "../projects/my-app"
 ```
 
-The parent folder must exist. For offline setup, use the distribution with the runtime pairs and npm packages already cached.
+Without an interactive terminal, or with `--print`, the same command uses the pinned default starter. The parent folder must exist. For offline setup, use the distribution with the runtime pairs and npm packages already cached.
 
 ## Open a local project
 
@@ -34,12 +34,21 @@ changes. GraphQL's **Draft full contract task** opens the same Coding workflow.
 **Activity** lists Studio operations independently of provider availability.
 [Local agent setup and review](docs/framework-studio/local-agent-lab.md)
 
-From Studio 1.0.1, a new Task Board project records its creation source in
+A new Task Board project records its creation source in
 `aws-studio.starter.json` and starts with an unreviewed `graphql-chain.review.json`.
 Commit both with the app. Open **GraphQL → Schema** and choose **Check again**.
 Inspect the API, Codegen and client evidence in order, then record only the
 reviews you accept for this app. Run `npm run verify` inside the app. Pending
 approval exits 1 and must be resolved before relying on a passing full Coding check.
+
+After saving changes in **Database → Schema**, choose **Continue contract update**
+and **Check again**. For a new app that already passes every check, choose
+**Record reviewed baseline**. To carry an edit through the remaining stages,
+choose **Propagate with agent**. Enter the intended behavior and supporting
+evidence, then choose **Start propagation**. Review the diff and checks in Coding.
+**Approve and apply** saves the candidate and rechecks the checkout before recording
+approval. Run `npm run contract:check` in the app to confirm. Database migrations
+and deployment are separate operations.
 
 For an existing 1.0.0 project, keep your original framework, receipts and lock.
 Opening it never infers starter history. If its original template decisions
@@ -56,6 +65,14 @@ Use **Review framework upgrade** from the app name to review the bundled release
 explicitly. Ordinary compatible edits keep the current pin. Commit the reviewed
 files with the new vendored archive so another clone can install the same release.
 Studio extends the starter's exact Git ignore exception for a new framework.
+
+Framework 1.1.0 adds [GraphQL access controls](docs/PRISMA-ACCESS.md) for
+additional rows written by a mutation. To refresh authorization facts after
+writes, pass a runtime factory to `createGraphQLAccessContext` as Task Board
+does. Existing integrations can keep a fixed runtime. Review the source and
+test both allowed and denied writes before removing app-specific guards.
+The new contract verifier can flag older proof as stale. Keep the existing
+receipts and review each affected stage before accepting new evidence.
 
 If an installation is interrupted, run the Studio launcher with
 `--project /path/to/projects/my-app --recover-upgrade` and follow its recovery

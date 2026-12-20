@@ -1,4 +1,5 @@
 import type { CodingTask } from "../shared/agent-runtime";
+import type { ContractCodingContext } from "../shared/contract-propagation";
 
 export const OPEN_CODING_TASK_EVENT = "studio:coding-task";
 export const PREPARE_CODING_TASK_EVENT = "studio:prepare-coding-task";
@@ -8,6 +9,7 @@ export interface CodingTaskNavigation { readonly repository: string; readonly ta
 export interface PreparedCodingTask {
   readonly id: string;
   readonly prompt: string;
+  readonly contract?: ContractCodingContext;
 }
 export interface CodingTaskPreparation { readonly repository: string; readonly request: PreparedCodingTask }
 
