@@ -157,15 +157,16 @@ export function databaseContractImpact(
     ? diffDatabaseAccess(compiledAccess?.before ?? readClientAccess(before), compiledAccess?.after ?? readClientAccess(after))
     : [];
   const comparable = previous?.valid && current?.valid && !!previous.storageHash && !!current.storageHash;
-  const storageChanged = comparable && (previous.storageHash !== current.storageHash || previous.executionHash !== current.executionHash);
-  const semantics = diffs.length || accessChanges.length || storageChanged ? "changed"
+  const storageChanged = comparable ? previous.storageHash !== current.storageHash : undefined;
+  const compiledChanged = comparable && (storageChanged || previous.executionHash !== current.executionHash);
+  const semantics = diffs.length || accessChanges.length || compiledChanged ? "changed"
     : comparable && !oldShape.diagnostics.length && !nextShape.diagnostics.length ? "unchanged" : "unknown";
   const changed = semantics !== "unchanged";
   const allModels = new Set([...Object.keys(oldShape.models), ...Object.keys(nextShape.models)]);
   const affected = [...diffs, ...accessChanges].map(diff => diff.subject).filter(subject => allModels.has(subject));
   return { revision: sha256(after), beforeRevision: sha256(before),
-    models: [...new Set(affected.length ? affected : storageChanged || semantics === "unknown" ? allModels : [])].sort(),
-    diffs, ...(accessChanges.length ? { accessChanges } : {}), semantics, stages: changed ? ["api", "codegen", "client"] : [], earliestStage: changed ? "api" : null };
+    models: [...new Set(affected.length ? affected : compiledChanged || semantics === "unknown" ? allModels : [])].sort(),
+    diffs, ...(accessChanges.length ? { accessChanges } : {}), semantics, ...(storageChanged !== undefined ? { storageChanged } : {}), stages: changed ? ["api", "codegen", "client"] : [], earliestStage: changed ? "api" : null };
 }
 
 /** The GraphQL API's generated authorization record, if present and well formed; otherwise nothing. */

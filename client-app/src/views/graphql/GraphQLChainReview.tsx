@@ -1,6 +1,7 @@
 import type { ReviewPlan, ReviewScope } from "aws-studio/contract-chain/graphql-chain";
-import { REVIEW_DECISION_LIMIT, type ReviewDecision, type ReviewDecisions } from "aws-studio/contract-chain/contract-proof";
-import { useEffect, useId, useRef, useState } from "react";
+import { PROOF_STAGES, REVIEW_DECISION_LIMIT, type ContractProofReceipt, type ReviewDecision, type ReviewDecisions } from "aws-studio/contract-chain/contract-proof";
+import { isContractProofReceipt } from "aws-studio/contract-chain/contract-proof-response";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { sourceDiff } from "../../../shared/source-diff";
 import { dialogPrimaryActionClasses } from "../../inspector-ui";
 import { cx } from "../../ui/classes";
@@ -12,6 +13,22 @@ import { SourceDiff } from "../SourceDiff";
 import { WorkbenchDialog } from "../WorkbenchUI";
 
 export type ContractReviewDecisions = ReviewDecisions;
+
+const reviewStageNames = { database: "Database contract", api: "Repository and API", codegen: "Generated GraphQL", client: "Client operations" } as const;
+
+/** Display only the proposed saved receipts. The actual plan and its exact
+ * bytes remain owned by the server and the approval request still binds its ID.
+ */
+function changedReceipts(plan: ReviewPlan): readonly ContractProofReceipt[] {
+  try {
+    const before = plan.before ? JSON.parse(plan.before) : null;
+    const after = JSON.parse(plan.after);
+    return PROOF_STAGES.flatMap(stage => {
+      const receipt = after?.proofs?.[stage];
+      return isContractProofReceipt(receipt) && receipt.scope === "saved" && receipt.stage === stage && receipt.id !== before?.proofs?.[stage]?.id ? [receipt] : [];
+    });
+  } catch { return []; }
+}
 
 /** Guided requests capture instructions before execution. Only the later approval accepts the result. */
 export function ContractDecisionFields({ required, decisions, onChange, disabled, guided = false }: {
@@ -79,13 +96,29 @@ export function GraphQLChainReview({ review, pending, problem, currentRevision, 
   const stale = pending !== "checking" && currentRevision !== review.expectedRevision;
   const error = useRef<HTMLDivElement>(null);
   useEffect(() => { if (problem) error.current?.focus(); }, [problem]);
+  const receipts = useMemo(() => changedReceipts(review), [review]);
+  const largeRecord = review.after.length + (review.before?.length ?? 0) > 32_768;
+  const [expanded, setExpanded] = useState(false);
+  const lines = useMemo(() => !largeRecord || expanded ? sourceDiff(review.file, review.before ?? "", review.after).lines : undefined, [review, largeRecord, expanded]);
   return <WorkbenchDialog title="Review contract chain record" onClose={onBack} busy={pending === "recording"} footer={<>
     <Button type="button" disabled={pending === "recording"} onClick={onBack}>Back</Button>
     <Button type="button" variant="primary" className={cx(dialogPrimaryActionClasses, "forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText] forced-colors:border-[ButtonText]")} disabled={pending !== "idle" || stale} aria-busy={pending !== "idle"} onClick={onAccept}>{pending === "recording" ? "Recording review…" : pending === "checking" ? "Checking…" : "Record review"}</Button>
   </>}>
     <ul className="m-0 grid gap-1 pl-5 text-label">{review.effects.map(effect => <li key={effect}>{effect}</li>)}</ul>
+    {receipts.length ? <section aria-label="Proposed stage evidence" className="grid gap-3">
+      <h3 className="text-label font-semibold">Stage evidence to record</h3>
+      {receipts.map(receipt => <div key={receipt.stage} className="grid gap-2 rounded-md border border-rule p-3 text-caption">
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>{reviewStageNames[receipt.stage]}</strong>
+          <span>{receipt.checks.filter(check => check.outcome === "passed").length} of {receipt.checks.length} checks passed</span></div>
+        {receipt.review ? <><p className="m-0 whitespace-pre-wrap wrap-anywhere">{receipt.review.decision.statement}</p>
+          <p className="m-0 whitespace-pre-wrap wrap-anywhere text-graphite">{receipt.review.decision.evidence}</p></> : null}
+      </div>)}
+    </section> : null}
     {stale ? <Notice role="alert">Source changed. Check again before recording this review.</Notice> : null}
     {problem ? <Notice ref={error} role="alert" tabIndex={-1}>{problem}</Notice> : null}
-    <SourceDiff file={review.file} lines={sourceDiff(review.file, review.before ?? "", review.after).lines} note={review.before === null ? "New review record" : "Review evidence"} />
+    {largeRecord ? <details className={documentSupportClasses} onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">Inspect exact record changes</summary>
+      {lines ? <div className="mt-2"><SourceDiff file={review.file} lines={lines} note="Review evidence" /></div> : null}
+    </details> : lines ? <SourceDiff file={review.file} lines={lines} note={review.before === null ? "New review record" : "Review evidence"} /> : null}
   </WorkbenchDialog>;
 }

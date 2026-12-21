@@ -129,7 +129,10 @@ export function useLiveUpdates(onExternal: (files: readonly string[]) => void, c
       if (data.external.length > 0) void refreshed.then(() => { if (wasCurrent && viewIsCurrent()) reportExternal.current(data.external); });
     });
     source.addEventListener("infrastructure", () => void queryClient.invalidateQueries({ queryKey: ["infrastructure"] }));
-    source.addEventListener("database-history", () => void queryClient.invalidateQueries({ queryKey: snapshotQueryKey }));
+    source.addEventListener("database-history", () => {
+      void queryClient.invalidateQueries({ queryKey: snapshotQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["database-migration-coverage"] });
+    });
     source.addEventListener("aws-connections", (event) => {
       const data = JSON.parse((event as MessageEvent<string>).data || "{}") as { profiles?: readonly string[] };
       invalidateConnections(data.profiles ?? []);

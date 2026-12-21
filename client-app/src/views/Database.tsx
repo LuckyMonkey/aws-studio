@@ -751,9 +751,13 @@ export function Database() {
         {tab === "schema" && impact.data && impact.data.revision === state.baseline?.revision && impact.data.earliestStage ? <section aria-label="Saved contract impact" className={cx(workbenchNoticeClasses("neutral"), "grid gap-2")}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="grid min-w-0 gap-1"><strong className="text-label font-semibold">Saved schema · contract update needed</strong><span className="text-caption text-graphite">Next: {contractStageNames[impact.data.earliestStage]}</span></div>
-            <Link to="/graphql/schema" search={previous => ({ ...previous, document: undefined })} className={buttonClasses({ variant: "primary", className: contractPrimaryClasses })}>Continue contract update</Link>
+            <div className="flex flex-wrap gap-2">
+              {impact.data.storageChanged ? <Link to="/database/history" className={buttonClasses({ variant: "primary", className: contractPrimaryClasses })}>Plan migration</Link> : null}
+              <Link to="/graphql/schema" search={previous => ({ ...previous, document: undefined, contractUpdate: impact.data?.revision })} className={buttonClasses({ variant: impact.data.storageChanged ? "neutral" : "primary", className: contractPrimaryClasses })}>Continue contract update</Link>
+            </div>
           </div>
           <p className="m-0 text-caption text-graphite">{impact.data.models.length ? `${impact.data.models.join(", ")} changed. ` : "Database semantics changed. "}Repository/API, generated documents and client confidence need reconciliation. Public exposure remains an explicit decision.</p>
+          {impact.data.storageChanged ? <p className="m-0 text-caption text-graphite">Storage changed. Review an offline migration package from the intended historical baseline and run the application's full verification checks. Database application is a separate operation.</p> : null}
           {impact.data.diffs.length ? <details className="text-caption"><summary className="cursor-pointer font-medium">Inspect affected fields · {impact.data.diffs.length}</summary><ul className="mb-0 grid gap-1 pl-5">{impact.data.diffs.map((diff, index) => <li key={`${diff.path}-${index}`}><code className="wrap-anywhere">{diff.path}</code> · {diff.change}</li>)}</ul></details> : null}
           {impact.data.accessChanges?.length ? <details className="text-caption"><summary className="cursor-pointer font-medium">Inspect access policy changes · {impact.data.accessChanges.length}</summary><AccessPolicyChanges changes={impact.data.accessChanges} /></details> : null}
           {session.dirty ? <p className="m-0 text-caption text-graphite">This impact is from saved source. Your current editor draft is excluded.</p> : null}

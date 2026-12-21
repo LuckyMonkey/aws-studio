@@ -94,7 +94,7 @@ function validate(text: string): DatabaseValidation {
     schema: parsed.diagnostics.length ? undefined : parseDeclaredSchema(text), storageHash: text, executionHash: text, validatedAt: "2026-10-22T12:00:00Z" };
 }
 function workbench(text = source, revision = "source-revision"): DatabaseWorkbench {
-  return { source: text, revision, configRevision: "config", file: "packages/database/prisma/contract.prisma", validation: validate(text), capabilities: { dialect: "Prisma 8", semanticValidation: true, formatting: true, languageServer: false, notes: ["Completion is curated syntax assistance; semantic validation uses pinned Prisma."] }, targets: [
+  return { source: text, revision, configRevision: "config", file: "packages/database/prisma/contract.prisma", validation: { ...validate(text), sourceHash: revision }, capabilities: { dialect: "Prisma 8", semanticValidation: true, formatting: true, languageServer: false, notes: ["Completion is curated syntax assistance; semantic validation uses pinned Prisma."] }, targets: [
     { id: "local:postgres", label: "Development PostgreSQL", available: true, identity: "local-identity", detail: "Read only; does not start Compose." },
     { id: "production", label: "Production RDS", available: false, identity: "production-identity", detail: "Private IAM and TLS access required." },
   ] };
@@ -136,9 +136,9 @@ beforeEach(() => {
   persisted = workbench(); sourceReviews = []; saves = []; saveGate = undefined; refreshUnavailable = false; contractImpact = undefined;
   mock.method(database.databaseApi, "validate", async (text: string) => validate(text));
   mock.method(database.databaseApi, "review", async (text: string, expectedRevision: string) => {
-    const validation = validate(text);
+    const validation = { ...validate(text), sourceHash: "saved-revision" };
     if (!validation.valid) throw new Error("Finish the invalid Prisma draft before saving. Nothing was written.");
-    const reviewed: DatabaseSourceReview = { reviewId: `review-${sourceReviews.length}`, file: persisted.file, before: persisted.source, after: text, expectedRevision, sourceHash: text, configRevision: "config", validation, effects: ["Writes authored contract only. No migration, database or deployment changes."], expiresAt: "2026-10-22T13:00:00Z", contractImpact };
+    const reviewed: DatabaseSourceReview = { reviewId: `review-${sourceReviews.length}`, file: persisted.file, before: persisted.source, after: text, expectedRevision, sourceHash: validation.sourceHash, configRevision: "config", validation, effects: ["Writes authored contract only. No migration, database or deployment changes."], expiresAt: "2026-10-22T13:00:00Z", contractImpact };
     sourceReviews.push(reviewed); return reviewed;
   });
   mock.method(database.databaseApi, "save", async (id: string) => {
@@ -252,8 +252,8 @@ test("source review requires explicit Save schema and keeps text, comments and m
   assert.ok(ui.screen.getByText("Saved source", { selector: "[data-ui~=\"workbench-badge\"]" }));
 });
 
-test("a saved Prisma change shows its impact and continues to the API stage without validating the chain", async () => {
-  contractImpact = { revision: "saved-revision", beforeRevision: "source-revision", models: ["Entry"], diffs: [{ surface: "prisma", subject: "Entry", path: "Entry.displayName", change: "added", before: null, after: "String" }], semantics: "changed", stages: ["api", "codegen", "client"], earliestStage: "api" };
+test("a saved logical Prisma change offers only contract continuation with the saved revision", async () => {
+  contractImpact = { revision: "saved-revision", beforeRevision: "source-revision", models: ["Entry"], diffs: [{ surface: "prisma", subject: "Entry", path: "Entry.displayName", change: "added", before: null, after: "String" }], semantics: "changed", storageChanged: false, stages: ["api", "codegen", "client"], earliestStage: "api" };
   const application = await mount();
   replaceText("title String", "displayName String"); await validateDraft();
   assert.equal(ui.screen.queryByRole("region", { name: "Saved contract impact" }), null, "draft edits are not saved-source impact");
@@ -262,9 +262,29 @@ test("a saved Prisma change shows its impact and continues to the API stage with
   const impact = await ui.screen.findByRole("region", { name: "Saved contract impact" });
   assert.ok(ui.within(impact).getByText("Next: Repository and API"));
   assert.ok(ui.within(impact).getByText("Entry.displayName"));
+  assert.equal(ui.within(impact).queryByRole("link", { name: "Plan migration" }), null);
   ui.fireEvent.click(ui.within(impact).getByRole("link", { name: "Continue contract update" }));
   await ui.screen.findByText("Contract workflow reached");
   assert.equal(application.state.location.pathname, "/graphql/schema");
+  assert.match(application.state.location.searchStr, /contractUpdate=saved-revision/);
+  assert.equal(saves.length, 1);
+});
+
+test("after a storage change the migration planning route is explicit and offline", async () => {
+  contractImpact = { revision: "saved-revision", beforeRevision: "source-revision", models: ["Entry"], diffs: [{ surface: "prisma", subject: "Entry", path: "Entry.title", change: "changed", before: "String", after: "String?" }], semantics: "changed", storageChanged: true, stages: ["api", "codegen", "client"], earliestStage: "api" };
+  const application = await mount();
+  replaceText("title String", "title String?"); await validateDraft();
+  assert.equal(ui.screen.queryByRole("region", { name: "Saved contract impact" }), null);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review changes to source" }));
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Save schema" }));
+  const impact = await ui.screen.findByRole("region", { name: "Saved contract impact" });
+  assert.ok(ui.within(impact).getByText(/Storage changed.*Database application is a separate operation/));
+  assert.ok(ui.within(impact).getByRole("link", { name: "Continue contract update" }));
+  ui.fireEvent.click(ui.within(impact).getByRole("link", { name: "Plan migration" }));
+  await ui.waitFor(() => assert.equal(application.state.location.pathname, "/database/history"));
+  await ui.screen.findByText(/No app migration targets the saved storage contract/);
+  assert.equal((ui.screen.getByRole("button", { name: "Plan migration" }) as HTMLButtonElement).disabled, false);
+  assert.equal(ui.screen.queryByRole("dialog"), null, "visiting history does not automatically plan or apply anything");
   assert.equal(saves.length, 1);
 });
 

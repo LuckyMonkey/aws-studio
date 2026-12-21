@@ -1,3 +1,5 @@
+import type { DatabaseWorkbenchSource } from "./database-workbench";
+
 /** Migration history is a graph of semantic contracts, not authored Prisma text. */
 export interface DatabaseHistoryIssue {
   code: string;
@@ -52,6 +54,39 @@ export interface DatabaseHistory {
   refs: { space: string; name: string; hash: string; invariants: string[] }[];
   issues: DatabaseHistoryIssue[];
   observedAt: string;
+}
+
+/** Offline evidence about a migration target for saved storage. */
+export interface DatabaseMigrationCoverage {
+  readonly status: "recorded" | "needed" | "review" | "unavailable";
+  readonly sourceHash?: string;
+  readonly storageHash?: string;
+  readonly historyRevision?: string;
+  readonly message: string;
+}
+
+export function databaseMigrationCoverage(history: DatabaseHistory, saved: Pick<DatabaseWorkbenchSource, "revision" | "validation">): DatabaseMigrationCoverage {
+  const { validation, revision } = saved;
+  if (revision !== validation.sourceHash || revision !== history.sourceHash) {
+    return { status: "unavailable", message: "Saved schema changed while reading migration history. Refresh the saved source and history." };
+  }
+  if (!validation.valid || !validation.storageHash) {
+    return { status: "unavailable", sourceHash: revision, message: "Validate the saved Prisma contract before checking its migration target." };
+  }
+  const storageHash = validation.storageHash;
+  const identity = { sourceHash: revision, storageHash, historyRevision: history.revision };
+  const targets = history.migrations.filter(migration => migration.space === "app" && migration.to === storageHash);
+  const damagedPackages = history.issues.some(issue =>
+    ["hashMismatch", "providedInvariantsMismatch", "packageUnloadable", "invalidRef"].includes(issue.code)
+      && /(?:^|\/)migrations\/app(?:\/|$)/.test(issue.path ?? ""));
+  if (damagedPackages) return { ...identity, status: "review", message: "App migration history contains integrity problems. Review the affected packages in History." };
+  if (!targets.length) return { ...identity, status: "needed", message: "No app migration targets the saved storage contract. Review an offline migration plan in History. New empty databases can be initialized separately." };
+  const snapshotAvailable = (hash: string) => history.snapshots.some(snapshot => snapshot.hash === hash && snapshot.available && !snapshot.issues.length);
+  if (targets.some(migration => migration.integrity !== "verified" || migration.source === null || migration.issues.length || migration.pendingPlaceholders
+    || !snapshotAvailable(migration.to) || migration.from !== null && !snapshotAvailable(migration.from))) {
+    return { ...identity, status: "review", message: "The saved storage target has a migration package requiring review. Check its integrity, semantic snapshots and data-transform placeholders in History." };
+  }
+  return { ...identity, status: "recorded", message: "App migration history includes a checked package and snapshots for saved storage. Database application and migration-source behavior remain separate checks." };
 }
 
 export type DatabaseContractReference = "saved" | "empty" | string;

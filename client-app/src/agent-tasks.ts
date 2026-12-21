@@ -39,6 +39,7 @@ export function useCodingTasks(visible: boolean, repository: string, options: { 
     try { return localStorage.getItem(storageKey) ?? undefined; } catch { return undefined; }
   });
   const [problem, setProblem] = useState<string>();
+  const [contractDraftStale, setContractDraftStale] = useState(false);
   const [pending, setPending] = useState<string>();
   const action = useRef(false);
   const taskHistory = { queryKey: taskListKey, queryFn: ({ signal }: { signal: AbortSignal }) => agentTasksApi.list(signal), retry: false } as const;
@@ -113,8 +114,8 @@ export function useCodingTasks(visible: boolean, repository: string, options: { 
   // Reject a stale draft before starting the agent host. Replaying the same POST after
   // a lost response must still retrieve the task, even if the checkout has moved on.
   const submittedKey = useRef<string | undefined>(undefined);
-  return { list, listError, selected, select, task, events, eventsError, proposal, proposalError, problem, pending,
-    clearProblem: () => setProblem(undefined),
+  return { list, listError, selected, select, task, events, eventsError, proposal, proposalError, problem, pending, contractDraftStale,
+    clearProblem: () => { setProblem(undefined); setContractDraftStale(false); },
     submit: (request: CodingTaskRequest) => run("Starting task", async () => {
       if (request.contract && request.requestKey !== submittedKey.current) {
         if (new TextEncoder().encode(JSON.stringify(request)).byteLength > STUDIO_REQUEST_BYTES) {
@@ -122,7 +123,8 @@ export function useCodingTasks(visible: boolean, repository: string, options: { 
         }
         const current = await graphqlChainApi.load();
         if (current.inspection?.status !== "ready" || current.fingerprints !== "ready" || current.revision !== request.contract.sourceRevision) {
-          throw new Error("Saved source changed or its check expired. Choose Check again in GraphQL, then prepare propagation from the current revision.");
+          setContractDraftStale(true);
+          throw new Error("Saved source changed or its check expired. Check the current source and review your existing instructions again before starting.");
         }
         submittedKey.current = request.requestKey;
       }
