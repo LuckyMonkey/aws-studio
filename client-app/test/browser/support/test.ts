@@ -106,6 +106,7 @@ export const test = base.extend<{ studio: StudioFixture; fixedClock: boolean }>(
           case "GET /api/identity/domain-dns/history": value = []; break;
           case "GET /api/database/workbench": value = workbench(); break;
           case "GET /api/database/workbench/source": value = workbenchSource(); break;
+          case "GET /api/database/history/coverage": value = { status: "recorded", message: "App migration history includes a checked package and snapshots for saved storage." }; break;
           case "GET /api/graphql/chain": value = graphqlChainFixture(); break;
           case "GET /api/graphql/workspace": value = graphqlWorkspaceFixture(); break;
           case "GET /api/graphql/runtime": value = { status: "stopped", endpoint: null, message: "Local API is stopped." }; break;

@@ -84,6 +84,8 @@ export interface DatabaseContractImpact {
   /** Effective Access Graph changes. Eligibility describes policy, independently of the GraphQL surface. */
   readonly accessChanges?: readonly ChainDiff[];
   readonly semantics: "changed" | "unchanged" | "unknown";
+  /** The validated physical storage identity changed; omitted when either hash is unavailable. */
+  readonly storageChanged?: boolean;
   readonly stages: readonly ContractStage[];
   readonly earliestStage: ContractStage | null;
 }

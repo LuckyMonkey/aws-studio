@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { graphqlChainFixture, chainLinkFixture, withChainLink, type ChainLinkFixture } from "../support/graphql-chain";
 import { test, expect, assertAccessible } from "./support/test";
+import { workbenchSource } from "./support/scenarios";
 
 const changed: ChainLinkFixture = {
   id: "prisma-pothos", kind: "reviewed",
@@ -64,6 +65,44 @@ test("chain loading, read failure and explicit retry keep independent source con
   expect(studio.requests.some(request => request.path === "/api/graphql/chain?check=fresh")).toBe(true);
 });
 
+for (const width of [1440, 390]) test(`verified contract and missing storage migration have separate evidence at ${width}px`, async ({ page, studio }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const chain = { ...graphqlChainFixture(), inspection: { status: "ready" as const }, fingerprints: "ready" as const };
+  const saved = workbenchSource();
+  const source = { ...saved, validation: { ...saved.validation, sourceHash: saved.revision, storageHash: "storage-target" } };
+  let recorded = false, chainReads = 0;
+  studio.reply("GET", "/api/graphql/chain", route => { chainReads++; return route.fulfill({ json: chain }); });
+  studio.reply("GET", "/api/database/history/coverage", route => route.fulfill({ json: recorded
+    ? { status: "recorded", message: "App migration history includes a checked package and snapshots for saved storage." }
+    : { status: "needed", message: "No app migration targets the saved storage contract." } }));
+  studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: source }));
+  studio.reply("GET", "/api/database/history", route => route.fulfill({ json: { revision: "history", sourceHash: source.revision, observedAt: "2026-12-19T00:00:00Z", migrations: [], snapshots: [], heads: [], refs: [], issues: [] } }));
+  studio.reply("GET", "/api/database/application/operations", route => route.fulfill({ json: [] }));
+  await studio.goto("/graphql/schema");
+  const layers = page.getByRole("region", { name: "Contract chain layers", exact: true });
+  const migration = page.getByRole("region", { name: "Storage migration plan" });
+  await expect(layers.getByRole("button", { name: /: Approved$/ })).toHaveCount(3);
+  await expect(migration).toContainText("Plan needed");
+  await expect(migration).toContainText("npm run verify");
+  const before = chainReads;
+  await expect.poll(() => chainReads).toBeGreaterThan(before);
+  expect(studio.requests.filter(request => request.path === "/api/database/history/coverage")).toHaveLength(1);
+  await assertAccessible(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const plan = page.getByRole("link", { name: "Plan migration", exact: true });
+  await expect(plan).toHaveAttribute("href", "/database/history");
+  await plan.focus(); await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/database\/history$/);
+  await expect(page.getByText(/No app migration targets the saved storage contract/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Plan migration", exact: true })).toBeEnabled();
+  expect(studio.requests.filter(request => request.method === "POST" && /^\/api\/database\/(history|application)/.test(request.path))).toHaveLength(0);
+  recorded = true;
+  await page.goto("/graphql/schema");
+  await expect(migration).toContainText("Package recorded");
+  await expect(layers.getByRole("button", { name: /: Approved$/ })).toHaveCount(3);
+  await expect(plan).toHaveCount(0);
+});
+
 test("saved hashes keep loading and recorded approvals survive a fresh page", async ({ page, studio }) => {
   const chain = graphqlChainFixture();
   let phase: "reading" | "unrecorded" | "approved" = "reading";
@@ -90,14 +129,14 @@ test("saved hashes keep loading and recorded approvals survive a fresh page", as
   await expect(page.getByRole("button", { name: "Pothos review: Not recorded", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /: Waiting for upstream$/ })).toHaveCount(2);
   phase = "approved";
-  await expect(page.getByRole("button", { name: /: Approved$/ })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /: Saved approval$/ })).toHaveCount(3);
   await page.reload();
-  await expect(page.getByRole("button", { name: /: Approved$/ })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /: Saved approval$/ })).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Draft full contract task", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Draft Pothos task", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Codegen: Approved", exact: true }).click();
+  await page.getByRole("button", { name: "Codegen: Saved approval", exact: true }).click();
   await expect(page.getByRole("button", { name: "Regenerate GraphQL", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Client review: Approved", exact: true }).click();
+  await page.getByRole("button", { name: "Client review: Saved approval", exact: true }).click();
   await expect(page.getByRole("button", { name: "Draft client task", exact: true })).toBeDisabled();
 });
 
@@ -147,14 +186,14 @@ test("the rail stays in sync to the left of a changed handoff and waits to its r
   } }));
   await studio.goto("/graphql/schema");
   const rail = page.getByRole("region", { name: "Contract chain layers" });
-  await expect(rail.getByRole("button", { name: "Pothos review: In sync", exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Pothos review: Output changed", exact: true })).toBeVisible();
   await expect(rail.getByRole("button", { name: "Codegen: Regeneration needed", exact: true })).toBeVisible();
   await expect(rail.getByRole("button", { name: "Client review: Waiting for upstream", exact: true })).toBeVisible();
   await rail.getByRole("button", { name: "Client review: Waiting for upstream", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/graphql\/client$/);
-  await expect(page.getByText("An earlier handoff needs attention before this stage can be in sync.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Complete the earlier stage before this stage can be approved.", { exact: true })).toBeVisible();
   regenerated = true;
-  await expect(rail.getByRole("button", { name: "Client review: In sync", exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Client review: Hashes match", exact: true })).toBeVisible();
   expect(studio.requests.some(request => request.path.startsWith("/api/graphql/chain?check="))).toBe(false);
 });
 

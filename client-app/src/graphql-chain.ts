@@ -39,8 +39,9 @@ export function chainStatus(link: ChainLink): ChainStatus {
     case "blocked": return { label: "Waiting for upstream", shape: "pending", tone: "caution" };
     case "stale": {
       if (link.state.status === "unknown") return { label: "Check required", shape: "attention", tone: "caution" };
-      if (["changed", "no-review", "out-of-date"].includes(link.state.status)) return localChainStatus(link);
-      return { label: "Needs review", shape: "attention", tone: "caution" };
+      if (link.state.status === "no-review") return { label: "Review required", shape: "pending", tone: "caution" };
+      if (["changed", "out-of-date"].includes(link.state.status)) return localChainStatus(link);
+      return { label: "Review required", shape: "attention", tone: "caution" };
     }
     case "failed": return { label: "Verification failed", shape: "failed", tone: "refuse" };
     default: return { label: "Unavailable", shape: "unknown", tone: "quiet" };
@@ -79,17 +80,15 @@ export function ledgerStatus(linkId: LinkId, nodes: readonly ChainNode[] | undef
   return handoff;
 }
 
-/** The renewal service needs exact saved hashes, even when the rail recognizes a legacy equivalent. */
-export function codegenProofRecovery(chain: GraphQLChain | undefined): "regenerate" | "renew" | undefined {
+/** Codegen is mechanical. Current passing evidence and its verified API parent
+ * can establish its approval without repeating generation or invoking an agent. */
+export function codegenProofRecovery(chain: GraphQLChain | undefined): "renew" | undefined {
   if (chain?.inspection?.status !== "ready" || chain.fingerprints !== "ready") return;
   const generated = chain.links.find(link => link.id === "pothos-generated");
   const receipt = chain.proof.stages.find(stage => stage.stage === "codegen");
   if (chain.proof.stages.find(stage => stage.stage === "api")?.status !== "verified" || receipt?.status !== "stale"
-    || !receipt.recorded?.checks.length || receipt.recorded.checks.some(check => check.outcome !== "passed")
     || generated?.state.status !== "current" || Object.values(generated.checks).some(check => check.status !== "passed")) return;
-  const input = chain.nodes.find(node => node.id === "pothos"), output = chain.nodes.find(node => node.id === "generated");
-  if (input?.fingerprint.status !== "available" || output?.fingerprint.status !== "available") return;
-  return output.reviewedAgainst === input.fingerprint.value && output.recordedOutput === output.fingerprint.value ? "renew" : "regenerate";
+  return "renew";
 }
 
 function codegenNeedsRegeneration(chain: GraphQLChain | undefined): boolean {
@@ -112,10 +111,22 @@ function codegenNeedsRegeneration(chain: GraphQLChain | undefined): boolean {
 export function railStatus(chain: GraphQLChain | undefined, linkId: LinkId): ChainStatus | undefined {
   const link = chain?.links.find(item => item.id === linkId);
   const node = chain?.nodes.find(item => item.id === ledgerNodes[linkId][1]);
+  if (chain?.inspection?.status === "failed") return { label: "Check failed", shape: "failed", tone: "refuse" };
+  // A completed independent check is the authority for approval. The ledger
+  // tracks generation hashes, which can match before any decisions are reviewed.
+  if (link && (!chain?.inspection || chain.inspection.status === "ready")) {
+    if (link.id === "pothos-generated" && link.state.status === "out-of-date"
+      && link.confidence.status !== "unavailable"
+      && !(link.checks.documents.status === "failed" && link.checks.documents.diagnostics.some(item => item.code === "INVALID_DOCUMENT"))) return regenerationNeeded;
+    return chainStatus(link);
+  }
+  // The inspection host can retain independently verified predecessors while
+  // checking changed descendants.
+  if (link?.confidence.status === "verified" && (node?.recordedOutput === undefined
+    || chain?.inspection?.checkedAt && node.approvalRecorded && ledgerStatus(linkId, chain?.nodes)?.shape === "passed")) return chainStatus(link);
   const codegenDrift = linkId !== "prisma-pothos" && codegenNeedsRegeneration(chain);
   const needsRegeneration = linkId === "pothos-generated" && codegenDrift;
   if (link && node && node.recordedOutput === undefined) return needsRegeneration ? regenerationNeeded : chainStatus(link);
-  if (!needsRegeneration && chain?.inspection?.status === "ready" && link?.confidence.status === "failed") return { label: "Verification failed", shape: "failed", tone: "refuse" };
   const handoff = handoffStatus(linkId, chain?.nodes);
   if (!codegenDrift && (!handoff || handoff.label === "Not recorded")) return handoff;
   for (const upstream of linkOrder.slice(0, linkOrder.indexOf(linkId))) {
@@ -130,7 +141,12 @@ export function railStatus(chain: GraphQLChain | undefined, linkId: LinkId): Cha
   const local = ledgerStatus(linkId, chain?.nodes);
   // The last stage has no outgoing edge on which to show its own unrecorded output.
   if (linkId === "generated-client" && local?.label === "Output changed") return local;
-  return node?.approvalRecorded && local?.shape === "passed" ? { ...handoff, label: "Approved" } : handoff;
+  if (local?.shape === "passed") return node?.approvalRecorded
+    ? { label: "Saved approval", shape: "pending", tone: "quiet" }
+    : { label: "Hashes match", shape: "pending", tone: "quiet" };
+  // A matching incoming hash alone cannot establish that this stage's own
+  // authored or generated files still match the ledger.
+  return local ?? { label: "Check required", shape: "pending", tone: "quiet" };
 }
 
 export type ChainAvailability = "loading" | "available" | "failed";
@@ -140,7 +156,7 @@ export function stageStatus(chain: GraphQLChain | undefined, linkId: LinkId, { a
   if (availability === "failed") return { label: "Unknown", shape: "unknown", tone: "quiet" };
   if (!retained) return { label: "Checking…", shape: "checking", tone: "quiet" };
   const ledger = railStatus(chain, linkId);
-  if (checking && chain?.fingerprints === undefined && ledger?.shape !== "passed") return { label: "Checking…", shape: "checking", tone: "quiet" };
+  if (checking && ledger?.shape !== "passed") return { label: "Checking…", shape: "checking", tone: "quiet" };
   return ledger ?? { label: "Unknown", shape: "unknown", tone: "quiet" };
 }
 
@@ -148,13 +164,16 @@ export function stageStatus(chain: GraphQLChain | undefined, linkId: LinkId, { a
 export function standingExplanation(status: ChainStatus): string | undefined {
   switch (status.label) {
     case "Reading hashes…": return "Reading the saved fingerprints to compare this stage with its source.";
-    case "Approved": return "Approved in graphql-chain.review.json for the current saved source. That approval is committed with the source, so it holds across restarts and fresh checkouts. Check again re-runs the independent checks on this machine.";
-    case "In sync": return "The current upstream output matches the input recorded for this stage. See Proof lineage for approvals and check results.";
-    case "Waiting for upstream": return "An earlier handoff needs attention before this stage can be in sync.";
+    case "Approved": return "The saved approval matches current independently checked source and its required predecessors.";
+    case "Saved approval": return "A saved approval matches the recorded source hashes. Choose Check again to verify it on this installation.";
+    case "Hashes match": return "Recorded input and output hashes match the current files. Choose Check again to verify the contract and find any outstanding reviews.";
+    case "Review required": return "Review the current application behavior and record the required decisions after the checks pass.";
+    case "Waiting for upstream": return "Complete the earlier stage before this stage can be approved.";
     case "Regeneration needed": return "Use Regenerate GraphQL to produce files from the current schema and operations.";
     case "Upstream changed": return "The stage before this one changed after this stage was recorded. Use Check again to see what needs updating.";
     case "Output changed": return "This stage's files changed after they were recorded. Use Check again to verify the changes.";
-    case "Not recorded": return "No approval covers this stage. Use Check again to read current evidence.";
+    case "Not recorded": return "No matching input or output hash has been recorded. Use Check again to inspect current evidence.";
+    case "Check required": return "Choose Check again to verify the current saved contract.";
     default: return undefined;
   }
 }

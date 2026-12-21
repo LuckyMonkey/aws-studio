@@ -13,6 +13,7 @@ import type {
   DatabaseMigrationReview,
   DatabaseSchemaComparison,
 } from "../../shared/database-history";
+import { databaseMigrationCoverage } from "../../shared/database-history";
 import type { DatabaseObservation, DatabaseValidation, DatabaseWorkbenchSource } from "../../shared/database-workbench";
 import { call } from "../http";
 import {
@@ -499,6 +500,7 @@ export function DatabaseHistory({
   const statusTone = !observed ? "neutral"
     : observed.migrationState.status === "current" ? "accept"
     : observed.migrationState.status === "pending" || observed.migrationState.status === "divergent" ? "caution" : "neutral";
+  const coverage = history ? databaseMigrationCoverage(history, saved) : undefined;
   return (
     <div data-ui="workbench-history" className={workbenchPageClasses}>
       <WorkbenchPageHeader
@@ -533,6 +535,9 @@ export function DatabaseHistory({
           </>
         }
       />
+      {coverage?.status === "needed" || coverage?.status === "review" ? <p data-ui="workbench-notice" className={workbenchNoticeClasses("warning")} role="status">
+        {coverage.message} Choose Plan migration and review the intended historical baseline.
+      </p> : null}
       {dirty ? (
         <p data-ui="workbench-notice" className={workbenchNoticeClasses()}>
           Save your schema draft before planning a migration. You can compare it in Advanced history details.

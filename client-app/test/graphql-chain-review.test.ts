@@ -16,6 +16,7 @@ import type { ChainEvaluation } from "aws-studio/contract-chain/worker";
 import { putRuntimeArtifacts, verifiedEvaluation } from "./support/chain-verification";
 import { readSourceManifest } from "aws-studio/source/workspace";
 import { APPROVALS_FILE, approvalsContents, parseApprovals, stageAttribution } from "aws-studio/contract-chain/approvals";
+import { installSourceWriteGuard } from "aws-studio/source/io";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -84,8 +85,124 @@ test("baseline review is read-only, exact apply creates the record once, and rea
   assert.equal(result.status, "recorded"); assert.equal(recordContents(root), plan.after);
   assert.equal(result.revision, (await reader.load()).revision);
   assert.deepEqual((await reader.load()).links.map(link => link.state.status), ["reviewed", "current", "reviewed"]);
-  await assert.rejects(reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision }), /expired|unavailable/);
+  const recordedApprovals = approvalsContents(root);
+  assert.deepEqual(await reviews.accept({ reviewId: plan.reviewId, expectedRevision: chain.revision }), result, "lost responses can replay the same accepted plan");
+  assert.equal(approvalsContents(root), recordedApprovals, "a replay never changes attribution or its time");
+  await assert.rejects(reviews.accept({ reviewId: plan.reviewId, expectedRevision: "b".repeat(64) }), /expired|unavailable/);
   await assert.rejects(reviews.review({ expectedRevision: (await reader.load()).revision, scope: { kind: "baseline" }, decisions: fixtureDecisionsFor({ kind: "baseline" }) }), /only available/);
+});
+
+test("concurrent acceptance of the same review shares one recorded result", async () => {
+  const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader);
+  const observed = await reader.load(), plan = await reviews.review({ expectedRevision: observed.revision, scope: { kind: "baseline" }, decisions: fixtureReviewDecisions });
+  let recordWrites = 0, attributionWrites = 0;
+  const restore = installSourceWriteGuard((_root, file) => {
+    if (path.basename(file) === REVIEW_FILE) recordWrites++;
+    if (path.basename(file) === APPROVALS_FILE) attributionWrites++;
+  });
+  try {
+    const input = { reviewId: plan.reviewId, expectedRevision: observed.revision };
+    const [first, second] = await Promise.all([reviews.accept(input), reviews.accept(input)]);
+    assert.deepEqual(first, second);
+    assert.equal(recordWrites, 1);
+    assert.equal(attributionWrites, 1);
+    assert.equal(recordContents(root), plan.after);
+  } finally { restore(); await reader.dispose(); }
+});
+
+test("passing test totals cannot authorize a manual baseline with executable schema diagnostics", async () => {
+  const { root, service, value } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader);
+  value.schemaDiagnostics = [{ code: "ACCESS_GRAPH_BINDING_REQUIRED", message: "Missing reviewed API policy binding." }];
+  const observed = await reader.load();
+  assert.equal(observed.verification.api.status, "passed");
+  try {
+    await assert.rejects(reviews.review({ expectedRevision: observed.revision, scope: { kind: "baseline" }, decisions: fixtureReviewDecisions }), /Every required saved-source check must pass/);
+    assert.equal(recordContents(root), null);
+  } finally { await reader.dispose(); }
+});
+
+test("an interrupted attribution write can complete the exact accepted plan without rewriting its review", async () => {
+  const { root, service } = fixture(false), reader = service();
+  const reviews = new GraphQLChainReviews(reader, () => "Fixture reviewer"), observed = await reader.load();
+  const plan = await reviews.review({ expectedRevision: observed.revision, scope: { kind: "baseline" }, decisions: fixtureReviewDecisions });
+  const accept = () => reviews.accept({ reviewId: plan.reviewId, expectedRevision: observed.revision });
+  const restore = installSourceWriteGuard((_root, file) => {
+    if (path.basename(file) === APPROVALS_FILE) throw new Error("Interrupted attribution");
+  });
+  try { await assert.rejects(accept(), /Interrupted attribution/); } finally { restore(); }
+  assert.equal(recordContents(root), plan.after);
+  assert.equal(approvalsContents(root), null);
+  const recovered = await accept();
+  assert.equal(recovered.status, "recorded");
+  assert.equal(recordContents(root), plan.after);
+  assert.deepEqual(stageAttribution(parseApprovals(approvalsContents(root)), currentReviewRecord(parseReviewRecord(plan.after)).proofs).map(stage => stage.status), ["approved", "approved", "approved", "approved"]);
+  await reader.dispose();
+});
+
+test("pending attribution recovery refuses source edits made after the receipt write", async () => {
+  const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader);
+  const observed = await reader.load(), plan = await reviews.review({ expectedRevision: observed.revision, scope: { kind: "baseline" }, decisions: fixtureReviewDecisions });
+  const accept = () => reviews.accept({ reviewId: plan.reviewId, expectedRevision: observed.revision });
+  const restore = installSourceWriteGuard((_root, file) => {
+    if (path.basename(file) === APPROVALS_FILE) throw new Error("Interrupted attribution");
+  });
+  try { await assert.rejects(accept(), /Interrupted attribution/); } finally { restore(); }
+  writeFileSync(path.join(root, PRISMA_FILE), prisma + "\n// edited after approval");
+  await assert.rejects(accept(), /Source changed/);
+  assert.equal(recordContents(root), plan.after);
+  assert.equal(approvalsContents(root), null);
+  await reader.dispose();
+});
+
+test("a fresh guided review restores missing attribution for the explicitly selected stages only", async () => {
+  const { root, service } = fixture(false), reader = service(), reviews = new GraphQLChainReviews(reader, () => "First reviewer");
+  const observed = await reader.inspect(), first = await reviews.reviewStages(observed.chain.revision, ["api", "codegen", "client"], fixtureReviewDecisions, observed);
+  assert.ok(first);
+  await reviews.accept({ reviewId: first!.reviewId, expectedRevision: observed.chain.revision });
+  const complete = parseApprovals(approvalsContents(root));
+  writeFileSync(path.join(root, APPROVALS_FILE), JSON.stringify({ version: 1, stages: { api: complete.stages.api } }));
+  const next = await reader.inspect(), retry = new GraphQLChainReviews(reader, () => "Retry reviewer");
+  const attributionOnly = await retry.reviewStages(next.chain.revision, ["codegen"], {}, next);
+  assert.ok(attributionOnly);
+  assert.equal(attributionOnly!.before, attributionOnly!.after);
+  await retry.accept({ reviewId: attributionOnly!.reviewId, expectedRevision: next.chain.revision });
+  const result = parseApprovals(approvalsContents(root));
+  assert.deepEqual(result.stages.api, complete.stages.api);
+  assert.equal(result.stages.codegen?.by, "Retry reviewer");
+  assert.equal(result.stages.database, undefined);
+  assert.equal(result.stages.client, undefined);
+  assert.equal(await retry.reviewStages(next.chain.revision, ["codegen"], {}, await reader.inspect()), null);
+  await reader.dispose();
+});
+
+test("a healthy scoped Codegen review requires no previous Codegen receipt or recorded hash", async () => {
+  const { root, service } = fixture(), reader = service(), reviews = new GraphQLChainReviews(reader);
+  const before = await reader.load(), api = await reviews.review({ scope: { kind: "api" }, expectedRevision: before.revision, decisions: fixtureDecisionsFor({ kind: "api" }) });
+  await reviews.accept({ reviewId: api.reviewId, expectedRevision: before.revision });
+  const pending = await reader.load();
+  assert.equal(pending.proof.stages.find(stage => stage.stage === "api")?.status, "verified");
+  assert.equal(pending.proof.stages.find(stage => stage.stage === "codegen")?.recorded, null);
+  const request = { expectedRevision: pending.revision, stage: "codegen", run: "stage" };
+  assert.equal((await reviews.renew(request)).status, "remediation-required", "legacy renewal still requires prior reviewed identity");
+  assert.equal((await reviews.renew({ ...request, onlySelectedStage: true })).status, "recorded");
+  const result = await reader.load();
+  assert.equal(result.proof.stages.find(stage => stage.stage === "codegen")?.status, "verified");
+  assert.equal(result.proof.stages.find(stage => stage.stage === "client")?.recorded, null);
+  assert.equal(currentReviewRecord(parseReviewRecord(recordContents(root)!)).proofs.api?.id, pending.proof.stages.find(stage => stage.stage === "api")?.recorded?.id);
+  await reader.dispose();
+});
+
+test("scoped Codegen review rejects an unverified API or failed current generation even after an earlier successful review", async () => {
+  const { service, value } = fixture(), reader = service(), reviews = new GraphQLChainReviews(reader);
+  const before = await reader.load(), codegen = { stage: "codegen", run: "stage", onlySelectedStage: true };
+  assert.equal((await reviews.renew({ ...codegen, expectedRevision: before.revision })).status, "remediation-required");
+  const api = await reviews.review({ scope: { kind: "api" }, expectedRevision: before.revision, decisions: fixtureDecisionsFor({ kind: "api" }) });
+  await reviews.accept({ reviewId: api.reviewId, expectedRevision: before.revision });
+  value.codegen = { status: "out-of-date", files: ["client-app/src/api/generated/graphql.ts"], diagnostics: [] };
+  const pending = await reader.load();
+  assert.equal(pending.proof.stages.find(stage => stage.stage === "api")?.status, "verified");
+  assert.equal((await reviews.renew({ ...codegen, expectedRevision: pending.revision })).status, "remediation-required");
+  await reader.dispose();
 });
 
 function ledgerFixture(stages: readonly LedgerStage[]) {

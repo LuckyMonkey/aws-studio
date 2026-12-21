@@ -92,6 +92,7 @@ test("review performs no writes and save consumes a single exact-source review",
   assert.equal(saved.contractImpact?.beforeRevision, sha256(source));
   assert.equal(saved.contractImpact?.revision, saved.revision);
   assert.equal(saved.contractImpact?.earliestStage, "api");
+  assert.equal(saved.contractImpact?.storageChanged, true);
   assert.deepEqual(saved.contractImpact?.models, ["Entry"]);
   assert.equal(saved.contractImpact?.diffs[0]?.path, "Entry.title");
   assert.equal(readFileSync(file, "utf8"), draft);
@@ -109,12 +110,14 @@ test("saved semantic impact detects private additions, mappings and execution ch
   const review = await service.review(privateField, sha256(source));
   const saved = await service.save(review.reviewId);
   assert.equal(saved.contractImpact?.semantics, "changed");
+  assert.equal(saved.contractImpact?.storageChanged, true);
   assert.deepEqual(saved.contractImpact?.stages, ["api", "codegen", "client"]);
   assert.equal(saved.contractImpact?.diffs[0]?.path, "Entry.privateNote");
   const mapped = source.replace('entry_title', 'entry_title_new');
   const current = await compileDatabaseSource(root, mapped);
   const impact = databaseContractImpact(source, mapped, previous.validation, current.validation);
   assert.equal(impact.semantics, "changed");
+  assert.equal(impact.storageChanged, true);
   assert.equal(impact.earliestStage, "api");
   assert.deepEqual(impact.models, ["Entry"]);
   assert.deepEqual(impact.diffs, [], "storage semantics are independent from the readable field projection");
@@ -126,9 +129,11 @@ test("comment-only source saves do not manufacture downstream work and missing s
   const review = await service.review(changed, sha256(source));
   const saved = await service.save(review.reviewId);
   assert.equal(saved.contractImpact?.semantics, "unchanged");
+  assert.equal(saved.contractImpact?.storageChanged, false);
   assert.equal(saved.contractImpact?.earliestStage, null);
   assert.deepEqual(saved.contractImpact?.stages, []);
   assert.equal(databaseContractImpact(source, changed).semantics, "unknown");
+  assert.equal(databaseContractImpact(source, changed).storageChanged, undefined);
   assert.equal(databaseContractImpact(source, changed).earliestStage, "api");
 });
 
@@ -139,6 +144,7 @@ test("an access protection is a contract change even though storage is unchanged
   const review = await service.review(readOnly, sha256(governed));
   const saved = await service.save(review.reviewId);
   assert.equal(saved.contractImpact?.semantics, "changed");
+  assert.equal(saved.contractImpact?.storageChanged, false);
   assert.equal(saved.contractImpact?.earliestStage, "api");
   assert.deepEqual(saved.contractImpact?.diffs.map(diff => [diff.path, diff.before, diff.after]), [["Entry.title (access)", "managed in app code", "read-only"]]);
   assert.equal(review.validation.storageHash, (await compileDatabaseSource(root, governed)).validation.storageHash, "comments never change storage");
@@ -149,6 +155,15 @@ test("an access protection is a contract change even though storage is unchanged
   const retired = (await compileDatabaseSource(root, governed.replace('@id(map: "entry_pk")', '@id(map: "entry_pk") // @access read-only'))).validation;
   assert.deepEqual(retired.diagnostics.map(item => item.code), ["AG-LEGACY"], "the retired comment form is refused, not ignored");
   await assert.rejects(service.review(misplaced, saved.revision), /diagnostics/);
+});
+
+test("execution-only validation changes propagate without signaling a storage migration", async () => {
+  const { root } = fixture();
+  const { validation } = await compileDatabaseSource(root, source);
+  const impact = databaseContractImpact(source, source, validation, { ...validation, executionHash: "0".repeat(64) });
+  assert.equal(impact.storageChanged, false);
+  assert.equal(impact.semantics, "changed");
+  assert.deepEqual(impact.stages, ["api", "codegen", "client"]);
 });
 
 test("source review compares Access Graph policy and inherited restrictions before saving", async () => {

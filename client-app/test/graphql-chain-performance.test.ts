@@ -16,6 +16,7 @@ import { putRuntimeArtifacts } from "./support/chain-verification";
 import { DependencyObservationChangedError } from "aws-studio/contract-chain/dependencies";
 import { ChainInspectionError, inspectionFailure } from "aws-studio/contract-chain/inspection-diagnostics";
 import { GraphQLChainInspector } from "aws-studio/contract-chain/inspector";
+import { GraphQLChainReviews } from "../server/graphql-chain/review";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -36,8 +37,8 @@ function deferred() {
 
 class InspectionHostFixture extends EventEmitter {
   exitCode: number | null = null;
-  readonly requests: { id: number }[] = [];
-  send(value: { id: number }, callback?: (error: Error | null) => void) { this.requests.push(value); callback?.(null); return true; }
+  readonly requests: { id: number; fresh?: boolean; cacheOnly?: boolean }[] = [];
+  send(value: { id: number; fresh?: boolean; cacheOnly?: boolean }, callback?: (error: Error | null) => void) { this.requests.push(value); callback?.(null); return true; }
   kill() { this.exitCode = 0; this.emit("exit", 0); return true; }
   result(observation: ChainObservation, generation: number, retained: readonly string[] = []) { this.emit("message", { type: "result", id: this.requests.at(-1)!.id, observation, generation, observed: true, retained }); }
   invalidated(generation: number) { this.emit("message", { type: "invalidated", generation }); }
@@ -46,6 +47,28 @@ class InspectionHostFixture extends EventEmitter {
     this.emit("message", { type: "failed", id: this.requests.at(-1)!.id, diagnostic, restartOnDependencyChange });
   }
 }
+
+test("review preparation reuses displayed proof and acceptance asks only for cache-only revalidation", async () => {
+  const { root, observation } = await fixture(), host = new InspectionHostFixture();
+  const service = new GraphQLChainService(root, { createHost: () => host as unknown as ChainInspectionHost });
+  const reviews = new GraphQLChainReviews(service, () => "Fixture reviewer");
+  try {
+    await service.read(true);
+    const first = service.inspect();
+    host.result(observation, 0); await first;
+    const plan = await reviews.review({ expectedRevision: observation.chain.revision, scope: { kind: "baseline" }, decisions: fixtureReviewDecisions });
+    assert.equal(host.requests.length, 1, "preparing the plan has no new inspection");
+    const applied = reviews.accept({ reviewId: plan.reviewId, expectedRevision: plan.expectedRevision });
+    // Wait until the acceptance has acquired its source writer and contacted the host.
+    const end = Date.now() + 2000;
+    while (host.requests.length < 2 && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(host.requests.length, 2);
+    assert.equal(host.requests[1]?.cacheOnly, true);
+    host.result(observation, 0);
+    assert.equal((await applied).status, "recorded");
+    assert.equal(host.requests.length, 2, "there is no redundant full check at acceptance");
+  } finally { await service.dispose(); }
+});
 
 test("an unsupported Node process reports its version before starting source capture", async () => {
   const { root } = await fixture();

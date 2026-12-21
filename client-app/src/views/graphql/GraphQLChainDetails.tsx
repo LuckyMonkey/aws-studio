@@ -76,10 +76,12 @@ function acknowledgeLabel(scope: ReviewScope): string {
 /** Placeholders the server serves before a live check: they say a check has not run, not that evidence is missing. */
 const awaitingCheckCodes = new Set(["INSPECTION_STALE", "INSPECTION_CHECKING"]);
 
-export function GraphQLChainDetails({ link, standing, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, codegenLabel, regenerating = false, actionDisabled = false }: {
+export function GraphQLChainDetails({ link, standing, hashesMatch = false, baselinePending = false, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, codegenLabel, regenerating = false, actionDisabled = false }: {
   readonly link: ChainLink;
   /** The gate's standing for this link. The card shows the same answer as the rail. */
   readonly standing?: ChainStatus;
+  readonly hashesMatch?: boolean;
+  readonly baselinePending?: boolean;
   readonly verification?: ChainVerification;
   readonly proof?: ContractProofView;
   readonly proofCurrent?: boolean;
@@ -98,7 +100,7 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
   const status: ChainStatus = standing ?? (pending === "checking" && (!retained || link.confidence.status !== "verified") ? { label: "Checking…", shape: "checking", tone: "quiet" } : chainStatus(link));
   // Before a live check, the ledger standing is the answer; its explanation replaces placeholder diagnostics.
   const placeholder = state.status === "unknown" && state.diagnostics.every(item => awaitingCheckCodes.has(item.code));
-  const explanation = standing && (placeholder || standing.label === "In sync" || standing.label === "Waiting for upstream" || standing.label === "Regeneration needed") ? standingExplanation(standing) : undefined;
+  const explanation = standing && (placeholder || standing.label === "Waiting for upstream" || standing.label === "Regeneration needed") ? standingExplanation(standing) : undefined;
   const diagnostics = explanation && placeholder ? [] : link.confidence.diagnostics.filter(item => state.status !== "unknown" || !state.diagnostics.some(local => local.code === item.code && local.message === item.message));
   const shown = new Set([...diagnostics, ...(state.status === "unknown" ? state.diagnostics : [])].map(item => item.message));
   const checks = link.id === "prisma-pothos" ? ["database", "api"] as const : link.id === "generated-client" ? ["client", "consumers", "integration"] as const : [];
@@ -111,10 +113,13 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
   const commands = link.actions.filter(action => action.kind === "command");
   const acknowledgements = link.actions.filter(action => action.kind === "acknowledge");
   // The baseline covers every tab and is offered once in the chain header.
-  const baseline = proofCurrent && acknowledgements.some(action => action.scope.kind === "baseline");
+  const baseline = proofCurrent && (baselinePending || acknowledgements.some(action => action.scope.kind === "baseline"));
   const reviews = acknowledgements.filter(action => action.scope.kind !== "baseline");
   const stage = contractStageForLink(link.id);
   const proofStages: readonly ProofStage[] = link.id === "prisma-pothos" ? ["database", "api"] : link.id === "pothos-generated" ? ["codegen"] : ["client"];
+  const models = link.id === "prisma-pothos" && state.status !== "unknown" ? Object.entries(link.models) : [];
+  const reviewedModels = models.filter(([, model]) => model.status === "reviewed").length;
+  const modelList = models.length ? <ul aria-label="Model reviews" className="m-0 grid list-none gap-2 p-0">{models.map(([name, model]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption"><strong className="font-semibold">{name}</strong><ChainStatusLabel status={modelStatus[model.status]} /></li>)}</ul> : null;
   return <DocumentCard aria-labelledby="graphql-chain-detail-heading">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 max-[361px]:flex-col max-[361px]:items-start">
       <h3 id="graphql-chain-detail-heading" className={documentCardTitleClasses}>{heading}</h3>
@@ -123,16 +128,20 @@ export function GraphQLChainDetails({ link, standing, verification, proof, proof
     {link.id === "pothos-generated"
       ? onRegenerate ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{codegenLabel ?? "Regenerate GraphQL"}</Button></div> : null
       : onDraft ? <div><Button type="button" variant={baseline ? "neutral" : "primary"} className={baseline ? undefined : contractPrimaryClasses} disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
-    {baseline ? <p className={documentProseClasses}>Use <strong>Record reviewed baseline</strong> above to review all models, Pothos, Codegen and client operations together. A coding task cannot record it.</p> : null}
+    {baseline ? <p className={documentProseClasses}>All checks passed. Use <strong>Record reviewed baseline</strong> above to approve all models, Pothos, Codegen and client operations together.</p> : null}
     {diagnostics.length ? baseline
       ? <details className={documentSupportClasses}><summary className="cursor-pointer">Pending review details</summary><Diagnostics diagnostics={diagnostics} /></details>
       : <Notice tone={link.confidence.status === "failed" ? "error" : "neutral"}><Diagnostics diagnostics={diagnostics} /></Notice> : null}
     <h4 className={documentSubheadingClasses}>Local evidence</h4>
+    {hashesMatch && !placeholder && standing?.label !== "Hashes match" && standing?.label !== "Saved approval" ? <p className={documentSupportClasses}>Recorded input and output hashes match the current files.</p> : null}
     {state.status === "reviewed" ? <p className={documentProseClasses}>{link.id === "prisma-pothos" ? "Recorded model shapes match the current database contract." : "Recorded client review matches the current schema surface."}</p> : null}
     {state.status === "current" ? <p className={documentProseClasses}>{link.confidence.status === "verified" ? "The generated schema, documents and files match their source." : "Generated files match the current schema and documents; upstream confidence is reported separately."}</p> : null}
     {state.status === "no-review" && !baseline ? <p className={documentProseClasses}>Record the current source as the reviewed baseline after checking {link.id === "prisma-pothos" ? "Pothos exposure" : "client selections and query options"}.</p> : null}
     {state.status === "changed" ? <ChainDiffTable diffs={state.diffs} /> : null}
-    {link.id === "prisma-pothos" && state.status !== "unknown" ? <ul aria-label="Model reviews" className="m-0 grid list-none gap-2 p-0">{Object.entries(link.models).map(([name, model]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption"><strong className="font-semibold">{name}</strong><ChainStatusLabel status={modelStatus[model.status]} /></li>)}</ul> : null}
+    {modelList ? state.status === "changed" ? modelList : <details className={documentSupportClasses}>
+      <summary className="cursor-pointer font-medium">Model reviews · {reviewedModels} of {models.length} reviewed</summary>
+      <div className="mt-3">{modelList}</div>
+    </details> : null}
     {state.status === "out-of-date" ? <>
       <ul className="m-0 grid gap-1 pl-5 text-label">{state.reasons.map(reason => <li key={reason}>{reason === "schema-changed" ? "Schema changed." : reason === "documents-changed" ? "Documents changed." : "Generated files changed."}</li>)}</ul>
       {state.files.length ? <ul aria-label="Outdated generated files" className="m-0 grid gap-1 pl-5 font-mono text-caption">{state.files.map(file => <li key={file} className="wrap-anywhere">{file}</li>)}</ul> : null}

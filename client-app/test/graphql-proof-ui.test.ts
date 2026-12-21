@@ -25,6 +25,22 @@ afterEach(() => ui.cleanup());
 after(() => harness.cleanup());
 
 const decisionProps = () => ({ scope: { kind: "api" as const }, expectedRevision: "current", currentRevision: "current", pending: "idle" as const, onBack() {}, onPrepare(_decisions: ContractReviewDecisions) {} });
+
+test("large review records summarize the exact proposed decisions and defer rendering the complete diff", async () => {
+  let accepted = 0;
+  const proofs = Object.fromEntries((["database", "api", "codegen", "client"] as const).map(stage => [stage, proofReceiptFixture(stage)]));
+  const after = JSON.stringify({ version: 3, proofs, prisma: { models: Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`Model${i}`, { source: "x".repeat(300) }])) } }, null, 2);
+  ui.render(h(components.GraphQLChainReview, { review: { reviewId: "review", expectedRevision: "current", expiresAt: "2099-01-01T00:00:00Z", file: "graphql-chain.review.json", before: null, after, effects: [] }, pending: "idle", currentRevision: "current", onBack() {}, onAccept: () => accepted++ }));
+  const summary = ui.screen.getByRole("region", { name: "Proposed stage evidence" });
+  assert.equal(ui.within(summary).getAllByText("1 of 1 checks passed").length, 4);
+  assert.ok(ui.within(summary).getByText("Preserve the approved public API and ownership rules."));
+  assert.equal(ui.screen.queryByRole("region", { name: "Changes to graphql-chain.review.json" }), null);
+  const detail = ui.screen.getByText("Inspect exact record changes").closest("details")!;
+  await ui.act(async () => { detail.open = true; ui.fireEvent(detail, new window.Event("toggle", { bubbles: true })); });
+  assert.ok(ui.screen.getByRole("region", { name: "Changes to graphql-chain.review.json" }));
+  assert.equal(accepted, 0);
+});
+
 function fill(kind: "api" | "client", statement = "Keep the new database field private.", evidence = "Explicit developer instruction; existing Project behavior reviewed.") {
   ui.fireEvent.change(ui.screen.getByRole("textbox", { name: kind === "api" ? "Accepted API behavior" : "Accepted client behavior" }), { target: { value: statement } });
   const group = ui.screen.getByRole("group", { name: kind === "api" ? "Repository and API" : "Client operations" });

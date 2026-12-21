@@ -20,7 +20,7 @@ test.beforeEach(async ({ studio }) => {
 });
 
 for (const width of [1440, 390]) {
-  test(`saved Prisma impact opens the API stage without starting a deep check at ${width}px`, async ({ page, studio }) => {
+  test(`saved Prisma impact opens the API stage and starts exactly one check at ${width}px`, async ({ page, studio }) => {
     await page.setViewportSize({ width, height: 900 });
     let saved = workbenchSource(), review: DatabaseSourceReview;
     studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: saved }));
@@ -32,7 +32,7 @@ for (const width of [1440, 390]) {
     studio.reply("POST", "/api/database/workbench/save", route => {
       const beforeRevision = saved.revision;
       saved = { ...saved, source: review.after, revision: "saved-note-slug" };
-      return route.fulfill({ json: { saved: true, source: saved.source, revision: saved.revision, file: saved.file, refresh: "complete", message: "Authored schema saved.", contractImpact: { revision: saved.revision, beforeRevision, models: ["Note"], diffs, semantics: "changed", stages: ["api", "codegen", "client"], earliestStage: "api" } } });
+      return route.fulfill({ json: { saved: true, source: saved.source, revision: saved.revision, file: saved.file, refresh: "complete", message: "Authored schema saved.", contractImpact: { revision: saved.revision, beforeRevision, models: ["Note"], diffs, semantics: "changed", storageChanged: true, stages: ["api", "codegen", "client"], earliestStage: "api" } } });
     });
     await studio.goto("/database/schema");
     const editor = page.getByRole("textbox", { name: "Prisma schema source" });
@@ -44,14 +44,21 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Save schema", exact: true }).click();
     const impact = page.getByRole("region", { name: "Saved contract impact" });
     await expect(impact).toContainText("Next: Repository and API");
+    await expect(impact.getByRole("link", { name: "Plan migration", exact: true })).toHaveAttribute("href", "/database/history");
+    await expect(impact).toContainText("Database application is a separate operation.");
     await impact.getByText("Inspect affected fields · 1", { exact: true }).click();
     await expect(impact).toContainText("Note.slug");
     const next = impact.getByRole("link", { name: "Continue contract update", exact: true });
     await next.focus(); await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/graphql\/schema$/);
     await expect(page.getByRole("heading", { name: "Next: Repository and API", exact: true })).toBeVisible();
-    expect(studio.requests.filter(request => request.path.includes("check=fresh"))).toHaveLength(0);
+    await expect.poll(() => studio.requests.filter(request => request.path.includes("check=fresh")).length).toBe(1);
     expect(studio.requests.filter(request => request.method === "POST" && request.path.startsWith("/api/agent-tasks"))).toHaveLength(0);
+    expect(studio.requests.filter(request => request.method === "POST" && /^\/api\/database\/(history|application)/.test(request.path))).toHaveLength(0);
+    await page.reload();
+    await expect(page).toHaveURL(/\/graphql\/schema$/);
+    await expect(page.getByRole("heading", { name: "Next: Repository and API", exact: true })).toBeVisible();
+    expect(studio.requests.filter(request => request.path.includes("check=fresh"))).toHaveLength(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await assertAccessible(page);
   });

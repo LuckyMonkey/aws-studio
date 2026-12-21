@@ -12,6 +12,9 @@ export interface ContractDecision {
   readonly value?: string;
   readonly evidence?: string;
 }
+/** Guided instructions cover the exact affected list in the originating context.
+ * Legacy tasks can retain their individual field decisions. */
+export const ALL_AFFECTED_CONTRACT_CHANGES = "All affected contract changes";
 export interface ContractCodingContext {
   readonly version: 1;
   readonly stage: ContractStage;
@@ -77,9 +80,9 @@ export function contractDiffs(chain: GraphQLChain): readonly ChainDiff[] {
   return [...new Map(diffs.map(diff => [JSON.stringify(diff), diff])).values()].sort((a, b) => a.path.localeCompare(b.path) || a.change.localeCompare(b.change));
 }
 
-export function contractDecisions(stage: ContractStage, affected: readonly ChainDiff[], previous: readonly ContractDecision[] = []): readonly ContractDecision[] {
+export function contractDecisions(stage: ContractStage, affected: readonly ChainDiff[], previous: readonly ContractDecision[] = [], coverage: "grouped" | "individual" = previous.some(decision => decision.target === ALL_AFFECTED_CONTRACT_CHANGES) ? "grouped" : "individual"): readonly ContractDecision[] {
   if (stage === "codegen") return [...previous];
-  const targets = [...new Set(affected.map(diff => diff.path))];
+  const targets = coverage === "grouped" ? [ALL_AFFECTED_CONTRACT_CHANGES] : [...new Set(affected.map(diff => diff.path))];
   if (!targets.length) targets.push(stage === "api" ? "Repository/API source changes" : "Client implementation changes");
   const kinds: readonly ContractDecisionKind[] = stage === "api" ? ["exposure", "graphql", "write", "ownership", "validation"] : ["selection", "cache"];
   const decisions = new Map(previous.map(decision => [decision.id, decision]));
@@ -131,11 +134,13 @@ export function readContractCodingContext(value: unknown): ContractCodingContext
   for (const key of ["sourceRoots", "artifacts", "validators"] as const) if (JSON.stringify(value[key]) !== JSON.stringify(policy[key])) throw new Error("Contract tasks must use the fixed stage source, artifact and verification policy.");
   if (!Array.isArray(value.inputs) || value.inputs.length !== 4 || value.inputs.some(input => !plain(input) || !exact(input, ["id", "digest"]) || !["prisma", "pothos", "generated", "client"].includes(String(input.id)) || (input.digest !== null && (typeof input.digest !== "string" || !/^[a-f0-9]{64}$/.test(input.digest)))) || new Set(value.inputs.map(input => input.id)).size !== 4) throw new Error("Contract inputs must identify all four unique chain inputs and their available SHA-256 digests.");
   if (!Array.isArray(value.predecessors) || value.predecessors.length !== policy.requires.length || value.predecessors.some((item, index) => !plain(item) || !exact(item, ["id", "status", "digest"]) || item.id !== policy.requires[index] || !["verified", "blocked", "stale", "failed", "unavailable"].includes(String(item.status)) || (item.digest !== null && (typeof item.digest !== "string" || !/^[a-f0-9]{64}$/.test(item.digest))))) throw new Error("Contract prerequisites must match the selected stage dependencies.");
-  if (!Array.isArray(value.affected) || value.affected.length > 256 || value.affected.some(item => !plain(item) || !exact(item, ["surface", "subject", "path", "change", "before", "after"]) || !["prisma", "sdl"].includes(String(item.surface)) || !bounded(item.subject, 256) || !bounded(item.path, 512) || !["added", "removed", "changed"].includes(String(item.change)) || [item.before, item.after].some(text => text !== null && (typeof text !== "string" || text.length > 16_000)))) throw new Error("Contract changes must be bounded source differences.");
-  if (!Array.isArray(value.diagnostics) || value.diagnostics.length > 100 || value.diagnostics.some(item => !plain(item) || !exact(item, ["code", "message"], ["file", "line", "column"]) || !bounded(item.code, 128) || !bounded(item.message, 4000) || (item.file !== undefined && !bounded(item.file, 512)) || [item.line, item.column].some(position => position !== undefined && (typeof position !== "number" || !Number.isSafeInteger(position) || position < 1)))) throw new Error("Contract diagnostics must be bounded source evidence.");
+  if (!Array.isArray(value.affected) || value.affected.length > 1000 || value.affected.some(item => !plain(item) || !exact(item, ["surface", "subject", "path", "change", "before", "after"]) || !["prisma", "sdl"].includes(String(item.surface)) || !bounded(item.subject, 256) || !bounded(item.path, 512) || !["added", "removed", "changed"].includes(String(item.change)) || [item.before, item.after].some(text => text !== null && (typeof text !== "string" || text.length > 16_000)))) throw new Error("Contract changes must contain at most 1,000 bounded source differences. Split larger edits into independently reviewed changes.");
+  if (!Array.isArray(value.diagnostics) || value.diagnostics.length > 1000 || value.diagnostics.some(item => !plain(item) || !exact(item, ["code", "message"], ["file", "line", "column"]) || !bounded(item.code, 128) || !bounded(item.message, 4000) || (item.file !== undefined && !bounded(item.file, 512)) || [item.line, item.column].some(position => position !== undefined && (typeof position !== "number" || !Number.isSafeInteger(position) || position < 1)))) throw new Error("Contract diagnostics must contain at most 1,000 bounded source evidence items. Resolve the earliest failures and check again.");
   const decisions = readContractDecisions(value.decisions);
-  const requiredDecisions = contractDecisions(stage, value.affected as unknown as readonly ChainDiff[]);
+  const grouped = decisions.some(decision => decision.target === ALL_AFFECTED_CONTRACT_CHANGES);
+  if (grouped && decisions.some(decision => decision.target !== ALL_AFFECTED_CONTRACT_CHANGES || decision.id !== `${decision.target}:${decision.kind}`)) throw new Error("Grouped contract decisions must use the fixed affected-source scope and decision kinds.");
+  const requiredDecisions = contractDecisions(stage, value.affected as unknown as readonly ChainDiff[], [], grouped ? "grouped" : "individual");
   if (requiredDecisions.some(required => !decisions.some(decision => decision.id === required.id && decision.target === required.target && decision.kind === required.kind))) throw new Error("Required application decisions cannot be omitted or replaced.");
-  if (!Array.isArray(value.reviewScopes) || value.reviewScopes.length > 257 || stage === "codegen" && value.reviewScopes.length !== 0 || value.reviewScopes.some(scope => !plain(scope) || (scope.kind === "model" ? stage !== "api" || !exact(scope, ["kind", "model"]) || !bounded(scope.model, 256) || !/^[_A-Za-z][_0-9A-Za-z]*(?:\.[_A-Za-z][_0-9A-Za-z]*)?$/.test(scope.model) : !exact(scope, ["kind"]) || scope.kind !== (stage === "api" ? "api" : "client"))) || value.reviewScopes.filter(scope => scope.kind === stage).length !== (stage === "codegen" ? 0 : 1) || new Set(value.reviewScopes.map(scope => JSON.stringify(scope))).size !== value.reviewScopes.length) throw new Error("Contract review scopes must belong to the selected stage.");
+  if (!Array.isArray(value.reviewScopes) || value.reviewScopes.length > 1001 || stage === "codegen" && value.reviewScopes.length !== 0 || value.reviewScopes.some(scope => !plain(scope) || (scope.kind === "model" ? stage !== "api" || !exact(scope, ["kind", "model"]) || !bounded(scope.model, 256) || !/^[_A-Za-z][_0-9A-Za-z]*(?:\.[_A-Za-z][_0-9A-Za-z]*)?$/.test(scope.model) : !exact(scope, ["kind"]) || scope.kind !== (stage === "api" ? "api" : "client"))) || value.reviewScopes.filter(scope => scope.kind === stage).length !== (stage === "codegen" ? 0 : 1) || new Set(value.reviewScopes.map(scope => JSON.stringify(scope))).size !== value.reviewScopes.length) throw new Error("Contract review scopes must belong to the selected stage.");
   return value as unknown as ContractCodingContext;
 }

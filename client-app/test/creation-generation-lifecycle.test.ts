@@ -95,7 +95,17 @@ test("owner death reaps a stubborn descendant after the direct creation command 
   const directory = fixture(), marker = path.join(directory, "descendants.json");
   const unrelated = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
   const grandchild = "process.on('SIGTERM',()=>{});process.send('ready');setInterval(()=>{},1000);";
-  const source = `const{spawn}=require('node:child_process');const{writeFileSync}=require('node:fs');const child=spawn(process.execPath,['-e',${JSON.stringify(grandchild)}],{stdio:['ignore','inherit','inherit','ipc']});child.once('message',()=>writeFileSync(${JSON.stringify(marker)},JSON.stringify([process.pid,process.ppid,child.pid])));setInterval(()=>{},1000);`;
+  const source = `
+    const { spawn } = require('node:child_process');
+    const { writeFileSync, renameSync } = require('node:fs');
+    const marker = ${JSON.stringify(marker)};
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    child.once('message', () => {
+      writeFileSync(marker + '.tmp', JSON.stringify([process.pid, process.ppid, child.pid]));
+      renameSync(marker + '.tmp', marker);
+    });
+    setInterval(() => {}, 1000);
+  `;
   const program = `const{runCreationCommand}=require(${JSON.stringify(path.join(root, "client-app/server/edits/creation-generation.ts"))});runCreationCommand(process.execPath,['-e',${JSON.stringify(source)}],${JSON.stringify(directory)},process.env).catch(()=>{});`;
   const owner = spawn(process.execPath, ["--import", "tsx", "-e", program], { cwd: root, stdio: "ignore" });
   let owned: number[] = [];

@@ -149,7 +149,10 @@ const graphqlRoute = createRoute({
   path: "/graphql",
   staticData: { tabTitle: "GraphQL" },
   component: lazyRouteComponent(() => import("./views/GraphQL"), "GraphQL"),
-  validateSearch: (search: Record<string, unknown>): { document?: string } => typeof search.document === "string" && search.document.length <= 1000 ? { document: search.document } : {},
+  validateSearch: (search: Record<string, unknown>): { document?: string; contractUpdate?: string } => ({
+    ...(typeof search.document === "string" && search.document.length <= 1000 ? { document: search.document } : {}),
+    ...(typeof search.contractUpdate === "string" && search.contractUpdate.length <= 128 ? { contractUpdate: search.contractUpdate } : {}),
+  }),
 });
 const graphqlIndexRoute = createRoute({
   getParentRoute: () => graphqlRoute,
