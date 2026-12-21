@@ -70,7 +70,7 @@ test("Codegen regenerates locally and refreshes the handoff without opening Codi
   });
   await studio.goto("/graphql/schema");
   const fullDraft = page.getByRole("button", { name: "Draft full contract task", exact: true });
-  await expect(page.getByRole("button", { name: "Pothos review: In sync", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pothos review: Hashes match", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Draft Pothos task", exact: true })).toBeDisabled();
   await expect(fullDraft).toBeEnabled();
   await page.getByRole("button", { name: "Codegen: Regeneration needed", exact: true }).click();
@@ -84,10 +84,10 @@ test("Codegen regenerates locally and refreshes the handoff without opening Codi
   await expect(page.getByRole("button", { name: "Regenerating GraphQL…", exact: true })).toBeDisabled();
   release();
   await expect(page.getByText("GraphQL outputs regenerated.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Codegen: In sync", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Codegen: Hashes match", exact: true })).toBeVisible();
   await expect(button).toBeDisabled();
   await expect(fullDraft).toBeDisabled();
-  await page.getByRole("button", { name: "Client review: In sync", exact: true }).click();
+  await page.getByRole("button", { name: "Client review: Hashes match", exact: true }).click();
   await expect(page.getByRole("button", { name: "Draft client task", exact: true })).toBeDisabled();
   expect(calls).toBe(2);
   expect(contractWrites(studio)).toEqual([]);
@@ -126,7 +126,7 @@ test("Opening a running contract selects its task when Coding has not mounted an
 for (const width of [1440, 390]) {
   test(`guided propagation binds saved inputs, handles a stale draft and sends one sequential request at ${width}px`, async ({ page, studio }, info) => {
     const submitted = codingHost(studio);
-    const diffs = Array.from({ length: 16 }, (_, index) => ({ surface: "prisma" as const, subject: "Project", path: `Project.field${index}`, change: "added" as const, before: null, after: "String?" }));
+    const diffs = Array.from({ length: 100 }, (_, index) => ({ surface: "prisma" as const, subject: "Project", path: `Project.field${index}`, change: "added" as const, before: null, after: "String?" }));
     const api = { id: "prisma-pothos", kind: "reviewed", state: { status: "no-review", diffs }, models: { Project: { status: "no-review" } }, actions: [] } as const;
     const chain = withChainLink(graphqlChainFixture(), api);
     let revision = "a".repeat(64);
@@ -141,7 +141,7 @@ for (const width of [1440, 390]) {
     const fillDecisions = async () => {
       await expect(behavior).toBeFocused();
       await expect(behavior).toBeInViewport({ ratio: 0.95 });
-      await expect(form.getByText("Inspect saved changes · 16")).toBeAttached();
+      await expect(form.getByText("Inspect saved changes · 100")).toBeAttached();
       await expect(start).toBeDisabled();
       await behavior.fill("Withhold the private field and preserve writes, permissions and validation.");
       await form.getByLabel("Source or user evidence").first().fill("Reviewed owner-only repository.");
@@ -160,11 +160,16 @@ for (const width of [1440, 390]) {
     await expect(page.getByText(/Saved source changed or its check expired/)).toBeVisible();
     expect(submitted).toHaveLength(0);
     await expect(behavior).toHaveValue(/Withhold/);
-    await page.getByRole("button", { name: "Check again", exact: true }).first().click();
-    await prepare.click();
-    await page.getByRole("button", { name: "Use suggested prompt" }).click();
+    await expect(start).toBeDisabled();
+    await page.getByRole("button", { name: "Refresh contract draft" }).click();
     await expect(page.getByText(/Saved source changed or its check expired/)).toHaveCount(0);
-    await fillDecisions();
+    await expect(form.getByText(/Saved source checked. Review the updated changes/)).toBeVisible();
+    await expect(behavior).toHaveValue(/Withhold/);
+    await expect(form.getByLabel("Source or user evidence").first()).toHaveValue("Reviewed owner-only repository.");
+    await expect(form.getByLabel("Intended client behavior")).toHaveValue("Preserve client selections and cache keys.");
+    await expect(form.getByLabel("Source or user evidence").last()).toHaveValue("Reviewed existing operation tests.");
+    await expect(start).toBeEnabled();
+    expect(submitted).toHaveLength(0);
     await start.press("Enter");
     await expect.poll(() => submitted.length).toBe(1);
     expect(submitted[0]?.contractRun).toBe("sequential");
@@ -172,7 +177,8 @@ for (const width of [1440, 390]) {
     const context = readContractCodingContext(submitted[0]?.contract);
     expect(context.sourceRevision).toBe(revision);
     expect(context.stage).toBe("api");
-    expect(context.decisions).toHaveLength(16 * 7);
+    expect(context.decisions).toHaveLength(7);
+    expect(context.affected).toHaveLength(100);
     expect(context.decisions.every(item => item.status === "established")).toBe(true);
     expect(contractWrites(studio).map(request => request.path)).toEqual(["/api/agent-tasks"]);
   });

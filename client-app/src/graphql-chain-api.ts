@@ -2,6 +2,7 @@ import type { AcceptRequest, AcceptResult, ContractRenewalRequest, ContractRenew
 import { STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { isGraphQLChainResponse } from "aws-studio/contract-chain/graphql-chain-response";
 import { ApiError, call } from "./http";
+import type { DatabaseMigrationCoverage } from "../shared/database-history";
 
 /** A new browser must not interpret an older server's independent green states as proof. */
 export function readGraphQLChain(value: unknown): GraphQLChain {
@@ -15,6 +16,11 @@ export function readGraphQLChain(value: unknown): GraphQLChain {
 export const graphqlChainApi = {
   load: async (signal?: AbortSignal, freshness: "cached" | "fresh" | "refresh" = "cached") =>
     readGraphQLChain(await call<unknown>(`/graphql/chain${freshness === "cached" ? "" : `?check=${freshness}`}`, undefined, signal)),
+  migrationCoverage: async (signal?: AbortSignal) => {
+    const value = await call<DatabaseMigrationCoverage>("/database/history/coverage", undefined, signal);
+    if (!value || !["recorded", "needed", "review", "unavailable"].includes(value.status) || typeof value.message !== "string") throw new Error("Migration plan evidence is unavailable. Refresh migration history.");
+    return value;
+  },
   review: (request: ReviewRequest) => call<ReviewPlan>("/graphql/chain/review", request),
   accept: (request: AcceptRequest) => call<AcceptResult>("/graphql/chain/accept", request),
   renew: (request: ContractRenewalRequest & { readonly onlySelectedStage?: true }, signal?: AbortSignal) => call<ContractRenewalResult>("/graphql/chain/renew", request, signal),

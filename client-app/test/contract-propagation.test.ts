@@ -1,8 +1,9 @@
 import assert from "./support/assert";
 import { test } from "node:test";
-import { buildContractCodingContext, contractDecisions, contractLinkForStage, contractStageForLink, nextContractStage, readContractCodingContext, readContractDecisions } from "../shared/contract-propagation";
+import { ALL_AFFECTED_CONTRACT_CHANGES, buildContractCodingContext, contractDecisions, contractLinkForStage, contractStageForLink, nextContractStage, readContractCodingContext, readContractDecisions } from "../shared/contract-propagation";
 import { graphqlChainFixture, withChainLink } from "./support/graphql-chain";
-import { prepareContractRun, withContractInstructions } from "../src/graphql-chain-agent-request";
+import { prepareContractRun, refreshContractRun, withContractInstructions } from "../src/graphql-chain-agent-request";
+import { STUDIO_REQUEST_BYTES } from "../shared/protocol";
 
 test("guided runs cover only the remaining stages and require explicit instructions before submission", () => {
   const chain = { ...graphqlChainFixture(), inspection: { status: "ready" as const }, fingerprints: "ready" as const };
@@ -35,6 +36,44 @@ test("earliest stage uses chain confidence and preserves fully verified predeces
     assert.equal(nextContractStage(changed), stage);
     assert.equal(contractStageForLink(link.id), stage);
   }
+});
+
+test("guided propagation preserves the full change list and fits explicit scoped instructions into bounded requests", () => {
+  const chain = { ...graphqlChainFixture(), inspection: { status: "ready" as const }, fingerprints: "ready" as const };
+  const api = chain.links[0]!;
+  if (api.id !== "prisma-pothos") throw new Error("Missing API fixture");
+  const diffs = Array.from({ length: 500 }, (_, at) => ({ surface: "prisma" as const, subject: "Project", path: `Project.field${at}`, change: "added" as const, before: null, after: "String?" }));
+  const changed = withChainLink(chain, { ...api, state: { status: "changed", diffs }, confidence: { status: "stale", blockedBy: [], diagnostics: [] } });
+  const context = prepareContractRun(changed);
+  assert.equal(context.affected.length, diffs.length);
+  assert.equal(context.decisions.length, 7);
+  assert.ok(context.decisions.every(decision => decision.target === ALL_AFFECTED_CONTRACT_CHANGES && decision.status === "unresolved"));
+  const apiNote = { statement: "Withhold private fields. ".repeat(80), evidence: "Developer-reviewed schema." };
+  const clientNote = { statement: "Preserve existing selections.", evidence: "Reviewed client tests." };
+  const established = readContractCodingContext(withContractInstructions(context, { api: apiNote, client: clientNote }));
+  assert.deepEqual(established.affected, context.affected);
+  assert.ok(new TextEncoder().encode(JSON.stringify(established)).byteLength < STUDIO_REQUEST_BYTES);
+  assert.deepEqual(contractDecisions("client", context.affected, established.decisions), established.decisions);
+  assert.throws(() => readContractCodingContext({ ...context, decisions: context.decisions.slice(1) }), /cannot be omitted/);
+  assert.throws(() => readContractCodingContext({ ...context, decisions: [...context.decisions, { ...context.decisions[0], id: "unrelated:exposure", target: "unrelated" }] }), /Grouped/);
+  const legacy = buildContractCodingContext(withChainLink(chain, { ...api, state: { status: "changed", diffs: diffs.slice(0, 3) } }), "api");
+  assert.equal(legacy.decisions.length, 15);
+  assert.deepEqual(readContractCodingContext(legacy), legacy);
+  assert.equal(contractDecisions("client", legacy.affected, legacy.decisions).length, 21);
+});
+
+test("refreshing a draft requests one explicit check and observes the current source before binding its revision", async () => {
+  const chain = graphqlChainFixture(), api = chain.links[0]!;
+  const updated = { ...withChainLink(chain, { ...api, confidence: { status: "stale", blockedBy: [], diagnostics: [] } }), revision: "c".repeat(64), inspection: { status: "ready" as const }, fingerprints: "ready" as const };
+  const reads: (string | undefined)[] = [], progress: string[] = [];
+  const refreshed = await refreshContractRun(async (_signal, freshness) => {
+    reads.push(freshness);
+    return reads.length === 1 ? { ...updated, inspection: { status: "checking", message: "Independently checking source." } } : updated;
+  }, new AbortController().signal, message => progress.push(message));
+  assert.deepEqual(reads, ["fresh", undefined]);
+  assert.deepEqual(progress, ["Independently checking source."]);
+  assert.equal(refreshed.sourceRevision, updated.revision);
+  assert.ok(refreshed.decisions.every(item => item.status === "unresolved"));
 });
 
 test("locally current artifacts cannot skip stale or unavailable API evidence", () => {

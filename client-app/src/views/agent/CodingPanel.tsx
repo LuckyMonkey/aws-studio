@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { codingTaskActive, type CodingTask, type CodingTaskRequest, type CodingValidationPlan } from "../../../shared/agent-runtime";
 import { agentLabApi } from "../../agent-lab-api";
@@ -22,7 +22,8 @@ import { CodingHostPanel } from "./CodingHostPanel";
 import { CodingTaskActivity } from "./CodingTaskActivity";
 import { AgentModelControls } from "./AgentModelControls";
 import type { ContractCodingContext, ContractDecision } from "../../../shared/contract-propagation";
-import { withContractInstructions } from "../../graphql-chain-agent-request";
+import { refreshContractRun, withContractInstructions } from "../../graphql-chain-agent-request";
+import { graphqlChainApi } from "../../graphql-chain-api";
 import { ContractDecisionFields, type ContractReviewDecisions } from "../graphql/GraphQLChainReview";
 import { ContractTaskProgress, contractStageNames } from "../graphql/GraphQLContractWorkflow";
 import { PluginCoding } from "../../plugins/slots";
@@ -67,6 +68,12 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const [draft, setDraft] = useState(""), [composeOpen, setComposeOpen] = useState(false);
   const [guided, setGuided] = useState<ContractCodingContext>();
   const [instructions, setInstructions] = useState<ContractReviewDecisions>({});
+  const [updatedDraft, setUpdatedDraft] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState<string>();
+  const [refreshProblem, setRefreshProblem] = useState<string>();
+  const refreshController = useRef<AbortController | undefined>(undefined);
+  const queryClient = useQueryClient();
+  useEffect(() => () => refreshController.current?.abort(), [repository]);
   const contract = guided && withContractInstructions(guided, instructions);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
@@ -102,7 +109,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const approvalProblem = task && proposal ? codingApprovalProblem(task, proposal) : undefined;
   const activationProblem = task && proposal ? codingActivationProblem(task, proposal) : undefined;
   const permission = task?.status === "waiting_for_permission" ? [...(coding.events.data?.events ?? [])].reverse().find(event => event.type === "permission" && typeof event.data.id === "string" && !event.data.decision) : undefined;
-  const busy = !!coding.pending;
+  const busy = !!coding.pending || !!refreshStatus;
   const activeTasks = coding.list.data?.tasks.filter(codingTaskActive) ?? [];
   const activeTask = activeTasks[0];
   const starting = coding.pending === "Starting task";
@@ -110,7 +117,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const taskHeading = useRef<HTMLHeadingElement>(null), followNewTask = useRef(false);
   const error = coding.problem ?? coding.listError?.message ?? coding.eventsError?.message ?? coding.proposalError?.message;
   const validation = codingValidationChoice(validationKind, testPaths);
-  const canSubmit = visible && showComposer && !!draft.trim() && draft.length <= CODING_PROMPT_LIMIT
+  const canSubmit = visible && showComposer && !coding.contractDraftStale && !!draft.trim() && draft.length <= CODING_PROMPT_LIMIT
     && selectedProvider?.available === true && (!model || !!selectedModel && !modelProblem)
     && !busy && (guided ? !!contract : !validation.problem) && (!includeContext || context !== undefined);
   const handledRequest = useRef<string | undefined>(undefined);
@@ -135,6 +142,8 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     setDraft(incoming.prompt);
     setGuided(incoming.contract);
     setInstructions({});
+    setUpdatedDraft(false);
+    setRefreshProblem(undefined);
     submission.current = undefined;
     setComposeOpen(true);
     onPreparedHandled?.(incoming.id);
@@ -148,6 +157,30 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   useEffect(() => { submission.current = undefined; }, [provider, model, includeContext]);
   const submittedContext = submission.current?.context;
   const previewContext = useMemo(() => submittedContext ? JSON.parse(submittedContext) as Sightline : context, [submittedContext, context]);
+  const refreshDraft = async () => {
+    if (!guided || busy || refreshController.current) return;
+    const controller = new AbortController();
+    refreshController.current = controller;
+    setRefreshProblem(undefined);
+    setRefreshStatus("Checking saved contract source…");
+    try {
+      const next = await refreshContractRun(graphqlChainApi.load, controller.signal, setRefreshStatus);
+      controller.signal.throwIfAborted();
+      // This was a preflight rejection, so no task was started. Keep the user's
+      // text as a draft while binding a new request to the fresh source revision.
+      setGuided(next);
+      setUpdatedDraft(true);
+      submission.current = undefined;
+      coding.clearProblem();
+      focusPrepared.current = true;
+    } catch (error) {
+      if (!controller.signal.aborted) setRefreshProblem(error instanceof Error ? error.message : String(error));
+    } finally {
+      refreshController.current = undefined;
+      setRefreshStatus(undefined);
+      void queryClient.invalidateQueries({ queryKey: ["graphql-chain", repository] });
+    }
+  };
   const submit = async () => {
     if (!canSubmit) return;
     // A retry keeps the original snapshot and request key until the draft or settings change.
@@ -159,6 +192,8 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
     followNewTask.current = true;
     if (await coding.submit(submission.current)) {
       setGuided(undefined); setInstructions({});
+      setUpdatedDraft(false);
+      setRefreshProblem(undefined);
       setDraft(""); setValidationKind("automatic"); setTestPaths(""); submission.current = undefined; setSettingsOpen(false); setComposeOpen(false);
     } else {
       followNewTask.current = false;
@@ -199,7 +234,13 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
       </div>
       {!task && coding.list.isPending && !composeOpen ? <p role="status" className="m-0 text-graphite">Loading coding tasks…</p> : null}
       {starting ? <Notice tone="neutral" role="status"><strong>Starting your task…</strong><p className="mb-0 mt-1 text-graphite">Connecting to the local coding runner.</p></Notice> : null}
-      {error ? <Notice role="alert">{error} <Button type="button" variant="link" onClick={coding.retry}>Retry</Button></Notice> : null}
+      {coding.contractDraftStale && guided && showComposer ? <Notice role="alert" tone="warning">
+        <p className="m-0">{refreshProblem ?? coding.problem ?? "The prepared contract needs a fresh check before starting."}</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {refreshStatus ? <Button type="button" variant="quiet" onClick={() => refreshController.current?.abort()}>Cancel draft refresh</Button> : <Button type="button" variant="primary" onClick={() => void refreshDraft()}>Refresh contract draft</Button>}
+        </div>
+        {refreshStatus ? <p role="status" className="mb-0">{refreshStatus}</p> : null}
+      </Notice> : error ? <Notice role="alert">{error} <Button type="button" variant="link" onClick={coding.retry}>Retry</Button></Notice> : null}
       <CodingRecoveryPanel repository={repository} visible={visible} reportedProblem={error} />
       {incoming ? <Notice tone="warning" role="status">
         <p className="mt-0">{guided ? "Using the suggested prompt replaces your current instructions and evidence." : "Use the suggested prompt or keep your draft."}</p>
@@ -221,7 +262,8 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
         <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
           {guided ? <>
             <p className="m-0 text-caption text-graphite">Start at <strong>{contractStageNames[guided.stage]}</strong> and check the remaining stages in one private copy. Studio runs generation. You review the result before anything is applied or approved.</p>
-            {guided.affected.length ? <details className="min-w-0 text-caption" open={guided.affected.length <= 3}>
+            {updatedDraft ? <Notice tone="neutral" role="status">Saved source checked. Review the updated changes and your retained instructions before starting again.</Notice> : null}
+            {guided.affected.length ? <details className="min-w-0 text-caption" open={updatedDraft || guided.affected.length <= 3}>
               <summary className="cursor-pointer font-medium">Inspect saved changes · {guided.affected.length}</summary>
               <ul aria-label="Saved contract changes" className="mb-0 max-h-32 overflow-y-auto pl-5">
                 {guided.affected.map((diff, index) => <li key={index} className="wrap-anywhere"><code>{diff.path}</code> · {diff.change}</li>)}
@@ -256,6 +298,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
           </div>
           {guided ? <div><Button type="button" size="compact" variant="quiet" disabled={busy} onClick={() => {
             setDraft(""); setInstructions({}); setGuided(undefined); coding.clearProblem(); submission.current = undefined;
+            setUpdatedDraft(false); setRefreshProblem(undefined);
             requestAnimationFrame(() => composer.current?.focus());
           }}>Discard propagation draft</Button></div> : <details className="border-t border-rule pt-2 text-caption" open={settingsOpen} onToggle={event => setSettingsOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer font-medium">Task settings{validationKind !== "automatic" ? " · Custom checks" : ""}</summary>

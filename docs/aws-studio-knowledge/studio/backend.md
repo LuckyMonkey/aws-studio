@@ -525,25 +525,52 @@ candidate, before integration or saved-source approval. `agent-runtime/contract-
 a guided run with fresh saved-source checks and `GraphQLChainReviews.reviewStages`. This writer
 approves only completed stages in dependency order, binds established decisions, and records
 the hash ledger and review receipts together under the same exact-revision write gate as
-manual review. No-change runs also finalize. Sequential checkpoints can reuse passing native
+manual review. Grouped decisions retain the developer's behavior and source-evidence text
+in the saved receipt, with a digest of the complete typed decision set. If continuation
+notes differ, the receipt includes a bounded summary of each distinct note and its decision
+kinds. Full notes remain in the task checkpoints. No-change runs also finalize.
+Sequential checkpoints can reuse passing native
 checks within the same private candidate after rechecking its source, artifacts and dependency
-identity. Saved-source finalization independently checks the checkout.
+identity. A passing private API checkpoint that identified stale Codegen files may also skip
+one redundant discovery pass immediately before generation, with the same complete source and
+dependency guards. This generation hint is consumed once. The generated result undergoes
+fresh independent validation, including when the generator produces identical bytes.
+The original verifier reports a missing generated document map as unknown document evidence;
+the native host can recover that exact missing file in the candidate with one bounded Codegen
+pass. Other unknown document/configuration errors require resolution. A complete fresh
+validation must pass before the recovered files can establish proof.
+Saved-source finalization independently checks the checkout.
 When the selected stage's recorded hashes still match, guided actions can first check and
 renew saved source directly using prior recorded behavior decisions. This path needs no
 private Coding task or provider session. Changed contract behavior goes through remediation
 and the normal decision checks.
+A developer can also approve Codegen on its own when the API proof and independent
+schema, authored document and generated-file checks are current. It is a mechanical
+stage with no application behavior decision. The individual approval can establish the first
+Codegen receipt or replace its outdated hashes. The existing broader renewal checks remain
+in force for a sequential action that reuses earlier application decisions.
 The fixed ignored database outputs are copied from the independently checked candidate;
 database regeneration includes Access Graph and client access outputs. Failed finalization
 is retained in `contract.approval` and cannot report approval.
 
-The GraphQL review writer is separate from generic configuration editing. Its only target
-is the repository root's `graphql-chain.review.json`; request-supplied paths and contents
-are refused. A review selects the initial baseline, one current/removed Prisma model,
+The GraphQL review writer is separate from generic configuration editing. Its fixed
+targets are the repository root's `graphql-chain.review.json` and
+`graphql-chain.approvals.json`; request-supplied paths and contents are refused.
+A review selects the initial baseline, one current/removed Prisma model,
 repository/API implementation, or the whole client surface and returns the exact
-before/after record. The in-memory plan
-expires after 15 minutes. Apply checks the revision, current evidence, exact before bytes
+before/after record. Preparation reuses the current displayed observation when its revision
+matches. A restored historical observation cannot prepare a review. The in-memory plan
+expires after 15 minutes. Apply joins any inspection already underway and performs one
+cache-only revalidation. It checks the revision, current evidence, exact before bytes
 and fixed real path again under the shared source write gate, then uses `writeSourceChange`
 and records `ownWrites`. Linked, hard-linked, malformed or stale records are refused.
+Concurrent acceptance of the same plan shares one write. Replaying a completed plan with
+its original revision returns the same acceptance result within the plan's lifetime.
+If attribution was interrupted after the record was written,
+the same pending plan can finish only when the saved record exactly matches its proposed
+result, the original evaluation identity is unchanged and its selected receipts still
+recompute with passing checks. A renewed guided run can repair missing attribution for
+its explicitly approved stages while leaving unrelated receipts and attribution intact.
 Model acceptance requires current emitted database artifacts and backend checks. API
 acceptance additionally requires all model reviews current; client acceptance requires
 verified API/Codegen confidence and passing client/consumer/integration checks. Version 2

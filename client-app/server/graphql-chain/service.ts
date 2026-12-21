@@ -60,22 +60,35 @@ export class GraphQLChainService {
   async load(fresh = false): Promise<GraphQLChain> { return (await this.inspect(fresh)).chain; }
   async inspect(fresh = false): Promise<ChainObservation> {
     if (this.closed) throw new EditError(409, "The GraphQL reader is closed.");
-    if (this.inline) return this.inline.inspect(fresh);
+    if (this.inline) return this.inspectInline(fresh);
     await this.hydrate();
     return this.start(fresh);
   }
   /** Re-attest checked content for apply; this path cannot capture or evaluate source. */
   async revalidate(): Promise<ChainObservation> {
     if (this.closed) throw new EditError(409, "The GraphQL reader is closed.");
-    if (this.inline) return this.inline.inspect(false, true);
     if (this.pending) throw new EditError(409, "A check is still running. Wait before recording this review.");
+    if (this.inline) return this.inspectInline(false, true);
     return this.start(false, true);
   }
-  /** Reuse the visible check to plan renewal. The review writer re-attests it before publishing. */
-  async observeForRenewal(expectedRevision: string): Promise<ChainObservation> {
+  private inspectInline(fresh: boolean, cacheOnly = false): Promise<ChainObservation> {
+    if (this.pending) return this.pending;
+    const operation = this.inline!.inspect(fresh, cacheOnly).finally(() => {
+      if (this.pending === operation) this.pending = undefined;
+    });
+    this.pending = operation;
+    return operation;
+  }
+  /** Preparation can reuse visible checked evidence; applying the plan always re-attests it. */
+  async observeForReview(expectedRevision: string): Promise<ChainObservation> {
     const latest = this.latest;
     if (!this.closed && this.status === "ready" && latest?.proofInput && latest.chain.revision === expectedRevision) return latest;
     return this.inspect();
+  }
+  /** Join an existing inspection before acquiring the writer lease. Do not start a new evaluation. */
+  async waitForInspection(): Promise<void> {
+    if (this.closed) throw new EditError(409, "The GraphQL reader is closed.");
+    await this.pending;
   }
   async read(fresh = false, refresh = false): Promise<GraphQLChain> {
     if (this.closed) throw new EditError(409, "The GraphQL reader is closed.");

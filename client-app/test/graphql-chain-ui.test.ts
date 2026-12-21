@@ -37,6 +37,7 @@ beforeEach(() => {
   mock.method(api.graphqlChainApi, "load", async (_signal?: AbortSignal, freshness = "cached") => {
     calls.push(freshness); await waiting; if (failure) throw failure; return chain;
   });
+  mock.method(api.graphqlChainApi, "migrationCoverage", async () => ({ status: "recorded" as const, message: "App migration package recorded." }));
   mock.method(api.graphqlChainApi, "review", async (request: ReviewRequest) => { reviews.push(request); await reviewWaiting; if (reviewFailure) throw reviewFailure; return plan; });
   mock.method(api.graphqlChainApi, "accept", async (request: AcceptRequest) => { accepts.push(request); if (acceptFailure) throw acceptFailure; chain = graphqlChainFixture(); return { status: "recorded" as const, revision: "recorded-revision", message: "Project review recorded." }; });
   mock.method(workspaceApi.graphqlWorkspaceApi, "load", async () => graphqlWorkspaceFixture());
@@ -160,7 +161,7 @@ test("missing reviews are explicit and do not write or fabricate a baseline", as
   useLink({ id: "prisma-pothos", kind: "reviewed", state: { status: "no-review" }, models: { Project: { status: "no-review" }, User: { status: "no-review" } }, actions: [] });
   mount(); await details();
   assert.ok(ui.screen.getByText("Record the current source as the reviewed baseline after checking Pothos exposure."));
-  assert.equal(ui.screen.getByRole("button", { name: "Pothos review: No review recorded" }).getAttribute("aria-expanded"), "true");
+  assert.equal(ui.screen.getByRole("button", { name: "Pothos review: Review required" }).getAttribute("aria-expanded"), "true");
   assert.deepEqual(calls, ["cached"]);
 });
 
@@ -259,7 +260,7 @@ test("recording accepts only the reviewed identity, rechecks and restores a usef
   await ui.screen.findByText("Project review recorded.");
   await ui.waitFor(() => assert.equal(document.activeElement, ui.screen.getByRole("button", { name: "Check again" })));
   assert.deepEqual(accepts, [{ reviewId: "fixture-review", expectedRevision: "chain-fixture-revision" }]);
-  assert.deepEqual(calls, ["cached", "fresh"]);
+  assert.deepEqual(calls, ["cached", "refresh"]);
 });
 
 test("stale acknowledgement failures stay visible and never record an unreviewed candidate", async () => {
@@ -315,7 +316,7 @@ test("an unreviewed chain whose checks pass leads with the baseline instead of a
   mount(); await details();
   const record = ui.screen.getByRole("button", { name: "Record reviewed baseline" }), draft = ui.screen.getByRole("button", { name: "Draft Pothos task" });
   assert.ok(record.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING, "the baseline comes before the coding task");
-  assert.ok(ui.screen.getByText(/A coding task cannot record it/));
+  assert.ok(ui.screen.getByText(/All checks passed. Use/));
   assert.ok(ui.screen.getByRole("heading", { name: "Next: Record reviewed baseline" }));
   assert.equal(ui.screen.queryByRole("button", { name: "Draft next task" }), null);
   assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
@@ -327,7 +328,9 @@ test("the first review is available on every tab and an ordinary read never inte
   mount("client"); await ui.screen.findByRole("heading", { name: "Client operations review" });
   const header = ui.within(ui.screen.getByRole("region", { name: "Contract chain" }));
   const start = header.getByRole("button", { name: "Record reviewed baseline" });
-  assert.equal(header.getAllByRole("button", { name: /: In sync$/ }).length, 3);
+  assert.ok(header.getByRole("button", { name: "Pothos review: Review required" }));
+  assert.equal(header.getAllByRole("button", { name: /: Waiting for upstream$/ }).length, 2);
+  assert.equal(header.queryByRole("button", { name: "Propagate with agent" }), null);
   assert.equal(header.queryByRole("button", { name: /: Approved$/ }), null);
   assert.equal(start.hasAttribute("disabled"), false);
   assert.equal(start.getAttribute("data-variant"), "primary");
@@ -348,6 +351,34 @@ test("the first review is available on every tab and an ordinary read never inte
   assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
 });
 
+test("matching hashes, passing checks and absent model reviews present a single baseline action", async () => {
+  chain = { ...chain, inspection: { status: "ready" }, fingerprints: "ready", nodes: staleLedgerChain(false).nodes };
+  const models = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`Model${i}`, { status: "no-review" as const }]));
+  useLink({ id: "prisma-pothos", kind: "reviewed", state: { status: "no-review" }, models, actions: [{ kind: "acknowledge", scope: { kind: "baseline" } }] });
+  mount(); await details();
+  assert.ok(ui.screen.getByRole("button", { name: "Pothos review: Review required" }));
+  assert.equal(ui.screen.getAllByRole("button", { name: /: Waiting for upstream$/ }).length, 2);
+  assert.equal(ui.screen.queryByRole("button", { name: /: Approved$/ }), null);
+  const summary = ui.screen.getByText("Model reviews · 0 of 16 reviewed");
+  assert.equal(summary.closest("details")?.open, false);
+  assert.ok(ui.screen.getByText("Recorded input and output hashes match the current files."));
+  assert.ok(ui.screen.getByRole("button", { name: "Record reviewed baseline" }));
+  assert.equal(ui.screen.queryByRole("button", { name: "Propagate with agent" }), null);
+  assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
+});
+
+test("approved contract evidence stays separate from missing storage migration planning", async () => {
+  chain = { ...chain, inspection: { status: "ready" }, fingerprints: "ready" };
+  mock.method(api.graphqlChainApi, "migrationCoverage", async () => ({ status: "needed" as const, message: "No app migration targets the saved storage contract." }));
+  mount(); await details();
+  const coverage = await ui.screen.findByRole("region", { name: "Storage migration plan" });
+  assert.ok(ui.within(coverage).getByText(/Plan needed/));
+  assert.ok(ui.within(coverage).getByText(/full project verification/));
+  assert.equal(ui.screen.getByRole("link", { name: "Plan migration" }).getAttribute("href"), "/database/history");
+  assert.equal(ui.screen.getAllByRole("button", { name: /: Approved$/ }).length, 3);
+  assert.equal(accepts.length, 0);
+});
+
 for (const [section, label, subject] of [
   ["schema", "Draft Pothos task", /repository and Pothos GraphQL API/],
   ["client", "Draft client task", /authored client operations/],
@@ -360,7 +391,7 @@ for (const [section, label, subject] of [
   window.addEventListener("studio:prepare-coding-task", capture);
   try {
     mount(section);
-    await ui.screen.findByRole("button", { name: /No review recorded/ });
+    await ui.screen.findByRole("button", { name: /Review required/ });
     const action = await ui.screen.findByRole("button", { name: label });
     assert.equal(action.hasAttribute("disabled"), false);
     ui.fireEvent.click(action);
@@ -582,29 +613,29 @@ function staleLedgerChain(approved: boolean): GraphQLChain {
     ] };
 }
 
-test("a committed approval reads Approved on the rail and in the open card before any live check", async () => {
+test("a committed approval awaits local verification on the rail and in the open card", async () => {
   chain = staleLedgerChain(true);
   mount(); await details();
   assert.equal(ui.screen.getByRole("button", { name: "Check again" }).getAttribute("data-variant"), "primary");
   assert.equal(ui.screen.queryByRole("button", { name: "Propagate with agent" }), null);
   const card = ui.screen.getByRole("heading", { name: "Pothos review" }).closest("section, article, div[aria-labelledby]") as HTMLElement;
-  assert.equal(ui.screen.getAllByRole("button", { name: /: Approved$/ }).length, 3);
-  assert.ok(ui.within(card).getByText("Approved", { exact: true }));
+  assert.equal(ui.screen.getAllByRole("button", { name: /: Saved approval$/ }).length, 3);
+  assert.ok(ui.within(card).getByText("Saved approval", { exact: true }));
   assert.equal(ui.screen.queryByText("Check required"), null, "the card never contradicts the rail");
   assert.equal(ui.within(card).queryByText("Unavailable"), null, "checks that have not run are not presented as unavailable evidence");
   assert.equal(ui.screen.queryByText(/Checking is required before using this evidence/), null);
-  assert.ok(ui.within(card).getByText(/graphql-chain\.review\.json/));
+  assert.ok(ui.within(card).getByText(/A saved approval matches the recorded source hashes/));
 });
 
-test("matching hashes show In sync independently of saved approval on the rail and in the detail", async () => {
+test("matching hashes remain neutral before an independent check", async () => {
   chain = staleLedgerChain(false);
   mount(); await details();
   const card = ui.screen.getByRole("heading", { name: "Pothos review" }).closest("section, article, div[aria-labelledby]") as HTMLElement;
-  assert.equal(ui.screen.getAllByRole("button", { name: /: In sync$/ }).length, 3);
+  assert.equal(ui.screen.getAllByRole("button", { name: /: Hashes match$/ }).length, 3);
   assert.equal(ui.screen.queryAllByRole("button", { name: /: Approved$/ }).length, 0);
-  assert.ok(ui.within(card).getByText("In sync", { exact: true }));
+  assert.ok(ui.within(card).getByText("Hashes match", { exact: true }));
   assert.equal(ui.screen.queryByText("Check required"), null);
-  assert.ok(ui.within(card).getByText(/The current upstream output matches the input recorded for this stage/));
+  assert.ok(ui.within(card).getByText(/Recorded input and output hashes match the current files/));
   assert.ok(ui.within(card).getByRole("button", { name: "Draft Pothos task" }));
 });
 
@@ -619,28 +650,23 @@ function staleCodegenProof(exactLedger: boolean): GraphQLChain {
   };
 }
 
-test("a legacy in-sync Codegen handoff regenerates exact hashes before explicit stage-only renewal", async () => {
+test("checked Codegen proof can be renewed with a legacy or stale ledger without regenerating", async () => {
   chain = staleCodegenProof(false);
   const { api: commands } = await import("../src/api");
-  const generate = mock.method(commands, "command", async (command: string, confirmed?: boolean) => {
-    assert.equal(command, "graphql:regenerate"); assert.equal(confirmed, true);
-    chain = { ...staleCodegenProof(true), revision: "after-regeneration" };
-    return { command, exitCode: 0, output: "", durationMs: 1 };
-  });
+  const generate = mock.method(commands, "command", async () => assert.fail("Current generated files do not need regeneration."));
   const renew = mock.method(api.graphqlChainApi, "renew", async (request: { expectedRevision: string }) => {
-    assert.deepEqual(request, { expectedRevision: "after-regeneration", stage: "codegen", run: "stage", onlySelectedStage: true });
+    assert.deepEqual(request, { expectedRevision: chain.revision, stage: "codegen", run: "stage", onlySelectedStage: true });
     chain = graphqlChainFixture();
     return { status: "recorded", message: "Codegen approval recorded." };
   });
   mount(); await details();
-  const codegen = await ui.screen.findByRole("button", { name: "Codegen: In sync" }); ui.fireEvent.click(codegen);
-  ui.fireEvent.click(ui.screen.getAllByRole("button", { name: "Regenerate GraphQL" })[0]!);
+  const codegen = await ui.screen.findByRole("button", { name: "Codegen: Review required" }); ui.fireEvent.click(codegen);
   const renewButtons = await ui.screen.findAllByRole("button", { name: "Renew Codegen proof" });
   assert.equal(renew.mock.callCount(), 0);
   ui.fireEvent.click(renewButtons[0]!);
   await ui.screen.findByText("Codegen approval recorded.");
-  assert.equal(generate.mock.callCount(), 1); assert.equal(renew.mock.callCount(), 1);
-  assert.equal(accepts.length, 0); assert.ok(calls.filter(mode => mode === "fresh").length >= 2);
+  assert.equal(generate.mock.callCount(), 0); assert.equal(renew.mock.callCount(), 1);
+  assert.equal(accepts.length, 0); assert.ok(calls.includes("refresh"));
 });
 
 for (const response of ["remediation", "stale revision"] as const) test(`Codegen renewal reports ${response} without claiming approval`, async () => {
@@ -652,7 +678,7 @@ for (const response of ["remediation", "stale revision"] as const) test(`Codegen
   mount(); await details();
   ui.fireEvent.click((await ui.screen.findAllByRole("button", { name: "Renew Codegen proof" }))[0]!);
   await ui.screen.findByText(response === "remediation" ? /Codegen proof needs remediation/ : "Saved source changed before approval.");
-  await ui.waitFor(() => assert.ok(calls.includes("fresh")));
+  await ui.waitFor(() => assert.ok(calls.includes(response === "stale revision" ? "fresh" : "refresh")));
   assert.equal(accepts.length, 0); assert.equal(ui.screen.queryByText("Codegen approval recorded."), null);
 });
 
@@ -663,7 +689,7 @@ test("Codegen proof recovery requires current independent checks and a verified 
   assert.equal(codegenProofRecovery({ ...current, inspection: { status: "checking" } }), undefined);
   assert.equal(codegenProofRecovery({ ...current, proof: { ...current.proof, stages: current.proof.stages.map(stage => stage.stage === "api" ? { ...stage, status: "stale" } : stage) } }), undefined);
   assert.equal(codegenProofRecovery({ ...current, links: current.links.map(link => link.id === "pothos-generated" ? { ...link, checks: { ...link.checks, documents: { status: "failed", diagnostics: [] } } } : link) }), undefined);
-  assert.equal(codegenProofRecovery({ ...current, nodes: current.nodes.map(node => node.id === "generated" ? { ...node, recordedOutput: "older-output" } : node) }), "regenerate");
+  assert.equal(codegenProofRecovery({ ...current, nodes: current.nodes.map(node => node.id === "generated" ? { ...node, recordedOutput: "older-output" } : node) }), "renew");
   assert.equal(codegenProofRecovery(graphqlChainFixture()), undefined);
 });
 
@@ -675,7 +701,7 @@ for (const reason of ["changed input", "unrecorded output", "missing files"] as 
         : { ...node, fingerprint: { status: "unavailable", diagnostics: [{ code: "SOURCE_MISSING", message: "No generated files." }] } }) };
   mount("explorer");
   await ui.screen.findByRole("button", { name: "Codegen: Regeneration needed" });
-  assert.ok(ui.screen.getByRole("button", { name: "Pothos review: In sync" }));
+  assert.ok(ui.screen.getByRole("button", { name: "Pothos review: Hashes match" }));
   assert.ok(ui.screen.getByRole("button", { name: "Client review: Waiting for upstream" }));
   assert.ok(ui.screen.getByText("Use Regenerate GraphQL to produce files from the current schema and operations."));
 });
@@ -807,7 +833,7 @@ test("a completed historical approval does not start a check when its saved hash
   retainedTasks = [approvedTaskForInspection()]; chain = staleLedgerChain(false);
   mount(); await details();
   await ui.act(async () => { await clients[0]!.refetchQueries({ queryKey: ["coding-tasks", "/fixture"] }); });
-  assert.ok(ui.screen.getByRole("button", { name: "Pothos review: In sync" }));
+  assert.ok(ui.screen.getByRole("button", { name: "Pothos review: Hashes match" }));
   assert.equal(calls.includes("refresh"), false);
 });
 

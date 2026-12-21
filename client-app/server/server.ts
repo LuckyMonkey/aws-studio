@@ -43,8 +43,9 @@ import { IdentityPolicyService, identityPolicyRouter } from "./identity-policy";
 import { sendJson } from "./http";
 import { STUDIO_PROTOCOL_VERSION, STUDIO_REQUEST_BYTES, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
-import { DatabaseWorkbenchService } from "./database-workbench";
+import { DatabaseWorkbenchService, databaseConfigurationRevision } from "./database-workbench";
 import { DatabaseHistoryService } from "./database-history";
+import { databaseMigrationCoverage, type DatabaseMigrationCoverage } from "../shared/database-history";
 import { DatabaseApplicationService } from "./database-application";
 import { DatabaseCloudService } from "./database-cloud";
 import { databaseSqlRouter } from "./database-sql";
@@ -528,6 +529,19 @@ async function configureServer(
     return after.revision === history.revision ? result : { ...result, status: "stale", message: "Migration history changed during inspection. Inspect again before using this evidence." };
   }));
   api.get("/database/history", (request, response) => send(response, () => databaseHistory.load(requestSignal(request, response))));
+  api.get("/database/history/coverage", (request, response) => send(response, async (): Promise<DatabaseMigrationCoverage> => {
+    const signal = requestSignal(request, response);
+    try {
+      const saved = await database.loadSource(signal);
+      const history = await databaseHistory.load(signal);
+      signal.throwIfAborted();
+      if (saved.configRevision !== databaseConfigurationRevision(repositoryRoot)) return { status: "unavailable", message: "Prisma configuration changed while checking migration history. Refresh and check again." };
+      return databaseMigrationCoverage(history, saved);
+    } catch {
+      signal.throwIfAborted();
+      return { status: "unavailable", message: "Studio could not inspect saved migration history. Check the saved schema and history diagnostics." };
+    }
+  }));
   api.post("/database/history/compare", (request, response) => send(response, () => databaseHistory.compare(request.body, requestSignal(request, response))));
   api.post("/database/history/plan", (request, response) => send(response, () => databaseHistory.plan(request.body, requestSignal(request, response))));
   api.post("/database/history/install", (request, response) => send(response, async () => {

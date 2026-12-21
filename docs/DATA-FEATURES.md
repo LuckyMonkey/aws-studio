@@ -49,15 +49,18 @@ repositories/Pothos and the executable schema; that schema and authored document
 Codegen; generated documents, React Query operations and consumers complete the chain.
 An upstream change blocks downstream confidence even when generated files still match.
 Only current independent checks and current predecessor reviews establish verified confidence.
-The rail displays **Approved** when a tracked approval receipt matches saved source, including
-after restart or clone. **Check again** validates the current installation. Each node
+The rail displays **Approved** after an independent check finds a matching saved
+approval and verified predecessors. After restart or clone, **Saved approval**
+identifies matching recorded evidence awaiting a local check. **Check again** validates
+the current installation. Each node
 displays its output as **Generated SHA-256**
 on the right; downstream nodes show the upstream hash consumed by the recorded stage as
 **Source SHA-256** on the left. A stage without that record shows **Not recorded**. Changing
 upstream content leaves the accepted input visible, so a broken connection can be compared
-directly. The rail follows these comparisons from left to right. **In sync** means the
-upstream output matches the recorded input. A mismatch puts later handoffs in **Waiting
-for upstream**. At Codegen it reads **Regeneration needed**. Use **Regenerate GraphQL**
+directly. Before a check, **Hashes match** means the recorded input and output match
+current files. After a check, the rail follows proof and independent check results.
+A predecessor needing review leaves dependent stages **Waiting for upstream**.
+Stale generated output may show **Regeneration needed**. Use **Regenerate GraphQL**
 to run the generator against saved schema and operations. On success Studio records
 the Codegen input and output hashes. Saved review approvals are separate. The Prisma hash uses
 `packages/database/prisma/contract.prisma` with ordinary comments excluded. Access Graph
@@ -135,8 +138,12 @@ prerequisites beneath blocked stages. Missing receipts cannot pass.
 For an unreviewed app, choose **Check again** in GraphQL. When every check passes,
 **Record reviewed baseline** appears in the chain header. Review the API and client
 decisions and their evidence together. **Review evidence** shows the proposed changes
-before **Record review** saves the approval. A matching hash ledger alone displays
-**In sync** and still needs this first review.
+before **Record review** saves the approval. Before a check, **Hashes match** reports
+the recorded input and output comparison. **Saved approval** identifies matching
+review evidence that still needs a local check. After a check, the rail reports
+current confidence. **Review required** calls for a developer decision and
+**Waiting for upstream** identifies dependent stages. Green **Approved** requires
+passing checks and current accepted proof.
 
 Studio checks the installed application's verifier against its own when checking
 saved source, revalidating approvals and starting guided work. A mismatch leaves
@@ -228,8 +235,9 @@ Re-read status between accept commands because each changes the revision. Model 
 updates only that model after backend validation. API acceptance requires all model reviews
 current and independently validates the repository/Pothos implementation against the current
 database contract. When a starter's API review is current but its Codegen proof is stale,
-open **Codegen** and run **Regenerate GraphQL** if offered. This records the exact hashes
-from the current checkout. Choose **Renew Codegen proof** to approve just that stage,
+open **Codegen**. If its current generated files pass every check, choose **Renew Codegen
+proof** to approve just that stage and record its exact current hashes. If generated
+files actually need regeneration, run **Regenerate GraphQL** first,
 then review the **Client** decision and its receipt diff.
 
 From the application CLI, run `npm run codegen` and `npm run contract:record -- --codegen`
@@ -239,14 +247,30 @@ after checking the verified API, current generated files and passing client, con
 integration checks. Use `npm run contract:check` to verify the resulting chain. A private field can leave public SDL and
 generated GraphQL unchanged, but still requires model, API and client proof renewal.
 
-For a saved Prisma edit, choose **Continue contract update** in Database, then
-**Check again** in GraphQL. **Propagate with agent** opens Coding at the earliest
+For a saved Prisma edit, choose **Continue contract update** in Database to open
+GraphQL and start a check. **Propagate with agent** opens Coding at the earliest
 stage needing work. Describe the behavior and evidence for all affected fields.
 API decisions cover exposure, ownership, validation and writes. Client decisions
 cover selections and caching. State which fields must remain private. Only the
 remaining scopes appear. Choose **Start propagation** to check one candidate
-through the client stage. If saved input changes while drafting, check again
-and prepare a new request. The checkout stays unchanged until **Approve and apply**.
+through the client stage. The grouped instructions cover the entire saved
+change list shown in the draft. If saved input changes while drafting, choose
+**Refresh contract draft** and review the updated fields and your retained
+instructions before starting again. The checkout stays unchanged until
+**Approve and apply**.
+
+For physical storage changes, **Plan migration** opens Database History to review
+an offline migration package from the intended historical baseline. GraphQL's
+storage migration plan indicator checks the saved storage target, package integrity,
+snapshots and unresolved transforms. Approval of the contract can coexist with a
+missing or incomplete migration package. Run `npm run verify` after planning so
+application checks that replay migrations exercise the updated storage contract.
+Applying a migration requires separate authorization.
+
+The guided request supports up to 1,000 affected differences and a bounded request
+size. Instructions bind each required decision kind once to the complete checked
+change list. For changes exceeding the request limits, divide the edit into
+independently checked and reviewed changes.
 
 Manual acceptance also updates stale hash entries for the stages you just
 reviewed. Existing matching timestamps and unrelated stages stay intact.

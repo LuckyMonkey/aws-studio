@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
-import type { ContractStage, ContractDecision } from "../../shared/contract-propagation";
-import type { ReviewDecisions } from "aws-studio/contract-chain/contract-proof";
+import { ALL_AFFECTED_CONTRACT_CHANGES, type ContractStage, type ContractDecision } from "../../shared/contract-propagation";
+import { REVIEW_DECISION_LIMIT, type ReviewDecisions } from "aws-studio/contract-chain/contract-proof";
 import { projectContractInspection, type ContractToolchain } from "./contract-validation";
 import { readSourceManifest, type AgentProposal, type AgentWorkspace } from "aws-studio/source/workspace";
 import { withSourceWrite } from "aws-studio/source/source-gate";
@@ -26,6 +26,41 @@ export function assertContractAppliedSource(workspace: AgentWorkspace, proposal:
   if (proofDigest(source(readSourceManifest(workspace.repositoryRoot).files)) !== proofDigest(source(expected))) throw new Error("Saved source changed after application. Run the affected stage again before approving it.");
 }
 
+/** Grouped requests repeat the same instruction across decision kinds. Keep each
+ * distinct note in the saved receipt and preserve room for all kinds on continuation. */
+function groupedNote(decisions: readonly ContractDecision[], field: "value" | "evidence", footer: string): string {
+  const groups = new Map<string, string[]>();
+  for (const item of decisions) {
+    const text = item[field]!;
+    const kinds = groups.get(text);
+    if (kinds) kinds.push(item.kind);
+    else groups.set(text, [item.kind]);
+  }
+  if (groups.size === 1) return groups.keys().next().value! + footer;
+  const entries = [...groups].map(([text, kinds]) => ({ text, label: `${kinds.join(", ")}: ` }));
+  const full = entries.map(({ label, text }) => label + text).join("\n") + footer;
+  if (full.length <= REVIEW_DECISION_LIMIT) return full;
+  const available = REVIEW_DECISION_LIMIT - footer.length - (entries.length - 1) - entries.reduce((size, entry) => size + entry.label.length, 0);
+  const limit = Math.floor(available / entries.length);
+  return entries.map(({ label, text }) => label + (text.length <= limit ? text : text.slice(0, limit - 1) + "…")).join("\n") + footer;
+}
+
+function contractReviewNotes(stages: readonly ContractStage[], decisions: readonly ContractDecision[]): ReviewDecisions {
+  return Object.fromEntries((["api", "client"] as const).filter(stage => stages.includes(stage)).map(stage => {
+    const selected = decisions.filter(item => stage === "client" ? ["selection", "cache"].includes(item.kind) : !["selection", "cache"].includes(item.kind));
+    if (!selected.length) throw new Error(`No established ${stage} intent was supplied.`);
+    const digest = proofDigest(selected), binding = `\nDecision set SHA-256: ${digest}`;
+    if (selected.every(item => item.target === ALL_AFFECTED_CONTRACT_CHANGES)) {
+      // Validate each complete note before producing a bounded summary.
+      for (const item of selected) readReviewDecision({ statement: item.value, evidence: item.evidence });
+      return [stage, readReviewDecision({ statement: groupedNote(selected, "value", binding),
+        evidence: groupedNote(selected, "evidence", "\nIndependently checked saved source after application. Full decision text and evidence remain in the task checkpoints.") })];
+    }
+    return [stage, readReviewDecision({ statement: selected.map(item => `${item.target} (${item.kind}): ${item.value}`).join("\n").slice(0, 3400) + binding,
+      evidence: `Explicit contract run with typed source/user decisions SHA-256: ${digest}. Independently checked saved source after application. Full evidence remains in the task checkpoints.` })];
+  }));
+}
+
 /** Trusted host finalization. The run request establishes intent, the source proposal
  * establishes the applied bytes, and new saved-source checks establish acceptance.
  */
@@ -37,6 +72,7 @@ export async function finalizeContractStages(workspace: AgentWorkspace, proposal
       const root = workspace.repositoryRoot;
       const assertApplied = () => assertContractAppliedSource(workspace, proposal);
       if (decisions.some(item => item.status !== "established" || !item.value || !item.evidence)) throw new Error("Resolve application decisions before saved-source approval.");
+      const notes = contractReviewNotes(stages, decisions);
       assertApplied();
       // These are the fixed outputs of the candidate's database generator. They are
       // independently checked again below and cannot alter authored source.
@@ -56,12 +92,6 @@ export async function finalizeContractStages(workspace: AgentWorkspace, proposal
         }
         assertApplied();
       });
-      const notes: ReviewDecisions = Object.fromEntries((["api", "client"] as const).filter(stage => stages.includes(stage)).map(stage => {
-        const selected = decisions.filter(item => stage === "client" ? ["selection", "cache"].includes(item.kind) : !["selection", "cache"].includes(item.kind));
-        if (!selected.length) throw new Error(`No established ${stage} intent was supplied.`);
-        return [stage, readReviewDecision({ statement: selected.map(item => `${item.target} (${item.kind}): ${item.value}`).join("\n").slice(0, 3400) + `\nDecision set SHA-256: ${proofDigest(selected)}`,
-          evidence: `Explicit contract run with typed source/user decisions SHA-256: ${proofDigest(selected)}. Independently checked saved source after application. Full evidence remains in the task checkpoints.` })];
-      }));
       service = new GraphQLChainService(root, projectContractInspection(toolchain));
       const observation = await service.inspect(true);
       assertApplied();

@@ -75,9 +75,17 @@ test("chain HTTP routes guard exact-source review, apply and guided receipt rene
     const response = await fetch(`${url}/review`, { method: "POST", headers, body }); assert.equal(response.status, 200);
     const plan = await response.json() as { reviewId: string; expectedRevision: string };
     assert.equal(recordContents(root), null);
-    assert.equal((await fetch(`${url}/accept`, { method: "POST", headers, body: JSON.stringify({ reviewId: plan.reviewId, expectedRevision: plan.expectedRevision }) })).status, 200);
+    const acceptBody = JSON.stringify({ reviewId: plan.reviewId, expectedRevision: plan.expectedRevision });
+    const firstAcceptance = await fetch(`${url}/accept`, { method: "POST", headers, body: acceptBody });
+    assert.equal(firstAcceptance.status, 200);
+    const firstResult = await firstAcceptance.json();
     assert.ok(recordContents(root)?.includes('"Project"'));
-    assert.equal((await fetch(`${url}/accept`, { method: "POST", headers, body: JSON.stringify({ reviewId: plan.reviewId, expectedRevision: plan.expectedRevision }) })).status, 409);
+    const written = recordContents(root);
+    const replay = await fetch(`${url}/accept`, { method: "POST", headers, body: acceptBody });
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), firstResult, "a lost response can replay the exact accepted plan");
+    assert.equal(recordContents(root), written);
+    assert.equal((await fetch(`${url}/accept`, { method: "POST", headers, body: JSON.stringify({ reviewId: plan.reviewId, expectedRevision: "a".repeat(64) }) })).status, 409);
 
     const approved = await service.load();
     const acceptedRecord = recordContents(root);

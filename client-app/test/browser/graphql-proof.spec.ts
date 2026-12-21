@@ -123,7 +123,7 @@ test("API review gathers deliberate decisions before the concrete record and fin
   expect(studio.requests.filter(request => request.path.endsWith("/accept"))).toHaveLength(0);
   await review.getByRole("button", { name: "Record review", exact: true }).click();
   await expect(page.getByText("API decision and proof recorded.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Client review: Needs review", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Client review: Review required", exact: true })).toBeVisible();
   expect(studio.requests.filter(request => request.path.endsWith("/review"))).toHaveLength(1);
   expect(studio.requests.filter(request => request.path.endsWith("/accept"))).toHaveLength(1);
 });

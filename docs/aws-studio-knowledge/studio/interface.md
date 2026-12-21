@@ -313,12 +313,18 @@ this works** at the right of the section strip explains the review and codegen f
 Pothos requires model and repository/API implementation review; the client review binds its
 SDL, implementation and API predecessor. Generated GraphQL retains schema, authored-document
 and complete Codegen check evidence. The rail displays recorded source and output hashes.
-Loading stays visible until those hashes arrive. An upstream output that matches the recorded
-input is **In sync**, and a matching saved approval can display **Approved**. A mismatch applies
-at its handoff and later stages wait for upstream. **Check again** runs independent checks.
-The stage's draft or generation button is disabled when it is **In sync** or **Approved**.
-**Draft full contract task** is disabled while the initial chain or its hashes are pending,
-and when all three stages are in sync or approved. A client error reading task history pauses
+Loading stays visible until those hashes arrive. Before a check, **Hashes match**
+reports matching recorded input and output, and **Saved approval** identifies recorded
+review evidence awaiting local validation. Both have a neutral status. A completed
+check uses current confidence for the rail and details. **Review required** covers
+missing application approvals, and downstream stages wait for verified predecessors.
+Green **Approved** requires both matching approval and passing independent checks.
+Model reviews have a compact summary with expandable individual evidence.
+**Check again** runs independent checks. The first baseline review covers all three
+stages together and needs no coding task. **Draft full contract task** is disabled
+while the initial chain or hashes are pending, when all stages are approved or
+their recorded hashes match before a check, and when a baseline review is available.
+A client error reading task history pauses
 automatic reads until **Retry task history** in the chain header or **Retry** in Coding.
 Approval evidence and renewal are available in the stage details.
 The stage details report end-to-end confidence and any blocked predecessors. Independent backend,
@@ -328,13 +334,22 @@ observations explicitly historical; **Check again** starts independent saved-sou
 without reading a running API, AWS or a database. **Regenerate GraphQL** in the Codegen
 detail runs the fixed generator and records the Codegen handoff on success. The action uses
 saved schema and authored operations and can run without a Coding task.
+The storage migration plan indicator checks offline app migration coverage for
+the saved storage hash, including package integrity and snapshots. A missing or
+incomplete package offers a direct link to Database History to plan or review it.
+Run the application's `npm run verify` to include migration-based integration tests.
 The chain has the same source-only meaning in both Source modes. Sightline identifies
 all GraphQL routes but captures no chain contents, tokens, variables or execution results.
 
 **Propagate with agent** opens a sequential Coding draft from a current inspection.
 It starts at the earliest unverified stage, includes downstream decision scopes,
-and requires explicit behavior and evidence for every scope. **Start propagation**
-checks the revision before the first submission. Only **Approve and apply** can
+and requires explicit behavior and evidence for every scope. Guided instructions
+cover the exact saved change list in each required decision kind, keeping the
+request small even when many fields change. **Start propagation** checks the
+revision before the first submission. If the check has expired or the source
+changed, **Refresh contract draft** starts a new check and preserves the entered
+instructions for review against the updated fields. Starting again binds the
+new revision and explicit decisions. Only **Approve and apply** can
 integrate the proposal and request fresh saved-source approval. A completed run
 observed in progress refreshes the chain even when matching hashes arrive first.
 
@@ -360,9 +375,8 @@ descriptions, enum values and SDL. **Client** lists authored operations/fragment
 statically recognized query/mutation options and key factories, with exact source and
 generated-document evidence. Field paths resolve known fragment spreads without inferring
 Prisma mappings. Dynamic keys are shown as source expressions, never invented values.
-These source tabs load independently of the optional deep contract check. Navigation,
-focus and stale evidence never start that check: **Check again** explicitly starts the
-background inspection while the rest of Studio remains available.
+These source tabs load independently of the optional deep contract check. Ordinary navigation, focus and stale evidence use lightweight reads. **Check again** and
+**Continue contract update** after a saved schema edit start the background inspection while the rest of Studio remains available.
 
 **Run in Explorer** loads an operation with its transitive fragments for editing.
 **Explorer** runs only an explicit request against the checkout's ready local API; it
@@ -374,7 +388,8 @@ With no recorded review, choose **Check again**. Once all independent checks pas
 **Record reviewed baseline** leads the chain header on all three tabs. This single review
 covers all models and all three handoffs, including when their hashes are already in sync.
 Enter the explicit API and client behavior decisions and their source or user evidence.
-**Review evidence** opens the exact record diff before **Record review** saves it.
+**Review evidence** summarizes the proposed saved receipts and decisions before
+**Record review** saves the exact plan. Large record diffs are expandable on demand.
 Background reads pause submission while keeping the text fields editable. API and client reviews use the
 same decision form; it starts empty and never silently adopts Coding decisions. Preparation
 errors preserve the typed decisions and focus their explanation. Later Prisma changes
@@ -557,7 +572,8 @@ inspector draft. **Coding runner maintenance** is below the task area and reads 
 status when opened. Restart requests retain their identity across retries and reloads. See
 [Coding tasks](../../framework-studio/local-agent-lab.md#coding-tasks).
 Database source saves show a lightweight contract-impact notice and a contextual
-**Continue contract update** link. GraphQL retains its saved-source confidence rail and
+**Continue contract update** link that starts one saved-source check in GraphQL. Ordinary
+navigation and reloads continue to use lightweight reads. GraphQL retains its saved-source confidence rail and
 shows private Coding checkpoints for existing runs. **Draft next task** preloads a
 request for the next stage that needs attention. Existing task metadata restores progress
 after navigation or reload. Developer choices,

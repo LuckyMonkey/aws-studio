@@ -13,6 +13,7 @@ import { prepareAgentWorkspace, readSourceManifest } from "aws-studio/source/wor
 import { GraphQLChainInspector } from "aws-studio/contract-chain/inspector";
 import { ChainEvaluationError, RUNTIME_CONTRACT } from "aws-studio/contract-chain/evaluation";
 import { buildContractCodingContext, type ContractStage } from "../shared/contract-propagation";
+import { prepareContractRun, withContractInstructions } from "../src/graphql-chain-agent-request";
 import { putRuntimeArtifacts, verifiedEvaluation, fixtureProofIdentity } from "./support/chain-verification";
 import { proofReceiptFixture } from "./support/contract-proof";
 import { createProofReceipt, proofDigest } from "aws-studio/contract-chain/proof-core";
@@ -72,6 +73,78 @@ test("unchanged sequential stages reuse one complete evaluation and source edits
   assert.equal(evaluations, 2);
 });
 
+test("a successful API check can plan one Codegen generation without repeating discovery, and the output is always independently checked", async t => {
+  const f = await fixture(t), evaluationCache = new Map();
+  let evaluations = 0, generations = 0;
+  const validate = (stage: ContractStage) => validateContractCandidate({ ...f.options(stage), evaluationCache }, f.toolchain,
+    async () => { generations++; return { exitCode: 0, stdout: "generated identical bytes", stderr: "" }; },
+    async () => {
+      evaluations++;
+      const result = verifiedEvaluation(sdl);
+      if (!generations) { result.codegen.status = "out-of-date"; result.documentSet = "differs"; }
+      return result;
+    });
+  assert.ok((await validate("api")).checks.every(check => check.status === "passed"));
+  assert.equal(evaluations, 1);
+  const codegen = await validate("codegen");
+  assert.equal(generations, 1);
+  assert.equal(evaluations, 2, "the unchanged private input skips one redundant discovery and checks after generation");
+  assert.ok(codegen.checks.every(check => check.status === "passed"));
+  await validate("client");
+  assert.equal(evaluations, 2);
+});
+
+test("a generation plan cannot survive candidate edits or authorize a failed generator output", async t => {
+  const f = await fixture(t), evaluationCache = new Map();
+  let evaluations = 0, generations = 0, stale = true;
+  const validate = (stage: ContractStage) => validateContractCandidate({ ...f.options(stage), evaluationCache }, f.toolchain,
+    async () => { generations++; return { exitCode: 0, stdout: "", stderr: "" }; },
+    async () => {
+      evaluations++;
+      const result = verifiedEvaluation(sdl);
+      if (stale) { result.codegen.status = "out-of-date"; result.documentSet = "differs"; }
+      return result;
+    });
+  await validate("api");
+  stale = false;
+  put(f.workspace.workingDirectory, "client-app/src/api/operations.ts", "export const key = ['changed'];\n");
+  await validate("codegen");
+  assert.equal(evaluations, 2);
+  assert.equal(generations, 0, "new identity must be evaluated before a generation can occur");
+  stale = true;
+  put(f.workspace.workingDirectory, "client-app/src/api/operations.ts", "export const key = ['changed again'];\n");
+  await validate("api");
+  const failed = await validate("codegen");
+  assert.equal(generations, 1);
+  assert.equal(evaluations, 4);
+  assert.equal(failed.checks[2]?.status, "failed");
+  stale = false;
+  const recovered = await validate("codegen");
+  assert.equal(generations, 1);
+  assert.equal(evaluations, 5, "a failed generated output must not establish reusable approval evidence");
+  assert.ok(recovered.checks.every(check => check.status === "passed"));
+});
+
+test("generation rechecks even when it restores outputs from a previously passing checkpoint", async t => {
+  const f = await fixture(t), evaluationCache = new Map(), map = "client-app/src/api/generated/gql.ts";
+  const original = "export const known = true;\n";
+  put(f.workspace.workingDirectory, map, original);
+  let evaluations = 0;
+  const validate = () => validateContractCandidate({ ...f.options("codegen"), evaluationCache }, f.toolchain,
+    async () => { put(f.workspace.workingDirectory, map, original); return { exitCode: 0, stdout: "", stderr: "" }; },
+    async () => {
+      evaluations++;
+      const result = verifiedEvaluation(sdl);
+      if (readFileSync(path.join(f.workspace.workingDirectory, map), "utf8") !== original) result.codegen.status = "out-of-date";
+      return result;
+    });
+  await validate();
+  put(f.workspace.workingDirectory, map, "export const stale = true;\n");
+  const result = await validate();
+  assert.equal(evaluations, 3);
+  assert.ok(result.checks.every(check => check.status === "passed"));
+});
+
 test("passing backend tests cannot establish an API checkpoint without valid executable schema evidence", async t => {
   const f = await fixture(t), before = readSourceManifest(f.root).digest;
   for (const schema of [null, "type Query {", sdl]) {
@@ -116,6 +189,39 @@ test("invalid authored documents and unavailable validation never trigger unrela
   await assert.rejects(validateContractCandidate(f.options("api"), f.toolchain, run, async () => { throw new ChainEvaluationError("SANDBOX_UNAVAILABLE", "sandbox unavailable"); }), /sandbox unavailable/);
   const unavailable = await validateContractCandidate(f.options("api"), f.toolchain, run, async () => { const value = verifiedEvaluation(sdl); value.verification = { ...value.verification, database: { status: "unavailable", diagnostics: [{ code: "UNAVAILABLE", message: "Runner missing" }] } }; return value; });
   assert.equal(unavailable.checks[0]?.status, "unavailable"); assert.equal(calls, 0);
+});
+
+test("a verified missing generated document map permits one fixed generator pass; other unknown evidence is not guessed at", async t => {
+  const f = await fixture(t), map = "client-app/src/api/generated/gql.ts";
+  let generations = 0, evaluations = 0;
+  const missing = (message: string) => {
+    const result = verifiedEvaluation(sdl);
+    const diagnostic = { code: "DOCUMENT_EVIDENCE", message };
+    result.codegen = { status: "unknown", files: [], diagnostics: [diagnostic] };
+    result.documentSet = "unknown";
+    result.documentDiagnostics = [diagnostic];
+    return result;
+  };
+  const run = async () => {
+    generations++;
+    put(f.workspace.workingDirectory, map, "export {};\n");
+    return { exitCode: 0, stdout: "", stderr: "" };
+  };
+  const result = await validateContractCandidate(f.options("codegen"), f.toolchain, run, async () => {
+    evaluations++;
+    return evaluations === 1 ? missing(`ENOENT: no such file or directory, open '${map}'`) : verifiedEvaluation(sdl);
+  });
+  assert.equal(generations, 1);
+  assert.equal(evaluations, 2);
+  assert.ok(result.checks.every(check => check.status === "passed"));
+  const reportedButPresent = await validateContractCandidate(f.options("codegen"), f.toolchain, run,
+    async () => missing(`ENOENT: no such file or directory, open '${map}'`));
+  assert.equal(reportedButPresent.checks[2]?.status, "unavailable");
+  rmSync(path.join(f.workspace.workingDirectory, map));
+  const unavailable = await validateContractCandidate(f.options("codegen"), f.toolchain, run,
+    async () => missing("Unsupported Codegen configuration"));
+  assert.equal(unavailable.checks[2]?.status, "unavailable");
+  assert.equal(generations, 1);
 });
 
 test("known invalid client documents remain an inspectable failed proposal and configuration failures never route repair", async t => {
@@ -259,6 +365,29 @@ test("unreviewed model additions carry their canonical shape and refreshed decis
   assert.match(changed.affected[0]?.after ?? "", /privateNote/);
   assert.ok(changed.decisions.every(decision => decision.status === "unresolved"), "changed model evidence requires renewed decisions, retaining their proposed values as context");
   assert.equal(first.decisions[0]?.status, "unresolved", "the original request context is never mutated");
+});
+
+test("grouped guided decisions survive an identical refresh and require reconfirmation for changed source", async t => {
+  const f = await fixture(t), evaluate = async () => verifiedEvaluation(sdl);
+  const dependencies = { evaluate, portableIdentity: fixtureProofIdentity };
+  const inspector = new GraphQLChainInspector(f.root, dependencies);
+  const chain = await inspector.load(true);
+  await inspector.dispose();
+  const draft = prepareContractRun({ ...chain, fingerprints: "ready", inspection: { status: "ready" } });
+  const established = withContractInstructions(draft, {
+    api: { statement: "Preserve private fields.", evidence: "Reviewed developer requirements." },
+    client: { statement: "Preserve cache behavior.", evidence: "Reviewed tests." },
+  })!;
+  // Use the same pinned worker that computes the actual refreshed revision.
+  const first = await refreshContractContext(f.root, "api", [], f.toolchain, undefined, dependencies);
+  const prior = { ...established, sourceRevision: first.sourceRevision };
+  const unchanged = await refreshContractContext(f.root, "api", prior.decisions, f.toolchain, prior, dependencies);
+  assert.deepEqual(unchanged.decisions, prior.decisions);
+  put(f.root, "public.ts", "export const current = false;\n");
+  const changed = await refreshContractContext(f.root, "api", prior.decisions, f.toolchain, prior, dependencies);
+  assert.deepEqual(changed.affected, prior.affected);
+  assert.notEqual(changed.sourceRevision, prior.sourceRevision);
+  assert.ok(changed.decisions.every(item => item.status === "unresolved" && item.value && item.evidence));
 });
 
 
