@@ -109,7 +109,7 @@ test("API review gathers deliberate decisions before the concrete record and fin
   studio.reply("POST", "/api/graphql/chain/review", route => { prepared = route.request().postDataJSON() as ReviewRequest; return route.fulfill({ json: plan }); });
   studio.reply("POST", "/api/graphql/chain/accept", route => { const current = graphqlChainFixture(); chain = withChainLink(current, { ...current.links[2]!, confidence: { status: "stale", blockedBy: [], diagnostics: [{ code: "PREDECESSOR_REVIEW_CHANGED", message: "Renew client proof against the newly accepted API decision." }] }, actions: [] }); return route.fulfill({ json: { status: "recorded", revision: "renewed", message: "API decision and proof recorded." } }); });
   await studio.goto("/graphql/schema");
-  await page.getByRole("button", { name: "Record repository and API review", exact: true }).click();
+  await page.getByRole("button", { name: "Review API behavior", exact: true }).click();
   const decisions = page.getByRole("dialog", { name: "Review contract decisions", exact: true });
   await expect(decisions.getByRole("button", { name: "Review evidence", exact: true })).toBeDisabled();
   await expect(decisions.getByRole("textbox", { name: "Accepted API behavior", exact: true })).toHaveValue("");

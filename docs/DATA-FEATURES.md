@@ -51,8 +51,8 @@ An upstream change blocks downstream confidence even when generated files still 
 Only current independent checks and current predecessor reviews establish verified confidence.
 The rail displays **Approved** after an independent check finds a matching saved
 approval and verified predecessors. After restart or clone, **Saved approval**
-identifies matching recorded evidence awaiting a local check. **Check again** validates
-the current installation. Each node
+keeps the green check for files that still match their recorded approval. It does not
+claim a local check: **Check again** validates the current installation. Each node
 displays its output as **Generated SHA-256**
 on the right; downstream nodes show the upstream hash consumed by the recorded stage as
 **Source SHA-256** on the left. A stage without that record shows **Not recorded**. Changing
@@ -139,11 +139,13 @@ For an unreviewed app, choose **Check again** in GraphQL. When every check passe
 **Record reviewed baseline** appears in the chain header. Review the API and client
 decisions and their evidence together. **Review evidence** shows the proposed changes
 before **Record review** saves the approval. Before a check, **Hashes match** reports
-the recorded input and output comparison. **Saved approval** identifies matching
-review evidence that still needs a local check. After a check, the rail reports
-current confidence. **Review required** calls for a developer decision and
-**Waiting for upstream** identifies dependent stages. Green **Approved** requires
-passing checks and current accepted proof.
+the recorded input and output comparison, with a neutral ring because nobody has
+approved those files. **Saved approval** has a green check: the files were approved
+and have not changed since. It still needs a local check. After a check, the rail
+reports current confidence. **Review required** calls for a developer decision and
+**Waiting for upstream** identifies dependent stages. **Approved** requires
+passing checks and current accepted proof. The chain header names the next step and
+fills one button for it.
 
 Studio checks the installed application's verifier against its own when checking
 saved source, revalidating approvals and starting guided work. A mismatch leaves
@@ -279,7 +281,8 @@ When a stage has no ledger entry the rail reads its accepted receipt.
 The GraphQL page also has stage-specific draft shortcuts and **Draft full contract task**.
 They open **Agent → Coding** with a suggested prompt. Edit it and choose **Start coding
 task**, then review and apply proposed source changes. Return to GraphQL to check saved
-source and review the affected stages. Existing structured contract runs remain available
+source and review the affected stages. The chain header reports a run that is working,
+ready or stopped and opens it. Existing structured contract runs also remain available
 under **Contract update** with their checkpoints and continuation controls.
 
 For a wholly unreviewed checkout, `accept --baseline --expected REVISION --decisions-file FILE`

@@ -49,3 +49,15 @@ export function graphqlChainFixture(): GraphQLChain {
     ],
   };
 }
+
+/** What Studio serves before a live check: only the recorded hashes, matching unless a stage is overridden. */
+export function uncheckedChainFixture(overrides: Partial<Record<string, object>> = {}, approved = false): GraphQLChain {
+  const chain = graphqlChainFixture(), hashes = ["a", "b", "c", "d"].map(letter => letter.repeat(64));
+  const diagnostics = [{ code: "INSPECTION_STALE", message: "Check again." }];
+  return { ...chain, inspection: { status: "stale" }, fingerprints: "ready",
+    nodes: chain.nodes.map((node, index) => ({ ...node, fingerprint: { status: "available" as const, value: hashes[index]! },
+      reviewedAgainst: index ? hashes[index - 1]! : null, recordedOutput: index ? hashes[index]! : null,
+      ...(approved && index ? { approvalRecorded: true } : {}), ...overrides[node.id] })),
+    links: chain.links.map(link => ({ ...link, state: { status: "unknown" as const, diagnostics }, confidence: { status: "stale" as const, diagnostics, blockedBy: [] }, actions: [] }) as typeof link),
+  };
+}

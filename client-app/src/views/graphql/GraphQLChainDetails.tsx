@@ -11,7 +11,6 @@ import type { ContractProofView, ProofStage } from "aws-studio/contract-chain/co
 import { contractStageForLink, type ContractStage } from "../../../shared/contract-propagation";
 import { graphQLCodingDrafts } from "../../graphql-chain-agent-request";
 import { GraphQLProofLineage } from "./GraphQLProofLineage";
-import { contractPrimaryClasses } from "./GraphQLContractWorkflow";
 
 const titles = { "prisma-pothos": "Pothos review", "pothos-generated": "Generated GraphQL", "generated-client": "Client operations review" } as const;
 const changeLabels = { added: "Added", removed: "Removed", changed: "Changed" } as const;
@@ -34,7 +33,7 @@ const verificationStatus: Readonly<Record<ChainVerification[keyof ChainVerificat
 };
 const modelStatus: Readonly<Record<"changed" | "no-review" | "unknown" | "reviewed", ChainStatus>> = {
   changed: { label: "Changed since review", shape: "attention", tone: "caution" },
-  "no-review": { label: "No review recorded", shape: "pending", tone: "caution" },
+  "no-review": { label: "No review recorded", shape: "attention", tone: "caution" },
   unknown: { label: "Unknown", shape: "unknown", tone: "quiet" },
   reviewed: { label: "Reviewed", shape: "passed", tone: "accept" },
 };
@@ -69,19 +68,22 @@ export function ChainDiffTable({ diffs }: { readonly diffs: readonly ChainDiff[]
   </div>;
 }
 
-function acknowledgeLabel(scope: ReviewScope): string {
-  return scope.kind === "baseline" ? "Record reviewed baseline" : scope.kind === "model" ? `Mark ${scope.model} reviewed, no API change` : scope.kind === "api" ? "Record repository and API review" : "Mark client operations reviewed, no selection change";
+/** One name per review, wherever it is offered. */
+export function acknowledgeLabel(scope: ReviewScope): string {
+  return scope.kind === "baseline" ? "Record reviewed baseline" : scope.kind === "model" ? `Mark ${scope.model} reviewed, no API change` : scope.kind === "api" ? "Review API behavior" : "Review client operations";
 }
 
 /** Placeholders the server serves before a live check: they say a check has not run, not that evidence is missing. */
 const awaitingCheckCodes = new Set(["INSPECTION_STALE", "INSPECTION_CHECKING"]);
 
-export function GraphQLChainDetails({ link, standing, hashesMatch = false, baselinePending = false, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, codegenLabel, regenerating = false, actionDisabled = false }: {
+export function GraphQLChainDetails({ link, standing, hashesMatch = false, baselinePending = false, offeredAbove, verification, proof, proofCurrent = true, retained = false, onAcknowledge, pending = "idle", onDraft, onRegenerate, codegenLabel, regenerating = false, actionDisabled = false }: {
   readonly link: ChainLink;
   /** The gate's standing for this link. The card shows the same answer as the rail. */
   readonly standing?: ChainStatus;
   readonly hashesMatch?: boolean;
   readonly baselinePending?: boolean;
+  /** The step the chain header already offers. The card explains the stage without repeating that button. */
+  readonly offeredAbove?: "codegen" | "review";
   readonly verification?: ChainVerification;
   readonly proof?: ContractProofView;
   readonly proofCurrent?: boolean;
@@ -114,7 +116,7 @@ export function GraphQLChainDetails({ link, standing, hashesMatch = false, basel
   const acknowledgements = link.actions.filter(action => action.kind === "acknowledge");
   // The baseline covers every tab and is offered once in the chain header.
   const baseline = proofCurrent && (baselinePending || acknowledgements.some(action => action.scope.kind === "baseline"));
-  const reviews = acknowledgements.filter(action => action.scope.kind !== "baseline");
+  const reviews = acknowledgements.filter(action => action.scope.kind === "model" || action.scope.kind !== "baseline" && offeredAbove !== "review");
   const stage = contractStageForLink(link.id);
   const proofStages: readonly ProofStage[] = link.id === "prisma-pothos" ? ["database", "api"] : link.id === "pothos-generated" ? ["codegen"] : ["client"];
   const models = link.id === "prisma-pothos" && state.status !== "unknown" ? Object.entries(link.models) : [];
@@ -126,8 +128,8 @@ export function GraphQLChainDetails({ link, standing, hashesMatch = false, basel
       <ChainStatusLabel status={status} className="text-caption font-medium" />
     </div>
     {link.id === "pothos-generated"
-      ? onRegenerate ? <div><Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{codegenLabel ?? "Regenerate GraphQL"}</Button></div> : null
-      : onDraft ? <div><Button type="button" variant={baseline ? "neutral" : "primary"} className={baseline ? undefined : contractPrimaryClasses} disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
+      ? onRegenerate && offeredAbove !== "codegen" ? <div><Button type="button" disabled={actionDisabled} aria-busy={regenerating} onClick={onRegenerate}>{codegenLabel ?? "Regenerate GraphQL"}</Button></div> : null
+      : onDraft ? <div><Button type="button" disabled={actionDisabled} onClick={() => onDraft(stage)}>{graphQLCodingDrafts[stage].label}</Button></div> : null}
     {baseline ? <p className={documentProseClasses}>All checks passed. Use <strong>Record reviewed baseline</strong> above to approve all models, Pothos, Codegen and client operations together.</p> : null}
     {diagnostics.length ? baseline
       ? <details className={documentSupportClasses}><summary className="cursor-pointer">Pending review details</summary><Diagnostics diagnostics={diagnostics} /></details>

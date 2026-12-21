@@ -100,11 +100,19 @@
    * in the light selection grey instead would read as sunken, the opposite of dark's meaning. */
   --segment-thumb: light-dark(var(--sheet), var(--selected));
   --segment-thumb-rule: light-dark(var(--rule), var(--selected-rule));
-  /* A spotlight inside a sheet, such as the Contract Chain's open stage pair. Dark lifts the pair with
-   * the selection wash; nothing is lighter than a light sheet, so light keeps the pair white and lets the
-   * rest recede by the same step (about 1.08:1). */
-  --spotlight: light-dark(var(--sheet), var(--selected));
-  --spotlight-rest: light-dark(#f4f5f7, transparent);
+  /* A spotlight inside a sheet: the pane of glass behind the Contract Chain's open stage pair. Persistent
+   * selection elsewhere has no hue. This one lies over two stages that carry their own surfaces, rules and
+   * status colours, where a value step alone is hard to see, so it takes one muted steel blue (OKLCH hue
+   * about 250, chroma about 0.065): apart from focus indigo, Production and every status. Everything the
+   * pane draws is this blue, thinned; only the ink and the opaque gate on top of it are mixed. */
+  --spotlight: light-dark(#4b719b, #7fa3ca);
+  --spotlight-lit: color-mix(in srgb, var(--spotlight) 15%, transparent);
+  --spotlight-shade: color-mix(in srgb, var(--spotlight) 6%, transparent);
+  --spotlight-rule: color-mix(in srgb, var(--spotlight) 50%, transparent);
+  --spotlight-ink: light-dark(#0b1017, #f8fafc);
+  --spotlight-control: color-mix(in srgb, var(--spotlight) 20%, var(--sheet));
+  --spotlight-control-rule: color-mix(in srgb, var(--spotlight) 85%, var(--sheet));
+  --spotlight-glow: inset 0 0 18px color-mix(in srgb, var(--spotlight) 8%, transparent), inset 0 1px 0 light-dark(#ffffffb3, #ffffff0d);
   /* The switch's resting knob: dark's faint knob on its track; light's white knob, ringed in
    * graphite so the control keeps 3:1 against its track and the sheet. */
   --switch-knob: light-dark(var(--sheet), var(--faint));
@@ -291,7 +299,12 @@
   --color-segment-thumb-rule: var(--segment-thumb-rule);
   --color-switch-knob: var(--switch-knob);
   --color-spotlight: var(--spotlight);
-  --color-spotlight-rest: var(--spotlight-rest);
+  --color-spotlight-lit: var(--spotlight-lit);
+  --color-spotlight-shade: var(--spotlight-shade);
+  --color-spotlight-rule: var(--spotlight-rule);
+  --color-spotlight-ink: var(--spotlight-ink);
+  --color-spotlight-control: var(--spotlight-control);
+  --color-spotlight-control-rule: var(--spotlight-control-rule);
   --color-local: var(--local);
   --color-dev: var(--dev);
   --color-prod: var(--prod);
@@ -379,6 +392,7 @@
   --shadow-filled: var(--elevation-filled);
   --shadow-field: var(--field-inset);
   --shadow-thumb: var(--elevation-thumb);
+  --shadow-spotlight: var(--spotlight-glow);
   --shadow-compose: 0 10px 30px -10px light-dark(#1d63ed40, #1d63ed80), inset 0 1px 0 light-dark(#ffffff, #ffffff0d);
   --shadow-compose-rest: 0 4px 16px light-dark(#1b24301a, #0003), inset 0 1px 0 light-dark(#ffffff, #ffffff06);
   --shadow-map-float: 0 3px 12px light-dark(#1b24301f, #0004), inset 0 1px 0 light-dark(#ffffff, #ffffff0a);

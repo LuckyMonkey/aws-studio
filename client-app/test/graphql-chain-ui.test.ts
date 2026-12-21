@@ -317,8 +317,7 @@ test("an unreviewed chain whose checks pass leads with the baseline instead of a
   const record = ui.screen.getByRole("button", { name: "Record reviewed baseline" }), draft = ui.screen.getByRole("button", { name: "Draft Pothos task" });
   assert.ok(record.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING, "the baseline comes before the coding task");
   assert.ok(ui.screen.getByText(/All checks passed. Use/));
-  assert.ok(ui.screen.getByRole("heading", { name: "Next: Record reviewed baseline" }));
-  assert.equal(ui.screen.queryByRole("button", { name: "Draft next task" }), null);
+  assert.equal(ui.screen.queryByRole("region", { name: "Contract update" }), null, "the header alone states the next step");
   assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
 });
 
@@ -334,7 +333,7 @@ test("the first review is available on every tab and an ordinary read never inte
   assert.equal(header.queryByRole("button", { name: /: Approved$/ }), null);
   assert.equal(start.hasAttribute("disabled"), false);
   assert.equal(start.getAttribute("data-variant"), "primary");
-  assert.ok(start.compareDocumentPosition(header.getByRole("button", { name: "Draft full contract task" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(header.queryByRole("button", { name: "Draft full contract task" }), null, "no coding task can supply the first review");
   ui.fireEvent.click(start);
   const field = ui.screen.getByRole("textbox", { name: "Accepted API behavior" });
   field.focus();
@@ -361,6 +360,8 @@ test("matching hashes, passing checks and absent model reviews present a single 
   assert.equal(ui.screen.queryByRole("button", { name: /: Approved$/ }), null);
   const summary = ui.screen.getByText("Model reviews · 0 of 16 reviewed");
   assert.equal(summary.closest("details")?.open, false);
+  assert.equal(document.querySelectorAll('[data-status-shape="attention"].text-caution').length, 18, "the gate, its card and all 16 models ask for a review in one shape");
+  assert.equal(document.querySelectorAll('[data-status-shape="pending"].text-caution').length, 0);
   assert.ok(ui.screen.getByText("Recorded input and output hashes match the current files."));
   assert.ok(ui.screen.getByRole("button", { name: "Record reviewed baseline" }));
   assert.equal(ui.screen.queryByRole("button", { name: "Propagate with agent" }), null);
@@ -441,11 +442,17 @@ test("tabs highlight their corresponding chain segment and Client loads an opera
   ui.fireEvent.click(ui.screen.getByRole("link", { name: "Client", hidden: false }));
   await ui.screen.findByRole("heading", { name: "Client" });
   assert.equal(document.querySelector('[data-chain-link="generated-client"]')?.getAttribute("aria-current"), "step");
+  const surface = document.querySelector("[data-chain-selection]")!;
+  assert.equal(surface.getAttribute("data-chain-selection"), "generated-client");
   assert.ok(ui.screen.getByText("projects.id"));
   assert.ok(ui.screen.getByLabelText("projectKeys source"));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Run in Explorer" }));
   await ui.screen.findByRole("heading", { name: "Explorer" });
   assert.equal(document.querySelector('[data-chain-link="pothos-generated"]')?.getAttribute("aria-current"), "step");
+  // One persistent element slides; a replacement would start in place without a transition.
+  assert.equal(document.querySelectorAll("[data-chain-selection]").length, 1);
+  assert.equal(document.querySelector("[data-chain-selection]"), surface);
+  assert.equal(surface.getAttribute("data-chain-selection"), "pothos-generated");
   assert.match((ui.screen.getByRole("textbox", { name: "Operation document" }) as HTMLTextAreaElement).value, /fragment ProjectSummary/);
   assert.equal(executions.length, 0);
 });
@@ -494,7 +501,7 @@ test("API implementation review is a distinct scoped acknowledgement", async () 
   const first = chain.links[0]!;
   useLink({ ...first, confidence: { status: "stale", blockedBy: [], diagnostics: [{ code: "API_IMPLEMENTATION_CHANGED", message: "Repository or Pothos source changed. Review implementation and backend checks." }] }, actions: [{ kind: "acknowledge", scope: { kind: "api" } }] });
   mount(); await details();
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Record repository and API review" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review API behavior" }));
   assert.equal(reviews.length, 0);
   await reviewDecisions(["api"]);
   await ui.screen.findByRole("dialog", { name: "Review contract chain record" });
@@ -512,7 +519,7 @@ test("historical fingerprints and local results never become the current rail or
   ui.fireEvent.click(ui.screen.getByText(/Previous check ·/));
   assert.ok(ui.screen.getByRole("list", { name: "Previous fingerprints" }));
   assert.match(ui.screen.getByRole("list", { name: "Previous local evidence" }).textContent!, /Codegen: Current/);
-  assert.equal(ui.screen.queryByRole("button", { name: "Record repository and API review" }), null);
+  assert.equal(ui.screen.queryByRole("button", { name: "Review API behavior" }), null);
   assert.equal(reviews.length, 0);
 });
 
@@ -631,7 +638,10 @@ test("matching hashes remain neutral before an independent check", async () => {
   chain = staleLedgerChain(false);
   mount(); await details();
   const card = ui.screen.getByRole("heading", { name: "Pothos review" }).closest("section, article, div[aria-labelledby]") as HTMLElement;
-  assert.equal(ui.screen.getAllByRole("button", { name: /: Hashes match$/ }).length, 3);
+  const gates = ui.screen.getAllByRole("button", { name: /: Hashes match$/ });
+  assert.equal(gates.length, 3);
+  // The open section's gate fills its ring with a dot, like a chosen radio; its status shape is unchanged.
+  assert.deepEqual(gates.map(gate => gate.querySelectorAll('[data-status-shape="pending"] circle').length), [1, 0, 0]);
   assert.equal(ui.screen.queryAllByRole("button", { name: /: Approved$/ }).length, 0);
   assert.ok(ui.within(card).getByText("Hashes match", { exact: true }));
   assert.equal(ui.screen.queryByText("Check required"), null);
