@@ -308,24 +308,31 @@ across its subsections. Legacy `/database#status` still opens `/database/status`
 GraphQL keeps its four-node contract chain above a selected link's details in the same
 scrolling page; the chain scrolls away while the section strip stays visible. Each link opens
 its section: Pothos review → Schema, Codegen → Explorer, Client review → Client; on the active
-section it shows or hides the detail. **Check again** sits in the chain's header, and **How
+section it shows or hides the detail. One selection pane sits behind the two stages beside the open
+section's link and slides to the next pair. It follows the section, so hiding the detail keeps it, and
+it never reflects a hash or validation status. **Check again** sits in the chain's header, and **How
 this works** at the right of the section strip explains the review and codegen flow. Prisma →
 Pothos requires model and repository/API implementation review; the client review binds its
 SDL, implementation and API predecessor. Generated GraphQL retains schema, authored-document
 and complete Codegen check evidence. The rail displays recorded source and output hashes.
 Loading stays visible until those hashes arrive. Before a check, **Hashes match**
-reports matching recorded input and output, and **Saved approval** identifies recorded
-review evidence awaiting local validation. Both have a neutral status. A completed
-check uses current confidence for the rail and details. **Review required** covers
-missing application approvals, and downstream stages wait for verified predecessors.
-Green **Approved** requires both matching approval and passing independent checks.
+reports matching recorded input and output with a neutral ring. **Saved approval** has a
+green check: those exact files were approved and are unchanged, so a restart never turns an
+approved chain grey. It is worded apart from **Approved**, which also requires passing
+independent checks here. A completed check uses current confidence for the rail and details.
+**Review required** covers missing application approvals, and downstream stages wait for
+verified predecessors.
+`chainNextStep` (`client-app/src/graphql-chain-next-step.ts`) decides the header's sentence and
+its one filled button together. Work in progress comes first, then unreadable evidence, a
+current agent run, and last the earliest unapproved stage. A run for older source never takes
+the header, except to say that saved source changed under it.
 Model reviews have a compact summary with expandable individual evidence.
 **Check again** runs independent checks. The first baseline review covers all three
-stages together and needs no coding task. **Draft full contract task** is disabled
-while the initial chain or hashes are pending, when all stages are approved or
-their recorded hashes match before a check, and when a baseline review is available.
+stages together and needs no coding task. **Draft full contract task** is absent when all
+stages are approved or their recorded hashes match before a check, when a baseline review is
+available, and while an agent run is working or ready for review.
 A client error reading task history pauses
-automatic reads until **Retry task history** in the chain header or **Retry** in Coding.
+automatic reads until **Retry task history** in the chain header's caption or **Retry** in Coding.
 Approval evidence and renewal are available in the stage details.
 The stage details report end-to-end confidence and any blocked predecessors. Independent backend,
 client, consumer and integration checks are required; hashes alone cannot establish correctness.
@@ -357,9 +364,10 @@ observed in progress refreshes the chain even when matching hashes arrive first.
 contract task** open **Agent → Coding** with an editable suggested prompt. The developer
 starts the task from the shared composer and reviews any proposed files before applying
 them. An existing unsent Coding draft is retained until the developer chooses which
-prompt to use. For an existing contract run, **Open in Coding** on the **Contract update**
-card selects the saved task, which retains its checkpoint evidence and continuation
-controls. The rail shows
+prompt to use. For an existing contract run, the chain header's step (such as **Review agent
+update**) and the **Contract update** card select the saved task, which retains its checkpoint
+evidence and continuation controls. The card appears for a run, or for an action the header
+does not offer; it never repeats the header. The rail shows
 **Source SHA-256** on the left and **Generated SHA-256** on the right of each
 downstream block. Database has only the output hash. Source shows the upstream content
 bound by the recorded approval, or **Not recorded**; it never copies the live predecessor

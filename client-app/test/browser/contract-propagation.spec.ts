@@ -80,7 +80,7 @@ for (const width of [1440, 390]) {
     const card = page.getByRole("region", { name: "Contract update", exact: true });
     await expect(card).toContainText("Private candidate");
     await expect(page.getByRole("button", { name: "Codegen: Waiting for upstream", exact: true })).toBeVisible();
-    await card.getByRole("button", { name: "Open in Coding", exact: true }).focus(); await page.keyboard.press("Enter");
+    await card.getByRole("button", { name: "Review agent update", exact: true }).focus(); await page.keyboard.press("Enter");
     const coding = page.getByRole("region", { name: "Coding tasks", exact: true });
     const candidate = coding.getByRole("region", { name: "Candidate contract progress", exact: true });
     await candidate.getByText(/Public exposure · Needs review/).click();
@@ -93,7 +93,7 @@ for (const width of [1440, 390]) {
     await page.reload();
     const restored = page.getByRole("region", { name: "Contract update", exact: true });
     await expect(restored).toContainText("Private candidate");
-    await restored.getByRole("button", { name: "Open in Coding", exact: true }).click();
+    await restored.getByRole("button", { name: "Review agent update", exact: true }).click();
     await expect(candidate.getByRole("button", { name: "Continue to Generate documents", exact: true })).toBeEnabled();
     expect(studio.requests.filter(request => request.path.endsWith("/continue"))).toHaveLength(1);
     expect(studio.requests.filter(request => request.path.endsWith("/approve") || request.path.endsWith("/accept"))).toHaveLength(0);
@@ -113,7 +113,7 @@ test("a verified no-op candidate still requires explicit final approval and save
     return route.fulfill({ json: current });
   });
   await studio.goto("/graphql/schema");
-  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "Open in Coding", exact: true }).click();
+  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "Review agent update", exact: true }).click();
   const coding = page.getByRole("region", { name: "Coding tasks", exact: true });
   await expect(coding).toContainText("Candidate ready for review");
   const apply = coding.getByRole("button", { name: "Approve and apply", exact: true });
@@ -133,7 +133,7 @@ test("a retained passing candidate without versioned proof is historical and can
   studio.reply("GET", `/api/agent-tasks/${current.id}/events`, route => route.fulfill({ json: { task: current, events: [] } }));
   studio.reply("GET", `/api/agent-tasks/${current.id}/proposal`, route => route.fulfill({ json: proposal(current) }));
   await studio.goto("/graphql/schema");
-  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "Open in Coding", exact: true }).click();
+  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "Review agent update", exact: true }).click();
   const coding = page.getByRole("region", { name: "Coding tasks", exact: true });
   await expect(coding.getByRole("heading", { name: "Candidate proof needs renewal" })).toBeVisible();
   await expect(coding.getByText("Historical candidate evidence", { exact: true })).toBeVisible();
@@ -152,7 +152,7 @@ test("known document failures resume authored-operation repair only on explicit 
   studio.reply("GET", `/api/agent-tasks/${current.id}/proposal`, route => route.fulfill({ json: { ...proposal(current), validation: current.contract!.checkpoints[0]!.checks } }));
   studio.reply("POST", `/api/agent-tasks/${current.id}/resume`, route => { current = { ...current, status: "running" }; return route.fulfill({ json: current }); });
   await studio.goto("/graphql/schema");
-  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "Open in Coding", exact: true }).click();
+  await page.getByRole("region", { name: "Contract update", exact: true }).getByRole("button", { name: "See what failed", exact: true }).click();
   const coding = page.getByRole("region", { name: "Coding tasks", exact: true });
   await expect(coding).toContainText("Historical candidate evidence");
   await expect(coding).toContainText("Authored operations failed Codegen.");

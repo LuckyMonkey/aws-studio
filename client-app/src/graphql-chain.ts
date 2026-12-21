@@ -7,7 +7,11 @@ export const chainLinkNames: Readonly<Record<LinkId, string>> = {
   "generated-client": "Client review",
 };
 
-/** A status's shape, drawn by ChainStatusIcon; colour is never the only cue. */
+/**
+ * A status's shape, drawn by ChainStatusIcon; colour is never the only cue. Each tone answers one question
+ * with one shape: accept is approved (check), caution is the developer's move (triangle), quiet is not
+ * settled yet (ring) and refuse is broken (cross). A stage with nothing to do in it is never caution.
+ */
 export type ChainStatusShape = "passed" | "failed" | "attention" | "pending" | "unknown" | "checking";
 export type ChainStatusTone = "accept" | "caution" | "refuse" | "quiet";
 export interface ChainStatus { readonly label: string; readonly shape: ChainStatusShape; readonly tone: ChainStatusTone }
@@ -17,7 +21,7 @@ export function localChainStatus(link: ChainLink): ChainStatus {
   switch (link.state.status) {
     case "reviewed": return { label: "Reviewed", shape: "passed", tone: "accept" };
     case "current": return { label: "Current", shape: "passed", tone: "accept" };
-    case "no-review": return { label: "No review recorded", shape: "pending", tone: "caution" };
+    case "no-review": return { label: "No review recorded", shape: "attention", tone: "caution" };
     case "unknown": return { label: "Unknown", shape: "unknown", tone: "quiet" };
     case "invalid": return { label: "Invalid", shape: "failed", tone: "refuse" };
     case "out-of-date": return { label: "Out of date", shape: "attention", tone: "caution" };
@@ -29,6 +33,8 @@ export function localChainStatus(link: ChainLink): ChainStatus {
   }
 }
 
+const waitingForUpstream: ChainStatus = { label: "Waiting for upstream", shape: "pending", tone: "quiet" };
+
 /** The rail reports end-to-end confidence, never a locally passing artifact alone. */
 export function chainStatus(link: ChainLink): ChainStatus {
   switch (link.confidence?.status) {
@@ -36,10 +42,9 @@ export function chainStatus(link: ChainLink): ChainStatus {
       if (!["current", "reviewed"].includes(link.state.status)) return { label: "Unavailable", shape: "unknown", tone: "quiet" };
       return { label: "Approved", shape: "passed", tone: "accept" };
     }
-    case "blocked": return { label: "Waiting for upstream", shape: "pending", tone: "caution" };
+    case "blocked": return waitingForUpstream;
     case "stale": {
       if (link.state.status === "unknown") return { label: "Check required", shape: "attention", tone: "caution" };
-      if (link.state.status === "no-review") return { label: "Review required", shape: "pending", tone: "caution" };
       if (["changed", "out-of-date"].includes(link.state.status)) return localChainStatus(link);
       return { label: "Review required", shape: "attention", tone: "caution" };
     }
@@ -61,7 +66,7 @@ function handoffStatus(linkId: LinkId, nodes: readonly ChainNode[] | undefined):
   const [fromId, toId] = ledgerNodes[linkId];
   const from = nodes?.find(node => node.id === fromId), to = nodes?.find(node => node.id === toId);
   if (from?.fingerprint.status !== "available" || to?.fingerprint.status !== "available") return undefined;
-  if (!to.reviewedAgainst) return { label: "Not recorded", shape: "pending", tone: "caution" };
+  if (!to.reviewedAgainst) return { label: "Not recorded", shape: "attention", tone: "caution" };
   if ((to.normalizedReviewedAgainst ?? to.reviewedAgainst) !== from.fingerprint.value) return { label: "Upstream changed", shape: "attention", tone: "caution" };
   return { label: "In sync", shape: "passed", tone: "accept" };
 }
@@ -75,7 +80,7 @@ export function ledgerStatus(linkId: LinkId, nodes: readonly ChainNode[] | undef
   if (handoff?.shape !== "passed") return handoff;
   const to = nodes?.find(node => node.id === ledgerNodes[linkId][1]);
   if (to?.fingerprint.status !== "available") return undefined;
-  if (!to.recordedOutput) return { label: "Not recorded", shape: "pending", tone: "caution" };
+  if (!to.recordedOutput) return { label: "Not recorded", shape: "attention", tone: "caution" };
   if (to.recordedOutput !== to.fingerprint.value) return { label: "Output changed", shape: "attention", tone: "caution" };
   return handoff;
 }
@@ -133,7 +138,7 @@ export function railStatus(chain: GraphQLChain | undefined, linkId: LinkId): Cha
     const upstreamLink = chain?.links.find(item => item.id === upstream);
     const failed = chain?.inspection?.status === "ready" && upstreamLink?.confidence.status === "failed";
     if (failed || handoffStatus(upstream, chain?.nodes)?.shape !== "passed" || upstream === "pothos-generated" && codegenDrift) {
-      return { label: "Waiting for upstream", shape: "pending", tone: "caution" };
+      return waitingForUpstream;
     }
   }
   if (needsRegeneration) return regenerationNeeded;
@@ -142,11 +147,16 @@ export function railStatus(chain: GraphQLChain | undefined, linkId: LinkId): Cha
   // The last stage has no outgoing edge on which to show its own unrecorded output.
   if (linkId === "generated-client" && local?.label === "Output changed") return local;
   if (local?.shape === "passed") return node?.approvalRecorded
-    ? { label: "Saved approval", shape: "pending", tone: "quiet" }
+    ? { label: "Saved approval", shape: "passed", tone: "accept" }
     : { label: "Hashes match", shape: "pending", tone: "quiet" };
   // A matching incoming hash alone cannot establish that this stage's own
   // authored or generated files still match the ledger.
-  return local ?? { label: "Check required", shape: "pending", tone: "quiet" };
+  return local ?? { label: "Check required", shape: "attention", tone: "caution" };
+}
+
+/** Nothing in this stage calls for work: it is approved, or its recorded hashes still match. */
+export function stageSettled(status: ChainStatus): boolean {
+  return ["Approved", "Saved approval", "Hashes match"].includes(status.label);
 }
 
 export type ChainAvailability = "loading" | "available" | "failed";
@@ -156,7 +166,8 @@ export function stageStatus(chain: GraphQLChain | undefined, linkId: LinkId, { a
   if (availability === "failed") return { label: "Unknown", shape: "unknown", tone: "quiet" };
   if (!retained) return { label: "Checking…", shape: "checking", tone: "quiet" };
   const ledger = railStatus(chain, linkId);
-  if (checking && ledger?.shape !== "passed") return { label: "Checking…", shape: "checking", tone: "quiet" };
+  // Only a stage already verified here keeps its standing through a check; a saved approval is what that check verifies.
+  if (checking && ledger?.label !== "Approved") return { label: "Checking…", shape: "checking", tone: "quiet" };
   return ledger ?? { label: "Unknown", shape: "unknown", tone: "quiet" };
 }
 
@@ -172,6 +183,7 @@ export function standingExplanation(status: ChainStatus): string | undefined {
     case "Regeneration needed": return "Use Regenerate GraphQL to produce files from the current schema and operations.";
     case "Upstream changed": return "The stage before this one changed after this stage was recorded. Use Check again to see what needs updating.";
     case "Output changed": return "This stage's files changed after they were recorded. Use Check again to verify the changes.";
+    case "Checking…": return "Studio is checking saved source. The results appear here when the check finishes.";
     case "Not recorded": return "No matching input or output hash has been recorded. Use Check again to inspect current evidence.";
     case "Check required": return "Choose Check again to verify the current saved contract.";
     default: return undefined;
