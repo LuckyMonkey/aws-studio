@@ -441,11 +441,17 @@ test("tabs highlight their corresponding chain segment and Client loads an opera
   ui.fireEvent.click(ui.screen.getByRole("link", { name: "Client", hidden: false }));
   await ui.screen.findByRole("heading", { name: "Client" });
   assert.equal(document.querySelector('[data-chain-link="generated-client"]')?.getAttribute("aria-current"), "step");
+  const surface = document.querySelector("[data-chain-selection]")!;
+  assert.equal(surface.getAttribute("data-chain-selection"), "generated-client");
   assert.ok(ui.screen.getByText("projects.id"));
   assert.ok(ui.screen.getByLabelText("projectKeys source"));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Run in Explorer" }));
   await ui.screen.findByRole("heading", { name: "Explorer" });
   assert.equal(document.querySelector('[data-chain-link="pothos-generated"]')?.getAttribute("aria-current"), "step");
+  // One persistent element slides; a replacement would start in place without a transition.
+  assert.equal(document.querySelectorAll("[data-chain-selection]").length, 1);
+  assert.equal(document.querySelector("[data-chain-selection]"), surface);
+  assert.equal(surface.getAttribute("data-chain-selection"), "pothos-generated");
   assert.match((ui.screen.getByRole("textbox", { name: "Operation document" }) as HTMLTextAreaElement).value, /fragment ProjectSummary/);
   assert.equal(executions.length, 0);
 });

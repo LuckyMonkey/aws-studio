@@ -24,15 +24,26 @@ const plateClasses = "max-w-full overflow-x-auto rounded-md border border-rule b
 const stageColumns = ["col-start-1", "col-start-2", "col-start-3", "col-start-4"] as const;
 const gateColumns = ["col-span-2 col-start-1", "col-span-2 col-start-2", "col-span-2 col-start-3"] as const;
 /*
- * A stage takes the spotlight only while it borders the open section's gate, and the others recede (light).
- * In dark the spotlight is the selection wash. Pointing at or focusing
- * another gate does not preview its pair: that would tint a third or fourth stage beside the open pair.
- * A stage's secondary text uses `quiet` across both resting and selected surfaces.
+ * Selection is one pane of glass behind the two stages that border the open section's gate. The stages keep
+ * their own surfaces and rules; the pane is painted over those and under their text. It follows the open
+ * section, never a status, and pointing at or focusing another gate does not preview its pair.
+ *
+ * The four columns are equal, so a pane half the plate's width reaches each pair in steps of half its own
+ * width, and it repeats the stages' two tiers, so it ends where the track begins: any lower and its sides
+ * would cut through the neighbouring gates. The browser resolves both at every size; nothing is measured.
  */
+const paneOffsets: Readonly<Record<LinkId, string>> = { "prisma-pothos": "translate-x-0", "pothos-generated": "translate-x-1/2", "generated-client": "translate-x-full" };
+/** The pane and the text it lifts move as one. A gate answers its press sooner, on its own 120ms. */
+const glideClasses = "duration-350 ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none";
+/** Headings and fingerprints: the open pair in the selection's ink, everything else quiet beside it. */
+const emphasisClasses = (selected: boolean, resting: boolean) => cx("transition-colors", glideClasses, selected ? "text-spotlight-ink" : resting && "text-quiet");
 /** The track's two rows, shared by each stage's rail segment and each gate so the rail runs through the gates' centres. */
 const trackRowsClasses = "grid grid-rows-[16px_28px] gap-y-1 pt-2 pb-3";
-/** Gates rise from the recessed track and share the selected surface with their open stage pair. */
-const gateClasses = "group/link relative inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-rule-strong bg-sheet px-2 font-sans text-caption leading-[1.5] font-medium whitespace-nowrap shadow-[0_1px_1px_light-dark(#11182716,#0000001f)] transition-[background-color,border-color] duration-120 not-disabled:hover:border-graphite not-disabled:hover:bg-wash aria-expanded:border-graphite aria-expanded:bg-spotlight disabled:cursor-default disabled:border-rule forced-colors:border-[ButtonText]";
+/** Gates rise from the recessed track. They stay opaque, because the rail runs behind them. */
+const gateClasses = "group/link relative inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 font-sans text-caption leading-[1.5] font-medium whitespace-nowrap shadow-[0_1px_1px_light-dark(#11182716,#0000001f)] transition-[background-color,border-color] duration-120 disabled:cursor-default forced-colors:border-[ButtonText]";
+const gateRestClasses = "border-rule-strong bg-sheet not-disabled:hover:border-graphite not-disabled:hover:bg-wash disabled:border-rule";
+/** The open section's gate is cut from the same glass as the pane around it, whatever its status or whether its detail is showing. */
+const gateSelectedClasses = "border-spotlight-control-rule bg-spotlight-control not-disabled:hover:border-spotlight forced-colors:border-[Highlight]";
 
 /**
  * A stage's standing against the stage before it, drawn as the rail beneath it: solid once verified,
@@ -78,11 +89,11 @@ function readings(id: ChainNodeId, node: ChainNode | undefined, availability: "l
  * characters) and shows a mark while the message is read out, so a stage's height and the readings'
  * wrap never change when fingerprints arrive. `trailing` sets it against the next stage.
  */
-function Readout({ reading, trailing }: { readonly reading: Reading; readonly trailing: boolean }) {
+function Readout({ reading, trailing, emphasis }: { readonly reading: Reading; readonly trailing: boolean; readonly emphasis: string }) {
   return <span title={reading.legacy ? `${reading.full}\nOriginal recorded hash: ${reading.legacy}` : reading.full} className={cx("flex min-w-0 flex-col", trailing && "ml-auto items-end text-right")}>
     <span className="text-meta leading-[1.4] text-quiet">{reading.label}</span>{" "}
     {reading.full
-      ? <span className="font-mono text-caption leading-[1.4] wrap-normal">{reading.value}</span>
+      ? <span className={cx("font-mono text-caption leading-[1.4] wrap-normal", emphasis)}>{reading.value}</span>
       : <span title={reading.value} className="min-w-[9ch] font-mono text-caption leading-[1.4] text-quiet">
         {reading.reading
           ? <span aria-hidden="true" className="inline-block h-[0.75em] w-[9ch] rounded-sm bg-rule align-middle motion-safe:animate-pulse" />
@@ -94,7 +105,7 @@ function Readout({ reading, trailing }: { readonly reading: Reading; readonly tr
 
 /** One stage's length of the lineage rail. The rail starts at an origin mark and ends in the direction of dependency. */
 function RailSegment({ standing, position, scanning, order }: { readonly standing: Standing; readonly position: "first" | "middle" | "last"; readonly scanning: boolean; readonly order: number }) {
-  return <span data-chain-rail={standing} className={cx("row-start-2 flex min-w-0 items-center self-center", railClasses[standing], position === "first" && "pl-4", position === "last" && "pr-4")}>
+  return <span data-chain-rail={standing} className={cx("relative row-start-2 flex min-w-0 items-center self-center", railClasses[standing], position === "first" && "pl-4", position === "last" && "pr-4")}>
     {position === "first" ? <span className="size-[7px] flex-none rounded-full bg-current" /> : null}
     <span className="relative h-3 min-w-0 flex-1 overflow-hidden">
       <svg className="absolute inset-0 size-full" viewBox="0 0 100 12" preserveAspectRatio="none" focusable="false">
@@ -104,6 +115,14 @@ function RailSegment({ standing, position, scanning, order }: { readonly standin
     </span>
     {position === "last" ? <svg className="flex-none" width="8" height="12" viewBox="0 0 8 12" focusable="false"><path d="M0 6H7M3 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
   </span>;
+}
+
+/** One persistent element, so a new pair is a slide rather than a second highlight. Only the outer box moves. */
+function ChainSelection({ link }: { readonly link?: LinkId }) {
+  return link ? <div aria-hidden="true" data-chain-selection={link} className={cx("pointer-events-none absolute inset-y-0 left-0 grid w-1/2 grid-rows-[1fr_auto] transition-transform", glideClasses, paneOffsets[link])}>
+    <span className="m-1 rounded-sm border border-spotlight-rule bg-linear-to-b from-spotlight-lit to-spotlight-shade shadow-spotlight forced-colors:border-[Highlight] forced-colors:bg-none" />
+    <span className={cx(trackRowsClasses, "invisible border-t")} />
+  </div> : null;
 }
 
 /**
@@ -139,50 +158,55 @@ export function GraphQLChainBand({ chain, selected, focused, availability, statu
       <span role="status" className="absolute inset-x-0 top-0">{status}</span>
     </span>} actions={actions} />
     <div ref={layers} role="region" aria-label="Contract chain layers" tabIndex={0} className={plateClasses}>
-      <ol className="m-0 grid min-w-[736px] list-none grid-cols-4 p-0">
-        {nodeFallbacks.map((fallback, index) => {
-          const node = chain?.nodes.find(item => item.id === fallback.id);
-          const linkId = linkIds[index], link = chain?.links.find(item => item.id === linkId);
-          const status = linkId ? statusOf(linkId) : undefined;
-          const inboundId = index ? linkIds[index - 1] : undefined;
-          const standing: Standing = inboundId ? statusOf(inboundId).tone : "origin";
-          const nodeFocused = focused === linkIds[index] || (index > 0 && focused === linkIds[index - 1]);
-          const { inbound, outbound } = readings(fallback.id, node, availability);
-          const position = index === 0 ? "first" : index === nodeFallbacks.length - 1 ? "last" : "middle";
-          const open = selected === linkId && availability === "available" && Boolean(link);
-          return <Fragment key={fallback.id}>
-            <li data-chain-node={fallback.id} data-focus={nodeFocused ? "focused" : "idle"} data-standing={standing} className={cx(stageColumns[index], "row-start-1 grid min-w-0 grid-rows-[1fr_auto]")}>
-              <div className={cx("flex min-w-0 flex-col px-4 py-3 transition-[background-color] duration-120 @max-[737px]:px-3", index > 0 && "border-l border-rule", nodeFocused ? "bg-spotlight" : focused && "bg-spotlight-rest", position === "first" && "rounded-tl-[5px]", position === "last" && "rounded-tr-[5px]")}>
-                <span className="flex items-baseline justify-between gap-3">
-                  <strong className={documentTitleClasses}>{node?.caption ?? fallback.caption}</strong>
-                  <span aria-hidden="true" className="font-mono text-meta text-quiet">{index + 1}</span>
-                </span>
-                <span className="font-mono text-caption leading-[1.5] break-words text-quiet" title={node?.source ?? fallback.source}>{breakablePath(node?.name ?? fallback.name)}</span>
-                <span className="mt-auto flex flex-wrap items-end gap-x-2 gap-y-1 pt-3">
-                  {inbound ? <Readout reading={inbound} trailing={false} /> : null}
-                  {outbound ? <Readout reading={outbound} trailing /> : null}
-                </span>
-              </div>
-              <div aria-hidden="true" className={cx(trackRowsClasses, "border-t border-rule bg-paper", position === "first" && "rounded-bl-[5px]", position === "last" && "rounded-br-[5px]")}>
-                <RailSegment standing={standing} position={position} scanning={scanning} order={index} />
-              </div>
-            </li>
-            {linkId && status ? <li data-chain-link={linkId} aria-current={focused === linkId ? "step" : undefined} className={cx(gateColumns[index], trackRowsClasses, "pointer-events-none relative z-1 row-start-1 min-w-0 justify-items-center self-end")}>
-              <span className={cx("text-meta leading-4 whitespace-nowrap", focused === linkId ? "font-medium text-ink" : "text-graphite")}>{chainLinkNames[linkId]}</span>
-              <button type="button" className={cx(gateClasses, "pointer-events-auto @max-[737px]:min-w-44 @max-[737px]:justify-center", !loading && "disabled:shadow-none")} title={standingExplanation(status) ?? (link?.confidence.diagnostics.map(item => item.message).join("\n") || undefined)} disabled={availability !== "available" || !link} aria-label={`${chainLinkNames[linkId]}: ${status.label}`} aria-expanded={selected === linkId} aria-controls="graphql-chain-detail" onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} onClick={() => onSelect(linkId)}>
-                {loading ? <>
-                  {/* Give the pending indicator the same footprint as a short result and its chevron. */}
-                  <span aria-hidden="true" className="invisible"><ChainStatusLabel status={{ ...status, label: "In sync" }} /></span>
-                  <ChainStatusLabel status={{ ...status, label: "Reading…" }} className="absolute inset-0 justify-center" />
-                </> : <ChainStatusLabel status={status} />}
-                {loading || availability === "available" && link ? <ChevronDown size={14} aria-hidden className={cx("flex-none text-graphite group-aria-expanded/link:rotate-180", loading && "invisible")} /> : null}
-              </button>
-              {/* From the gate through the plate's edge and the section's 16px foot, to where the detail card begins. */}
-              {open ? <span aria-hidden="true" data-chain-stem="" className="pointer-events-none absolute -bottom-[17px] left-1/2 h-[29px] w-px -translate-x-1/2 bg-faint forced-colors:bg-[CanvasText]" /> : null}
-            </li> : null}
-          </Fragment>;
-        })}
-      </ol>
+      <div className="relative isolate min-w-[736px]">
+        <ChainSelection link={focused} />
+        <ol className="m-0 grid list-none grid-cols-4 p-0">
+          {nodeFallbacks.map((fallback, index) => {
+            const node = chain?.nodes.find(item => item.id === fallback.id);
+            const linkId = linkIds[index], link = chain?.links.find(item => item.id === linkId);
+            const status = linkId ? statusOf(linkId) : undefined;
+            const inboundId = index ? linkIds[index - 1] : undefined;
+            const standing: Standing = inboundId ? statusOf(inboundId).tone : "origin";
+            // The gate after this stage judges its outbound hash; the gate before it judges its inbound one.
+            const outboundSelected = Boolean(linkId) && focused === linkId, inboundSelected = Boolean(inboundId) && focused === inboundId;
+            const nodeFocused = outboundSelected || inboundSelected, resting = Boolean(focused);
+            const { inbound, outbound } = readings(fallback.id, node, availability);
+            const position = index === 0 ? "first" : index === nodeFallbacks.length - 1 ? "last" : "middle";
+            const open = selected === linkId && availability === "available" && Boolean(link);
+            return <Fragment key={fallback.id}>
+              <li data-chain-node={fallback.id} data-focus={nodeFocused ? "focused" : "idle"} data-standing={standing} className={cx(stageColumns[index], "row-start-1 grid min-w-0 grid-rows-[1fr_auto]")}>
+                <div className={cx("flex min-w-0 flex-col px-4 py-3 *:relative @max-[737px]:px-3", index > 0 && "border-l border-rule")}>
+                  <span className="flex items-baseline justify-between gap-3">
+                    <strong className={cx(documentTitleClasses, emphasisClasses(nodeFocused, resting))}>{node?.caption ?? fallback.caption}</strong>
+                    <span aria-hidden="true" className="font-mono text-meta text-quiet">{index + 1}</span>
+                  </span>
+                  <span className="font-mono text-caption leading-[1.5] break-words text-quiet" title={node?.source ?? fallback.source}>{breakablePath(node?.name ?? fallback.name)}</span>
+                  <span className="mt-auto flex flex-wrap items-end gap-x-2 gap-y-1 pt-3">
+                    {inbound ? <Readout reading={inbound} trailing={false} emphasis={emphasisClasses(inboundSelected, resting)} /> : null}
+                    {outbound ? <Readout reading={outbound} trailing emphasis={emphasisClasses(outboundSelected, resting)} /> : null}
+                  </span>
+                </div>
+                <div aria-hidden="true" className={cx(trackRowsClasses, "border-t border-rule bg-paper", position === "first" && "rounded-bl-[5px]", position === "last" && "rounded-br-[5px]")}>
+                  <RailSegment standing={standing} position={position} scanning={scanning} order={index} />
+                </div>
+              </li>
+              {linkId && status ? <li data-chain-link={linkId} aria-current={focused === linkId ? "step" : undefined} className={cx(gateColumns[index], trackRowsClasses, "pointer-events-none relative z-1 row-start-1 min-w-0 justify-items-center self-end")}>
+                <span className={cx("text-meta leading-4 whitespace-nowrap", focused === linkId ? "font-medium text-spotlight-ink" : "text-graphite")}>{chainLinkNames[linkId]}</span>
+                <button type="button" className={cx(gateClasses, focused === linkId ? gateSelectedClasses : gateRestClasses, "pointer-events-auto @max-[737px]:min-w-44 @max-[737px]:justify-center", !loading && "disabled:shadow-none")} title={standingExplanation(status) ?? (link?.confidence.diagnostics.map(item => item.message).join("\n") || undefined)} disabled={availability !== "available" || !link} aria-label={`${chainLinkNames[linkId]}: ${status.label}`} aria-expanded={selected === linkId} aria-controls="graphql-chain-detail" onFocus={event => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} onClick={() => onSelect(linkId)}>
+                  {loading ? <>
+                    {/* Give the pending indicator the same footprint as a short result and its chevron. */}
+                    <span aria-hidden="true" className="invisible"><ChainStatusLabel status={{ ...status, label: "In sync" }} /></span>
+                    <ChainStatusLabel status={{ ...status, label: "Reading…" }} className="absolute inset-0 justify-center" />
+                  </> : <ChainStatusLabel status={status} selected={focused === linkId} />}
+                  {loading || availability === "available" && link ? <ChevronDown size={14} aria-hidden className={cx("flex-none group-aria-expanded/link:rotate-180", focused === linkId ? "text-spotlight-ink" : "text-graphite", loading && "invisible")} /> : null}
+                </button>
+                {/* From the gate through the plate's edge and the section's 16px foot, to where the detail card begins. */}
+                {open ? <span aria-hidden="true" data-chain-stem="" className="pointer-events-none absolute -bottom-[17px] left-1/2 h-[29px] w-px -translate-x-1/2 bg-spotlight-control-rule forced-colors:bg-[CanvasText]" /> : null}
+              </li> : null}
+            </Fragment>;
+          })}
+        </ol>
+      </div>
     </div>
   </section>;
 }

@@ -1,6 +1,7 @@
 import type { GraphQLChain } from "aws-studio/contract-chain/graphql-chain";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import type { Locator, Page } from "@playwright/test";
 import { graphqlChainFixture, chainLinkFixture, withChainLink, type ChainLinkFixture } from "../support/graphql-chain";
 import { test, expect, assertAccessible } from "./support/test";
 import { workbenchSource } from "./support/scenarios";
@@ -44,6 +45,110 @@ for (const width of [1440, 390, 320]) test(`contract chain scrolls with content 
   await mkdir(path.dirname(evidence), { recursive: true });
   await page.screenshot({ path: evidence });
   await info.attach(`graphql-chain-${width}`, { path: evidence, contentType: "image/png" });
+});
+
+const pairs = [
+  { link: "prisma-pothos", gate: /^Pothos review:/, stages: ["prisma", "pothos"] },
+  { link: "pothos-generated", gate: /^Codegen:/, stages: ["pothos", "generated"] },
+  { link: "generated-client", gate: /^Client review:/, stages: ["generated", "client"] },
+] as const;
+/** Pothos review → Codegen → Client review and back, then across both boundaries at once. */
+const tour = [pairs[1], pairs[2], pairs[1], pairs[0], pairs[2], pairs[0]];
+
+/**
+ * The surface frames exactly its two stage cards: the same small inset on all four sides. It ends above the
+ * track, where the neighbouring gates straddle the same boundaries its sides follow.
+ */
+async function expectSurfaceOnPair(page: Page, surface: Locator, stages: readonly [string, string]) {
+  await expect(surface).toHaveCount(1);
+  await expect.poll(async () => {
+    const [glass, first, last] = await Promise.all([surface.locator("> :first-child").boundingBox(), ...stages.map(id => page.locator(`[data-chain-node="${id}"] > :first-child`).boundingBox())]);
+    const insets = [glass!.x - first!.x, glass!.y - first!.y, last!.x + last!.width - glass!.x - glass!.width, first!.y + first!.height - glass!.y - glass!.height];
+    return insets.every(inset => inset >= 0 && inset <= 6) && Math.max(...insets) - Math.min(...insets) < 1.1 ? "aligned" : insets.map(inset => inset.toFixed(1)).join(" ");
+  }).toBe("aligned");
+}
+
+for (const width of [2560, 1440, 1024, 390]) test(`one selection surface frames the open stage pair at ${width}px and follows a resize`, async ({ page, studio }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await studio.goto("/graphql/schema");
+  const surface = page.locator("[data-chain-selection]");
+  await expectSurfaceOnPair(page, surface, pairs[0].stages);
+  for (const pair of tour) {
+    await page.getByRole("button", { name: pair.gate }).press("Enter");
+    await expect(surface).toHaveAttribute("data-chain-selection", pair.link);
+    await expectSurfaceOnPair(page, surface, pair.stages);
+  }
+  await page.getByRole("button", { name: pairs[2].gate }).press("Enter");
+  for (const next of [760, 1180, width]) {
+    await page.setViewportSize({ width: next, height: 900 });
+    await expectSurfaceOnPair(page, surface, pairs[2].stages);
+  }
+  await expect(surface).toHaveAttribute("aria-hidden", "true");
+  await expect(surface).toHaveCSS("pointer-events", "none");
+  await assertAccessible(page);
+});
+
+test("the selection surface glides between pairs and jumps under reduced motion", async ({ page, studio }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await studio.goto("/graphql/schema");
+  const surface = page.locator("[data-chain-selection]");
+  await expectSurfaceOnPair(page, surface, pairs[0].stages);
+  /** Selects a gate, then holds the slide it started at its midpoint to read it without racing the clock. */
+  const slide = (link: string) => surface.evaluate(async (element, id) => {
+    const from = element.getBoundingClientRect();
+    document.querySelector<HTMLElement>(`[data-chain-link="${id}"] button`)!.click();
+    await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+    const animations = element.getAnimations();
+    const timing = animations.map(animation => { const { duration, easing } = animation.effect!.getTiming(); return { duration, easing }; });
+    for (const animation of animations) { animation.pause(); animation.currentTime = 175; }
+    const middle = element.getBoundingClientRect();
+    for (const animation of animations) animation.finish();
+    const to = element.getBoundingClientRect();
+    return { timing, from: from.x, middle: middle.x, to: to.x, widths: [from.width, middle.width, to.width] };
+  }, link);
+  for (const pair of tour) {
+    const { timing, from, middle, to, widths } = await slide(pair.link);
+    expect(timing).toEqual([{ duration: 350, easing: "cubic-bezier(0.22, 0.8, 0.2, 1)" }]);
+    expect(Math.min(from, to)).toBeLessThan(middle); expect(middle).toBeLessThan(Math.max(from, to));
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
+    await expectSurfaceOnPair(page, surface, pair.stages);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await slide(pairs[2].link);
+  expect(still.timing).toEqual([]);
+  expect(still.middle).toBe(still.to);
+  await expectSurfaceOnPair(page, surface, pairs[2].stages);
+});
+
+test("selection emphasis follows the open pair, not its validation status", async ({ page, studio }) => {
+  let chain = graphqlChainFixture();
+  studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: chain }));
+  await studio.goto("/graphql/schema");
+  const surface = page.locator("[data-chain-selection]"), gate = page.locator('[data-chain-link="prisma-pothos"] button');
+  const look = (locator: Locator, ...properties: string[]) => locator.evaluate((element, names) => names.map(name => getComputedStyle(element).getPropertyValue(name)), properties);
+  const color = async (stage: string, label: string) => (await look(page.locator(`[data-chain-node="${stage}"]`).getByText(label, { exact: true }).locator("xpath=following-sibling::span"), "color"))[0];
+  const title = async (stage: string) => (await look(page.locator(`[data-chain-node="${stage}"] strong`), "color"))[0];
+  const read = async () => ({
+    surface: await look(surface.locator("> :first-child"), "background-image", "border-top-color", "box-shadow"),
+    gate: await look(gate, "background-color", "border-top-color"),
+    words: await look(gate.locator("[data-status-shape] + span"), "color"),
+  });
+  await expect(gate).toHaveAccessibleName("Pothos review: Approved");
+  const approved = await read();
+  expect(approved.gate).not.toEqual(await look(page.locator('[data-chain-link="pothos-generated"] button'), "background-color", "border-top-color"));
+  // The two hashes this gate compares stand out; the far side of each selected stage does not.
+  const strong = await color("prisma", "Generated SHA-256");
+  expect(await color("pothos", "Source SHA-256")).toBe(strong);
+  expect(await title("prisma")).toBe(strong); expect(await title("pothos")).toBe(strong);
+  for (const quiet of [await color("pothos", "Generated SHA-256"), await color("client", "Source SHA-256"), await title("generated"), await title("client")]) expect(quiet).not.toBe(strong);
+  chain = withLink(changed);
+  await page.reload();
+  await expect(gate).toHaveAccessibleName("Pothos review: Project changed");
+  expect(await read()).toEqual(approved);
+  // Closing the detail leaves its section open, so the pair stays selected.
+  await gate.press("Enter");
+  await expect(gate).toHaveAttribute("aria-expanded", "false");
+  expect(await read()).toEqual(approved);
 });
 
 test("chain loading, read failure and explicit retry keep independent source controls", async ({ page, studio }) => {

@@ -308,7 +308,9 @@ across its subsections. Legacy `/database#status` still opens `/database/status`
 GraphQL keeps its four-node contract chain above a selected link's details in the same
 scrolling page; the chain scrolls away while the section strip stays visible. Each link opens
 its section: Pothos review → Schema, Codegen → Explorer, Client review → Client; on the active
-section it shows or hides the detail. **Check again** sits in the chain's header, and **How
+section it shows or hides the detail. One selection pane sits behind the two stages beside the open
+section's link and slides to the next pair. It follows the section, so hiding the detail keeps it, and
+it never reflects a hash or validation status. **Check again** sits in the chain's header, and **How
 this works** at the right of the section strip explains the review and codegen flow. Prisma →
 Pothos requires model and repository/API implementation review; the client review binds its
 SDL, implementation and API predecessor. Generated GraphQL retains schema, authored-document

@@ -26,10 +26,10 @@ export function ChainStatusIcon({ shape, tone, size = 14, className }: {
   return <Icon size={size} aria-hidden data-status-shape={shape} className={cx("flex-none", toneClasses[tone], shape === "checking" && "animate-spin motion-reduce:animate-none", className)} />;
 }
 
-/** A status's icon and words in its tone. */
-export function ChainStatusLabel({ status, className }: { readonly status: ChainStatus; readonly className?: string }) {
+/** A status's icon and words in its tone. On a selected gate the words take the selection's ink and the icon keeps the tone. */
+export function ChainStatusLabel({ status, selected = false, className }: { readonly status: ChainStatus; readonly selected?: boolean; readonly className?: string }) {
   return <span className={cx("inline-flex min-w-0 items-center gap-1.5", toneClasses[status.tone], className)}>
     <ChainStatusIcon shape={status.shape} tone={status.tone} />
-    <span className="min-w-0">{status.label}</span>
+    <span className={cx("min-w-0", selected && "text-spotlight-ink")}>{status.label}</span>
   </span>;
 }

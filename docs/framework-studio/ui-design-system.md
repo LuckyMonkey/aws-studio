@@ -210,7 +210,7 @@ attributes, never presentation classes or assertions about utility strings.
 | Selects | Native keyboard interaction; 14px chevron inset 12px with a 10px text gap |
 | Actions | `Button`, `IconButton` and their recipes; destructive actions use `tone="danger"` |
 | Feedback | Stable outline focus, shared disabled and invalid states, reduced-motion support, native select arrows in forced colors; entity problems through `IssueNotice`, `IssueChips` and `HoverIssues` |
-| Motion | State changes are instant except explicit spatial transitions. The bottom Activity/Agent drawer uses an interruptible 280ms `cubic-bezier(.22,1,.36,1)` slide, disabled under reduced motion. The Configuration health panel opens and closes through a 160ms fade with a 4px lift, because it stands in for what was an in-page banner and needs to read as arriving from its indicator; it is off under reduced motion. Loading and busy indicators may pulse with `animate-deploy-pulse`, off under reduced motion. While a contract-chain check runs, one highlight crosses the chain's rail (`animate-chain-scan`), off under reduced motion; nothing else on the chain moves. The map's Local runtime switch (`views/map/ComposePreview.tsx`) uses interruptible transitions on the `--spring` and `--spring-bounce` curves plus its `compose-*` keyframes in `styles/theme.css`; its starting loop re-targets those transitions on a timer, so readiness settles the cargo from wherever it is. All of it is off under reduced motion and the map's Motion toggle |
+| Motion | State changes are instant except explicit spatial transitions. The Contract Chain's selection pane slides between stage pairs in 350ms on `cubic-bezier(.22,.8,.2,1)`, and jumps under reduced motion. The bottom Activity/Agent drawer uses an interruptible 280ms `cubic-bezier(.22,1,.36,1)` slide, disabled under reduced motion. The Configuration health panel opens and closes through a 160ms fade with a 4px lift, because it stands in for what was an in-page banner and needs to read as arriving from its indicator; it is off under reduced motion. Loading and busy indicators may pulse with `animate-deploy-pulse`, off under reduced motion. While a contract-chain check runs, one highlight crosses the chain's rail (`animate-chain-scan`), off under reduced motion; nothing else on the chain moves. The map's Local runtime switch (`views/map/ComposePreview.tsx`) uses interruptible transitions on the `--spring` and `--spring-bounce` curves plus its `compose-*` keyframes in `styles/theme.css`; its starting loop re-targets those transitions on a timer, so readiness settles the cargo from wherever it is. All of it is off under reduced motion and the map's Motion toggle |
 | Density | 4px within a group (label, control, support; identifier and source), 8px action-to-note, 12px heading-to-content, 16px sections; use container gaps rather than stacked paragraph margins |
 
 Dialogs use the 18 px step-1 title. Popovers use a 14 px semibold title. Both
@@ -256,7 +256,7 @@ That keeps light reading as Studio rather than as a blue-gray product.
 | Grouping and hover | `wash` | A neutral step off the sheet | A lighter graphite |
 | Persistent selection | `selected`, `selected-ink`, `selected-rule` | The wash one step deeper, ink text and a hairline | Wash, ink and the strong rule |
 | Segmented control | `segment-thumb`, `segment-thumb-rule`, `--elevation-thumb` | A white thumb with a hairline and a soft shadow, raised from a `paper` track | The selection wash, lighter than its track |
-| Spotlight | `spotlight`, `spotlight-rest` | The subject stays white and the rest of its sheet recedes one step (about 1.08:1) | The selection wash lifts the subject; the rest is unchanged |
+| Spotlight | `spotlight`, `spotlight-lit`, `spotlight-shade`, `spotlight-rule`, `spotlight-ink`, `spotlight-control`, `spotlight-control-rule`, `shadow-spotlight` | A pane of muted steel blue glass over the sheet, 15% to 6% from top to foot, with a half-strength rule and near-black ink | The same pane in a lighter steel blue with near-white ink |
 | Editable control | `field`, `field-rule`, `field-flush` | Inset a step off the sheet; a quiet rule of about 2:1 that turns graphite on hover. `field-flush` is the field on light and the sheet on dark, for inputs that sit flush with a dark panel | Recessed to paper |
 | Structure | `rule`, `rule-strong` | Hairlines; the strong rule frames controls and is used sparingly | The same |
 | Text | `ink`, `graphite`, `faint`, `quiet` | Ink for content, graphite for supporting text, faint for metadata and placeholders, quiet for secondary status. `faint` and `quiet` hold 4.5:1 at 11 px on `wash` and `selected` | The same roles |
@@ -282,7 +282,7 @@ Each job has one emphasis. These treatments are the same in both themes:
   a wash, a faint label and a rule through the `theme-light` variant. An `aria-busy` action
   keeps its fill.
 - **Selection** (navigation, section tabs, catalog choices and the Agent tabs). A neutral fill
-  and a hairline with ink text: the current place is pressed in. It never takes a hue, and never
+  and a hairline with ink text: the current place is pressed in. It never takes a hue (the Spotlight below is the one exception), and never
   stacks a coloured fill, a coloured outline and coloured text.
   In the light theme, Dev and Prod pills in the AWS profile list use their signal-colour
   outline on selected and hovered rows so each pill stays legible against the neutral fill.
@@ -290,9 +290,13 @@ Each job has one emphasis. These treatments are the same in both themes:
   Interactive/Comments and the editor layouts). The current view is raised from a recessed
   track. Dark raises it with the selection wash. Light raises a white thumb, because the
   selection grey on a light track reads as sunken, the opposite of dark's meaning.
-- **Spotlight.** When one part of a sheet is the subject of an open section, such as the Contract
-  Chain's stage pair beside an open gate, dark lifts it with the selection wash. Light keeps it
-  white and lets the rest of the sheet recede.
+- **Spotlight.** The Contract Chain's open stage pair, and the one selection that takes a hue. It spans
+  two stages that already carry surfaces, rules and status colours, where a value step alone was hard to
+  find. One translucent pane lies over both stages' surfaces and under their text, so their dividers stay
+  visible through it. The pair's headings and the two fingerprints its gate compares take `spotlight-ink`;
+  the other headings and fingerprints are `quiet`. The gate is opaque `spotlight-control`, and its status
+  icon keeps the status tone. The blue is never a status: the pane looks the same whatever the gate
+  reports. Forced colors draws the pane and gate as `Highlight` outlines.
 - **Switches.** Off is a white knob ringed in graphite (3:1 against the track and sheet) in light,
   and dark's faint knob in dark. On is the accept track with a white knob in both.
 - **Hover.** `wash`, except on an option that creates a resource (below).
@@ -372,7 +376,7 @@ interactive chrome (`accentCss`). `landscape.test.ts` checks all three floors.
   connection filter chips sit nearly into the ground when off and stand forward in white when
   on (`--map-chip`, `--map-chip-on`). The [isometric view](isometric-view.md) has the full look.
 - **Diagrams and the Contract Chain.** Built from page surfaces: `paper` grounds, `wash`
-  groups, `sheet` cards, and the spotlight for the stages beside an open gate. A status colour
+  groups, `sheet` cards, and one spotlight pane behind the stages beside an open gate. A status colour
   only appears where there is a status.
 - **Code.** Both themes share the syntax families: violet keywords, teal types, warm strings,
   neutral comments and Development-teal numbers. Light chooses its own values for each family.
@@ -398,7 +402,7 @@ Avoid:
 
 - inverting or brightness-shifting a dark value to get a light one;
 - blue-gray neutrals, or a new accent hue for chrome;
-- coloured selection outlines, or fill, outline and coloured text together;
+- coloured selection outlines, or fill, outline and coloured text together (outside the Spotlight);
 - opacity on filled buttons in light;
 - alpha dimming or additive glow on a light ground;
 - environment colours used for focus or chrome;
