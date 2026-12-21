@@ -327,7 +327,7 @@ stages together and needs no coding task. **Draft full contract task** is disabl
 while the initial chain or hashes are pending, when all stages are approved or
 their recorded hashes match before a check, and when a baseline review is available.
 A client error reading task history pauses
-automatic reads until **Retry task history** in the chain header or **Retry** in Coding.
+automatic reads until **Retry task history** in the chain header's caption or **Retry** in Coding.
 Approval evidence and renewal are available in the stage details.
 The stage details report end-to-end confidence and any blocked predecessors. Independent backend,
 client, consumer and integration checks are required; hashes alone cannot establish correctness.

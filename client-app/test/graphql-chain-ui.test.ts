@@ -637,7 +637,10 @@ test("matching hashes remain neutral before an independent check", async () => {
   chain = staleLedgerChain(false);
   mount(); await details();
   const card = ui.screen.getByRole("heading", { name: "Pothos review" }).closest("section, article, div[aria-labelledby]") as HTMLElement;
-  assert.equal(ui.screen.getAllByRole("button", { name: /: Hashes match$/ }).length, 3);
+  const gates = ui.screen.getAllByRole("button", { name: /: Hashes match$/ });
+  assert.equal(gates.length, 3);
+  // The open section's gate fills its ring with a dot, like a chosen radio; its status shape is unchanged.
+  assert.deepEqual(gates.map(gate => gate.querySelectorAll('[data-status-shape="pending"] circle').length), [1, 0, 0]);
   assert.equal(ui.screen.queryAllByRole("button", { name: /: Approved$/ }).length, 0);
   assert.ok(ui.within(card).getByText("Hashes match", { exact: true }));
   assert.equal(ui.screen.queryByText("Check required"), null);

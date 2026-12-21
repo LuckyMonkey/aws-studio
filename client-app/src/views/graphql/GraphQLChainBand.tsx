@@ -131,12 +131,14 @@ function ChainSelection({ link }: { readonly link?: LinkId }) {
  * where its detail card begins. Nothing is inserted between the header and the plate, so conditions
  * arriving later never shift the chain; a remedy belongs in `actions`.
  */
-export function GraphQLChainBand({ chain, selected, focused, availability, status, checking = false, retained = false, actions, onSelect }: {
+export function GraphQLChainBand({ chain, selected, focused, availability, status, statusAction, checking = false, retained = false, actions, onSelect }: {
   readonly chain?: GraphQLChain;
   readonly selected: LinkId | null;
   readonly focused?: LinkId;
   readonly availability: ChainAvailability;
   readonly status?: string;
+  /** A remedy for what the status reports, set in line after it. Both lie over the caption's reserved lines, so neither moves the chain. */
+  readonly statusAction?: ReactNode;
   /** A check is in progress: the rail shows a scan while the last result stays readable. */
   readonly checking?: boolean;
   /** The latest read has not been superseded by a known source change. */
@@ -155,7 +157,7 @@ export function GraphQLChainBand({ chain, selected, focused, availability, statu
   return <section data-ui="graphql-chain" aria-labelledby="graphql-chain-heading" className={cx(pageWidthClasses, "@container grid flex-none gap-4 pt-4 pb-4")}>
     <WorkbenchPageHeader icon={ChainIcon} titleId="graphql-chain-heading" title="Contract chain" description={<span className="relative block">
       <span className={status ? "invisible" : undefined}>Saved approvals follow matching source across checkouts. Check again runs independent validation on this installation.</span>
-      <span role="status" className="absolute inset-x-0 top-0">{status}</span>
+      <span className="absolute inset-x-0 top-0"><span role="status">{status}</span>{statusAction ? <> {statusAction}</> : null}</span>
     </span>} actions={actions} />
     <div ref={layers} role="region" aria-label="Contract chain layers" tabIndex={0} className={plateClasses}>
       <div className="relative isolate min-w-[736px]">

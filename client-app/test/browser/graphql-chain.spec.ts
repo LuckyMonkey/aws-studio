@@ -326,7 +326,11 @@ test("no review and unavailable restricted evaluation are explicit", async ({ pa
   studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: { ...unavailable, record: "missing" } }));
   await studio.goto("/graphql");
   await expect(page.getByText("Record the current source as the reviewed baseline after checking Pothos exposure.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Codegen: Unavailable", exact: true }).click();
+  const unknown = page.getByRole("button", { name: "Codegen: Unavailable", exact: true });
+  await unknown.click();
+  // Only a pending ring takes the selected dot. The question mark's own circle stays an outline.
+  await expect(unknown).toHaveAttribute("aria-expanded", "true");
+  await expect(unknown.locator('[data-status-shape="unknown"] circle')).toHaveCSS("fill", "none");
   await expect(page.getByText(diagnostics[0].message, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Approved/ })).toHaveCount(0);
 });
@@ -390,9 +394,12 @@ test("unavailable task history keeps its retry in the chain header without movin
   await studio.goto("/graphql");
   const band = page.locator('[data-ui="graphql-chain"]'), actions = band.locator('[data-ui="workbench-actions"]');
   const plate = band.getByRole("region", { name: "Contract chain layers", exact: true });
-  const retry = actions.getByRole("button", { name: "Retry task history", exact: true });
+  // The retry follows the sentence that reports the failure, so the actions never hold an empty place for it.
+  const retry = band.getByRole("button", { name: "Retry task history", exact: true });
   await expect(retry).toBeVisible();
-  await expect(actions.getByRole("button", { name: "Check again", exact: true })).toBeVisible();
+  await expect(band.getByText("Task history is unavailable.", { exact: true })).toBeVisible();
+  const [draft, check] = await Promise.all(["Draft full contract task", "Check again"].map(name => actions.getByRole("button", { name, exact: true }).boundingBox()));
+  expect(check!.x - draft!.x - draft!.width).toBeCloseTo(8, 0);
   // The failure is not narrated on the page: nothing is inserted above the plate to push the chain down.
   await expect(page.getByText(failure)).toHaveCount(0);
   await expect(page.getByText("Couldn’t restore contract task history.")).toHaveCount(0);

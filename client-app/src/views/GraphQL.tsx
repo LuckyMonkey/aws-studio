@@ -14,7 +14,7 @@ import { useCodingTasks } from "../agent-tasks";
 import { api } from "../api";
 import { codegenProofRecovery, ledgerStatus, stageStatus, type ChainAvailability } from "../graphql-chain";
 import { ApiError } from "../http";
-import { AppWindow, CircleHelp, ClipboardCheck, Compass, FileCode2, History, PenLine, RefreshCw } from "lucide-react";
+import { AppWindow, CircleHelp, ClipboardCheck, Compass, FileCode2, PenLine, RefreshCw } from "lucide-react";
 import { useStudio } from "../studio";
 import { Button, buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -301,7 +301,7 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
       </div>
       {help ? <GraphQLHelp onClose={() => setHelp(false)} /> : null}
       <div ref={scrollRegion} data-ui="graphql-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
-        <GraphQLChainBand chain={chain.data} selected={selectedId} focused={sectionLinks[activeSection]} availability={availability} status={chainStatus} checking={checkingEvidence} retained={!readOutdated} onSelect={id => { const target = linkSections[id]; if (target !== activeSection) changeSection(target); else setSelected(selectedId === id ? null : id); }}
+        <GraphQLChainBand chain={chain.data} selected={selectedId} focused={sectionLinks[activeSection]} availability={availability} status={chainStatus} statusAction={taskHistoryUnavailable ? <Button type="button" variant="link" className="text-ink" onClick={coding.retry}>Retry task history</Button> : null} checking={checkingEvidence} retained={!readOutdated} onSelect={id => { const target = linkSections[id]; if (target !== activeSection) changeSection(target); else setSelected(selectedId === id ? null : id); }}
           actions={<>
             {baselineAvailable ? <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={pending !== "idle" || regenerating} onClick={() => void acknowledge({ kind: "baseline" })}><ClipboardCheck size={14} aria-hidden />Record reviewed baseline</Button> : null}
             {readyCodegen && selectedStage !== "codegen" ? <Button type="button" variant="primary" className={contractPrimaryClasses} disabled={actionDisabled("codegen")} onClick={() => void runCodegenAction()}>{codegenLabel}</Button> : null}
@@ -309,7 +309,6 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
             {canPrepare ? <Button type="button" variant={readyCodegen || directReview ? "quiet" : "primary"} className={readyCodegen || directReview ? undefined : contractPrimaryClasses} disabled={pending !== "idle" || regenerating || taskHistoryUnavailable || !!contractTask && (codingTaskActive(contractTask) || contractTask.contract?.approval?.status === "checking")} onClick={preparePropagation}>Propagate with agent</Button> : null}
             {migrationNeedsReview ? migrationLink(migration?.status === "needed" ? "Plan migration" : "Review migrations") : null}
             <Button type="button" variant={recommendDraft ? "primary" : "quiet"} className={recommendDraft ? contractPrimaryClasses : undefined} disabled={actionDisabled("full")} onClick={() => draftContractTask("full")}><PenLine size={14} aria-hidden />{graphQLCodingDrafts.full.label}</Button>
-            {taskHistoryUnavailable || !baselineAvailable && !canPrepare ? <Button type="button" variant="quiet" className={taskHistoryUnavailable ? undefined : "invisible"} disabled={!taskHistoryUnavailable} onClick={coding.retry}><History size={14} aria-hidden />Retry task history</Button> : null}
             <Button ref={refreshButton} type="button" variant={checkFirst ? "primary" : "quiet"} className={checkFirst ? contractPrimaryClasses : undefined} disabled={checkingChain || regenerating || pending !== "idle"} aria-busy={checkingChain} onClick={check}><RefreshCw size={14} aria-hidden className={checkingChain ? "motion-safe:animate-spin" : undefined} />
               {/* Both labels share one cell so the button keeps the wider width: a background check never re-wraps the header. */}
               <span className="grid">

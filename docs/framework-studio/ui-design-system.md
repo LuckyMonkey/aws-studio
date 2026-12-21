@@ -295,7 +295,7 @@ Each job has one emphasis. These treatments are the same in both themes:
   find. One translucent pane lies over both stages' surfaces and under their text, so their dividers stay
   visible through it. The pair's headings and the two fingerprints its gate compares take `spotlight-ink`;
   the other headings and fingerprints are `quiet`. The gate is opaque `spotlight-control`, and its status
-  icon keeps the status tone. The blue is never a status: the pane looks the same whatever the gate
+  icon keeps the status tone. A pending status's open ring takes a dot there, like a chosen radio. The blue is never a status: the pane looks the same whatever the gate
   reports. Forced colors draws the pane and gate as `Highlight` outlines.
 - **Switches.** Off is a white knob ringed in graphite (3:1 against the track and sheet) in light,
   and dark's faint knob in dark. On is the accept track with a white knob in both.
@@ -464,8 +464,8 @@ The open link's review is the first card beneath the chain, where its stem lands
 saved-source **Contract update** card follows it and is absent while saved-source evidence is
 historical, or while a source change or **Check again** is being read; an ordinary background
 read only pauses its actions, so it never blinks out. Late status uses space already reserved
-in the header or the card it describes. The chain header reserves **Retry task history** and
-uses its caption for task-history and check status. The first chain read shows a placeholder
+in the header or the card it describes. The chain header's caption reports task-history and check
+status, with **Retry task history** in line after it; the header's actions keep no empty places. The first chain read shows a placeholder
 where the stage detail will appear. Explorer reserves two lines for the runtime message and
 a line for the endpoint during the connection check. The message uses the taller existing
 slot at phone widths.
