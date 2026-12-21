@@ -237,7 +237,7 @@ test("saved hashes keep loading and recorded approvals survive a fresh page", as
   await expect(page.getByRole("button", { name: /: Saved approval$/ })).toHaveCount(3);
   await page.reload();
   await expect(page.getByRole("button", { name: /: Saved approval$/ })).toHaveCount(3);
-  await expect(page.getByRole("button", { name: "Draft full contract task", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Draft full contract task", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Draft Pothos task", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Codegen: Saved approval", exact: true }).click();
   await expect(page.getByRole("button", { name: "Regenerate GraphQL", exact: true })).toBeDisabled();
@@ -398,8 +398,8 @@ test("unavailable task history keeps its retry in the chain header without movin
   const retry = band.getByRole("button", { name: "Retry task history", exact: true });
   await expect(retry).toBeVisible();
   await expect(band.getByText("Task history is unavailable.", { exact: true })).toBeVisible();
-  const [draft, check] = await Promise.all(["Draft full contract task", "Check again"].map(name => actions.getByRole("button", { name, exact: true }).boundingBox()));
-  expect(check!.x - draft!.x - draft!.width).toBeCloseTo(8, 0);
+  const [check, draft] = await Promise.all(["Check again", "Draft full contract task"].map(name => actions.getByRole("button", { name, exact: true }).boundingBox()));
+  expect(draft!.x - check!.x - check!.width).toBeCloseTo(8, 0);
   // The failure is not narrated on the page: nothing is inserted above the plate to push the chain down.
   await expect(page.getByText(failure)).toHaveCount(0);
   await expect(page.getByText("Couldn’t restore contract task history.")).toHaveCount(0);

@@ -317,8 +317,7 @@ test("an unreviewed chain whose checks pass leads with the baseline instead of a
   const record = ui.screen.getByRole("button", { name: "Record reviewed baseline" }), draft = ui.screen.getByRole("button", { name: "Draft Pothos task" });
   assert.ok(record.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING, "the baseline comes before the coding task");
   assert.ok(ui.screen.getByText(/All checks passed. Use/));
-  assert.ok(ui.screen.getByRole("heading", { name: "Next: Record reviewed baseline" }));
-  assert.equal(ui.screen.queryByRole("button", { name: "Draft next task" }), null);
+  assert.equal(ui.screen.queryByRole("region", { name: "Contract update" }), null, "the header alone states the next step");
   assert.equal(reviews.length, 0); assert.equal(accepts.length, 0);
 });
 
@@ -334,7 +333,7 @@ test("the first review is available on every tab and an ordinary read never inte
   assert.equal(header.queryByRole("button", { name: /: Approved$/ }), null);
   assert.equal(start.hasAttribute("disabled"), false);
   assert.equal(start.getAttribute("data-variant"), "primary");
-  assert.ok(start.compareDocumentPosition(header.getByRole("button", { name: "Draft full contract task" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(header.queryByRole("button", { name: "Draft full contract task" }), null, "no coding task can supply the first review");
   ui.fireEvent.click(start);
   const field = ui.screen.getByRole("textbox", { name: "Accepted API behavior" });
   field.focus();
@@ -361,6 +360,8 @@ test("matching hashes, passing checks and absent model reviews present a single 
   assert.equal(ui.screen.queryByRole("button", { name: /: Approved$/ }), null);
   const summary = ui.screen.getByText("Model reviews · 0 of 16 reviewed");
   assert.equal(summary.closest("details")?.open, false);
+  assert.equal(document.querySelectorAll('[data-status-shape="attention"].text-caution').length, 18, "the gate, its card and all 16 models ask for a review in one shape");
+  assert.equal(document.querySelectorAll('[data-status-shape="pending"].text-caution').length, 0);
   assert.ok(ui.screen.getByText("Recorded input and output hashes match the current files."));
   assert.ok(ui.screen.getByRole("button", { name: "Record reviewed baseline" }));
   assert.equal(ui.screen.queryByRole("button", { name: "Propagate with agent" }), null);
@@ -500,7 +501,7 @@ test("API implementation review is a distinct scoped acknowledgement", async () 
   const first = chain.links[0]!;
   useLink({ ...first, confidence: { status: "stale", blockedBy: [], diagnostics: [{ code: "API_IMPLEMENTATION_CHANGED", message: "Repository or Pothos source changed. Review implementation and backend checks." }] }, actions: [{ kind: "acknowledge", scope: { kind: "api" } }] });
   mount(); await details();
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Record repository and API review" }));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review API behavior" }));
   assert.equal(reviews.length, 0);
   await reviewDecisions(["api"]);
   await ui.screen.findByRole("dialog", { name: "Review contract chain record" });
@@ -518,7 +519,7 @@ test("historical fingerprints and local results never become the current rail or
   ui.fireEvent.click(ui.screen.getByText(/Previous check ·/));
   assert.ok(ui.screen.getByRole("list", { name: "Previous fingerprints" }));
   assert.match(ui.screen.getByRole("list", { name: "Previous local evidence" }).textContent!, /Codegen: Current/);
-  assert.equal(ui.screen.queryByRole("button", { name: "Record repository and API review" }), null);
+  assert.equal(ui.screen.queryByRole("button", { name: "Review API behavior" }), null);
   assert.equal(reviews.length, 0);
 });
 

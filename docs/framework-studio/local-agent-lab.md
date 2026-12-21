@@ -56,8 +56,9 @@ and **Draft full contract task**. Each opens the same Coding composer with a sug
 prompt. Edit the prompt, then choose **Start coding task**. If a draft is already open,
 **Use suggested prompt** replaces its text and **Keep current draft** preserves it.
 An unsuccessful submission retains its request identity for retry. Local runtime can
-stay off. Existing contract runs are accessible via **Open in Coding** on the
-**Contract update** card.
+stay off. The chain header reports a current contract run and opens it, for example with
+**Review agent update** when its candidate is ready. The **Contract update** card opens the
+same run beside its checkpoints.
 
 Opening GraphQL reads the selected project's saved task summaries. This also works
 before the first task or while the agent host is stopped. Opening a retained task

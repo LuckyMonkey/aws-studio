@@ -295,7 +295,7 @@ Each job has one emphasis. These treatments are the same in both themes:
   find. One translucent pane lies over both stages' surfaces and under their text, so their dividers stay
   visible through it. The pair's headings and the two fingerprints its gate compares take `spotlight-ink`;
   the other headings and fingerprints are `quiet`. The gate is opaque `spotlight-control`, and its status
-  icon keeps the status tone. A pending status's open ring takes a dot there, like a chosen radio. The blue is never a status: the pane looks the same whatever the gate
+  icon keeps the status tone. An unsettled stage's open ring takes a dot there, like a chosen radio. The blue is never a status: the pane looks the same whatever the gate
   reports. Forced colors draws the pane and gate as `Highlight` outlines.
 - **Switches.** Off is a white knob ringed in graphite (3:1 against the track and sheet) in light,
   and dark's faint knob in dark. On is the accept track with a white knob in both.
@@ -464,8 +464,12 @@ The open link's review is the first card beneath the chain, where its stem lands
 saved-source **Contract update** card follows it and is absent while saved-source evidence is
 historical, or while a source change or **Check again** is being read; an ordinary background
 read only pauses its actions, so it never blinks out. Late status uses space already reserved
-in the header or the card it describes. The chain header's caption reports task-history and check
-status, with **Retry task history** in line after it; the header's actions keep no empty places. The first chain read shows a placeholder
+in the header or the card it describes. The chain header's caption is one sentence saying where the
+contract stands, in two reserved lines at a fixed width, with **Retry task history** in line after it.
+At most one contract action on the page is filled, and it is the step that sentence names. It closes the
+header's row from 960px of column width and opens it below that, where the row starts under the title. An
+action with nothing to do is absent, and a stage card does not repeat the header's step. One action has
+one name wherever it appears. The first chain read shows a placeholder
 where the stage detail will appear. Explorer reserves two lines for the runtime message and
 a line for the endpoint during the connection check. The message uses the taller existing
 slot at phone widths.
@@ -477,8 +481,8 @@ and never from the map's scene palette. Do not turn it back into four cards join
 | --- | --- |
 | Stages | Four channels on one `sheet` plate, divided by rules: the stage in the 15px title role, its index, its name in the code face. A stage's fingerprints sit where they are compared: what it was built or reviewed against at its leading edge, what it offers at its trailing edge, so the two readings face each other across each divider. A message such as **Fingerprint unavailable** stands in for its reading and keeps that reading's edge: trailing on the Database contract and Pothos schema, leading on Generated GraphQL and Client operations |
 | Track | A `paper` band along the plate's foot carries the lineage rail from an origin mark to an arrowhead. A link is the interface between two stages, so its gate sits on their divider: a grid item spanning both columns, centred on the boundary, with the rail through its centre |
-| Colour | Status only. Stage identity is typographic. The rail beneath a stage shows its standing against the stage before it: solid and neutral once verified (as is the origin), dashed in `caution` or `refuse`, dotted and `faint` while unknown, so an unknown stage never looks verified or failed. Words and `ChainStatusIcon` shapes stay on every gate |
-| Selection | The two stages beside the open section's gate take the `wash` of the active section tab, and only they do: pointing at or focusing another gate changes that gate alone, never its stages, so at most two stages are ever washed. An open gate drops a 1px stem through the plate's edge and the section's 16px foot to the top of its detail card, which stays an ordinary `DocumentCard` |
+| Colour | Status only. Stage identity is typographic. Each tone has one meaning and one shape: `accept` check is approved, `caution` triangle is the developer's move, `quiet` ring is waiting or not yet approved, `refuse` cross failed. A stage with nothing to do in it is never `caution`. The rail beneath a stage shows its standing against the stage before it: solid and neutral once approved (as is the origin), dashed in `caution` or `refuse`, dotted and `faint` otherwise, so an unsettled stage never looks approved or failed. Words and `ChainStatusIcon` shapes stay on every gate |
+| Selection | One Spotlight pane lies behind the two stages beside the open section's gate and slides between pairs. Pointing at or focusing another gate changes that gate alone, never its stages. An open gate drops a 1px stem through the plate's edge and the section's 16px foot to the top of its detail card, which stays an ordinary `DocumentCard` |
 | Width | From 738px of column width the plate reflows: names wrap at slashes and readings wrap within their stage. Below that it is a horizontally scrolling region that centres the open section's gate, because stacking four stages would roughly double the height of a pinned header |
 
 Document pages share header geometry and one vertical rhythm at every width: the page's
