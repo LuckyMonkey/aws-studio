@@ -1,4 +1,4 @@
-import type { ChainLink, ChainNode, ChainNodeId, GraphQLChain, LinkId } from "aws-studio/contract-chain/graphql-chain";
+import type { ChainDiff, ChainLink, ChainNode, ChainNodeId, GraphQLChain, LinkId, PrismaModelShape } from "aws-studio/contract-chain/graphql-chain";
 
 /** What each arrow does: one review, one generator, one review. Node captions name the layers. */
 export const chainLinkNames: Readonly<Record<LinkId, string>> = {
@@ -16,8 +16,52 @@ export type ChainStatusShape = "passed" | "failed" | "attention" | "pending" | "
 export type ChainStatusTone = "accept" | "caution" | "refuse" | "quiet";
 export interface ChainStatus { readonly label: string; readonly shape: ChainStatusShape; readonly tone: ChainStatusTone }
 
+/** A new model has its own no-review entry, even in an otherwise reviewed application. */
+export function hasModelChanges(link: ChainLink): boolean {
+  return link.id === "prisma-pothos" && (link.state.status === "changed" || link.state.status === "no-review" && (
+    Object.values(link.models).some(model => model.status === "reviewed")
+    || link.actions.some(action => action.kind === "acknowledge" && action.scope.kind === "model")
+  ));
+}
+
+function fieldShape(field: PrismaModelShape["fields"][string]): string {
+  return field.type + (field.nullability === "optional" ? "?" : "") + (field.access ? ` · ${field.access}` : "")
+    + (field.default == null ? "" : ` · default ${field.default}`);
+}
+
+/** Keep protections visible on new fields and whole models, where there is no separate access diff. */
+export function contractDiffValue(diff: ChainDiff, value: string | null): string {
+  if (value === null) return "—";
+  if (diff.surface !== "prisma") return value;
+  try {
+    const parsed = JSON.parse(value);
+    if (typeof parsed?.type === "string" && ["required", "optional"].includes(parsed.nullability)) return fieldShape(parsed);
+    if (Array.isArray(parsed) && (diff.path.endsWith(" access)") || diff.path.endsWith("(access policies)"))) return parsed.join("\n") || "None";
+    if (parsed?.fields && parsed.relations && parsed.enums) {
+      const model: PrismaModelShape = parsed;
+      return [
+        ...Object.entries(model.fields).map(([name, field]) => `${name} ${fieldShape(field)}`),
+        ...Object.entries(model.relations).map(([name, relation]) => `${name} ${JSON.stringify(relation)}`),
+        ...Object.entries(model.enums).map(([name, values]) => `enum ${name} · ${values.join(", ")}`),
+        ...Object.entries(model.checks ?? {}).map(([name, check]) => `check ${name} · ${check}`),
+        ...(model.policies ?? []).map(policy => `Access · ${policy}`),
+        ...Object.entries(model.enumPolicies ?? {}).map(([name, policies]) => `Access · ${name} · ${policies.join(", ")}`),
+      ].join("\n") || value;
+    }
+  } catch { /* Older checkers and plain Prisma values can use literal text. */ }
+  return value;
+}
+
 /** Local evidence is inspectable even when its dependency proof is blocked. */
 export function localChainStatus(link: ChainLink): ChainStatus {
+  if (link.id === "prisma-pothos" && hasModelChanges(link)) {
+    const models = Object.entries(link.models).filter(([, state]) => state.status === "changed" || state.status === "no-review");
+    if (models.length === 1) {
+      const [name, model] = models[0]!;
+      return { label: `${name} ${model.status === "no-review" ? "added" : "changed"}`, shape: "attention", tone: "caution" };
+    }
+    if (models.length) return { label: `${models.length} models changed`, shape: "attention", tone: "caution" };
+  }
   switch (link.state.status) {
     case "reviewed": return { label: "Reviewed", shape: "passed", tone: "accept" };
     case "current": return { label: "Current", shape: "passed", tone: "accept" };
@@ -25,11 +69,7 @@ export function localChainStatus(link: ChainLink): ChainStatus {
     case "unknown": return { label: "Unknown", shape: "unknown", tone: "quiet" };
     case "invalid": return { label: "Invalid", shape: "failed", tone: "refuse" };
     case "out-of-date": return { label: "Out of date", shape: "attention", tone: "caution" };
-    case "changed": {
-      if (link.id !== "prisma-pothos") return { label: "Changed since review", shape: "attention", tone: "caution" };
-      const models = Object.entries(link.models).filter(([, state]) => state.status === "changed").map(([model]) => model);
-      return { label: models.length === 1 ? `${models[0]} changed` : `${models.length} models changed`, shape: "attention", tone: "caution" };
-    }
+    case "changed": return { label: "Changed since review", shape: "attention", tone: "caution" };
   }
 }
 
@@ -45,7 +85,7 @@ export function chainStatus(link: ChainLink): ChainStatus {
     case "blocked": return waitingForUpstream;
     case "stale": {
       if (link.state.status === "unknown") return { label: "Check required", shape: "attention", tone: "caution" };
-      if (["changed", "out-of-date"].includes(link.state.status)) return localChainStatus(link);
+      if (["changed", "out-of-date"].includes(link.state.status) || hasModelChanges(link)) return localChainStatus(link);
       return { label: "Review required", shape: "attention", tone: "caution" };
     }
     case "failed": return { label: "Verification failed", shape: "failed", tone: "refuse" };

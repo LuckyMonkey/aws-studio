@@ -150,6 +150,13 @@ cards outside deployment. While an operation holds the source, the header says w
 Source, input, target and AWS
 connection changes make a saved synthesis unavailable for ordinary deployment. The Repository/AWS cards, stage-origin labels,
 separate comparison/change-set controls and stage-creation form remain absent.
+For production, the current template review offers **Prepare change sets** in
+the dialog. This explicitly creates a new plan in AWS for the same destination.
+Only a reviewed change set eligible for production can offer deployment.
+**Synthesize again** requests a template comparison. If the prior plan has
+unapplied change sets, the review explains their removal before the retry.
+**Create secrets and plan again** requires current synthesis and an unchanged
+profile, account and region through discard. A failed refresh disables creation.
 The full-width This machine, Client environment & frontend release, and Stateful retention
 and retained-resource references editors are absent from Deploy. Their components and backend
 services remain available; saved-plan reviews, local operation findings and Activity remain.
@@ -169,6 +176,10 @@ CloudFormation events are shown through Activity rather than repeated on the pag
 **Deployed · N stacks** is a keyboard-accessible disclosure with the observed destination
 and stack statuses. Its **Destroy…** action opens the existing teardown review; deletion
 still requires the typed deployment name and the backend's identity and retention checks.
+A change to the observed account, region, caller, mode or deployment closes the
+review. Failed refreshes and mismatched responses cannot reuse an earlier approval.
+After local shutdown, focus returns to the action only for an unchanged, confirmed
+review. A replacement review clears the typed name and requires confirmation again.
 The card remains visible during synthesis and source-only observation refreshes.
 Each stack row opens a read-only **Stack details** inspector with its CloudFormation
 overview, resources, events, outputs, parameters, template, tags, change sets and
@@ -327,6 +338,13 @@ its one filled button together. Work in progress comes first, then unreadable ev
 current agent run, and last the earliest unapproved stage. A run for older source never takes
 the header, except to say that saved source changed under it.
 Model reviews have a compact summary with expandable individual evidence.
+**Update contract** runs both generators and the project's offline checks without
+starting Coding. The header shows the current step and elapsed time, including
+when you return to a running update. A changed Prisma input or missing generated database files can
+make this the primary action. For unclassified new models in a supported access
+test, **Review test change** previews the exact list edit and **Keep private and
+update** confirms it with the update. Only passing checks advance the recorded
+hashes. Approvals, authored operations and hook behavior remain separate.
 **Check again** runs independent checks. The first baseline review covers all three
 stages together and needs no coding task. **Draft full contract task** is absent when all
 stages are approved or their recorded hashes match before a check, when a baseline review is
@@ -543,9 +561,10 @@ link to that line and **Ask in Conversation**. It puts a bounded excerpt of the 
 log in the Conversation composer, after any draft; only the developer can send it.
 Confirmed deletion shows **Deleted** in history and reports how many reviewed stacks
 were deleted. Retained resources and managed secrets appear in quiet completion
-context, without a warning or recovery action. This requires a complete teardown
-receipt matching the accepted review; missing proof still requires attention (see
-[operation evidence](../deployment/operations.md)).
+context. Studio accepts a complete matching receipt or a fresh check of every
+reviewed stack ID after the command failed during final verification. In the
+latter case Activity keeps the failed exit code and log alongside the confirmed
+deletion. Incomplete [operation evidence](../deployment/operations.md) still requires attention.
 
 `ActivityOutput` owns the log subscription, so output renders only there, and lines render in
 chunks of 200 so a long log costs only the chunk that changed.

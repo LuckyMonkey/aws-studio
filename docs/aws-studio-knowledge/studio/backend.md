@@ -355,6 +355,17 @@ public-source copy, rather than hashing or native execution; input identities ar
 afterward. Apply waits for fresh inspection before taking write ownership, then performs
 cache-only identity revalidation under the write lease.
 
+The explicit [contract update command](../../../client-app/server/graphql-chain/update.ts)
+uses the matching project CLI and a temporary source copy for Prisma, Access Graph
+and GraphQL generation. It runs as a local project command without a provider or
+native review session. Only fixed outputs enter the recovery journal. One optional
+edit can add new private model names to the starter access test when the submitted
+preview digest still matches and generated SDL has no corresponding types.
+The command releases write ownership for checkout verification, requires all six
+technical checks and rechecks source and dependency identity before recording
+changed handoffs. Pending human approval is allowed. The command cannot mint
+receipts or substitute checkout results for an independent review.
+
 Dependency identity ignores only the conventional `node_modules/.cache`, `.vite` and
 `.vite-temp` tool outputs. Cache creation and removal do not force a byte rehash; real
 package file changes, additions, removals and replacements still invalidate evidence.

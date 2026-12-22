@@ -10,11 +10,16 @@ const STATUS_LABEL: Readonly<Record<JobView["status"], string>> = {
 export const completedLegacyDiscard = (job: JobView): boolean => job.kind === "deploy-discard" && job.status === "succeeded"
   && job.execution === "finished" && job.exitCode === 0 && job.outcome === "unverified" && job.params.discardCloud === undefined;
 
+/** The server may confirm the reviewed stack IDs after the deletion command failed.
+ * Keep the command's exit code and log, while reporting the verified AWS outcome. */
+export const confirmedDeletion = (job: JobView): boolean => job.kind === "destroy" && job.outcome === "confirmed"
+  && (job.status === "succeeded" || job.status === "failed" && job.execution === "finished");
+
 export function statusLabel(job: JobView): string {
   if (completedLegacyDiscard(job)) return "Done";
   if (job.outcome === "uncertain") return "Outcome uncertain";
   if (job.outcome === "unverified") return "Unverified";
-  if (job.kind === "destroy" && job.status === "succeeded" && job.outcome === "confirmed") return "Deleted";
+  if (confirmedDeletion(job)) return job.status === "failed" ? "Deleted (command failed)" : "Deleted";
   if (job.cancelRequested && job.status === "running") return "Stopping";
   if (job.execution === "accepted") return "Accepted";
   if (job.execution === "dispatching") return "Starting";
@@ -40,6 +45,7 @@ export const toneClasses: Readonly<Record<StatusTone, string>> = {
 
 /** What a status means. The bar, history and detail all colour it from here. */
 export function statusTone(job: JobView): StatusTone {
+  if (confirmedDeletion(job)) return "accept";
   if (job.status === "failed") return "refuse";
   if (job.status === "interrupted" || job.observationProblem || unresolved(job)) return "caution";
   return job.status === "succeeded" || isRunningProcess(job) ? "accept" : "quiet";
@@ -47,7 +53,7 @@ export function statusTone(job: JobView): StatusTone {
 
 /** Finished in a state someone must look at. A process stopped with Studio simply resumes on request. */
 export function needsAttention(job: JobView): boolean {
-  if (job.status === "running") return false;
+  if (job.status === "running" || confirmedDeletion(job)) return false;
   return job.status === "failed" || job.status === "interrupted" && !isProcess(job) || unresolved(job);
 }
 
@@ -72,6 +78,7 @@ export function recoveredLocalFailure(job: JobView, jobs: readonly JobView[]): b
 
 /** The job's result in the fewest honest words. */
 export function jobOutcome(job: JobView, summary: string | undefined): string {
+  if (confirmedDeletion(job)) return summary || statusLabel(job);
   if (job.status === "failed") {
     const step = job.steps?.find(entry => entry.status === "failed");
     return step ? `Failed at ${step.label}` : "Failed";

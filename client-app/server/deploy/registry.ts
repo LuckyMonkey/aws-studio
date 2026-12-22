@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AwsProfileInfo, DeployMode, DockerView, DriftView, JobView, OperationKind, OperationRequest, TargetView } from "../../shared/deploy";
+import type { AccountContext, AwsProfileInfo, DeployMode, DockerView, DriftView, JobView, OperationKind, OperationRequest, TargetView } from "../../shared/deploy";
 import type { JobManager, JobSpec, JobStep } from "./jobs";
 import { LOCAL_START_STEPS, LOCAL_STOP_STEPS, type LocalProcessKind } from "../../shared/operations";
 import { LocalRuntimeConflict, type LocalEnvironment } from "./local";
@@ -119,6 +119,36 @@ export function assertPrivateDeployTarget(
   }
 }
 
+/** A mode's profile supplies only the fields the repository leaves open.
+ * Request parameters and saved plans can constrain a destination, never supply it. */
+export function verifyProfileDestination(declared: RepositoryTarget, selectedProfile: string, identity: AccountContext) {
+  const { profile, account, region } = identity;
+  if (profile !== selectedProfile || !account || !/^\d{12}$/.test(account) || !region || !REGION.test(region)) {
+    throw new OperationError(409, "Verify the selected AWS profile's account and region, then refresh deployment status.");
+  }
+  if ((declared.account && declared.account !== account) || (declared.region && declared.region !== region)) {
+    throw new OperationError(409, "The selected AWS profile does not match this stage's declared account and region.");
+  }
+  return { ...declared, account, region };
+}
+
+export function assertRepositoryStage(declared: RepositoryTarget): void {
+  if (!declared.appId || !declared.stage || declared.origin === "named"
+    || (declared.origin === "implicit" && (declared.mode !== "dev" || declared.stage !== "dev"))
+    || (declared.mode === "prod" && !declared.account)) {
+    throw new OperationError(409, "Choose a project stage for the selected mode. Production requires a declared AWS account.");
+  }
+}
+
+async function resolveDeployTarget(context: OperationContext, declared: RepositoryTarget, selectedProfile: string | undefined): Promise<RepositoryTarget> {
+  assertRepositoryStage(declared);
+  if (declared.account && declared.region) return declared;
+  if (!selectedProfile) throw new OperationError(400, "Choose an AWS profile.");
+  const identity = await context.observer.identity(selectedProfile, true, declared.region);
+  if (!identity.ok) throw new OperationError(409, identity.problem.message);
+  return verifyProfileDestination(declared, selectedProfile, identity.value.context);
+}
+
 const cdkContext = (name: string, deployMode: DeployMode) => ["-c", `deployment=${name}`, "-c", `prodDeployment=${deployMode === "prod"}`];
 const awsArguments = (profileName: string, regionName: string | undefined) => ["--profile", profileName, ...(regionName ? ["--region", regionName] : [])];
 
@@ -168,15 +198,17 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
   },
   async "deploy-plan"(context, params) {
     const name = deploymentName(params);
-    const declared = target(context, name);
-    const regionName = region(params) ?? declared.region;
+    let declared = target(context, name);
     const review = text(params, "review") ?? (declared.mode === "prod" ? "change-set" : "template");
     if (review !== undefined && review !== "template" && review !== "change-set") throw new OperationError(400, "A review is template or change-set.");
     const createSecrets = flag(params, "createSecrets");
     const autoApply = flag(params, "autoApply");
+    const writes = autoApply || createSecrets || review === "change-set";
+    if (writes) declared = await resolveDeployTarget(context, declared, text(params, "profile"));
+    const regionName = region(params) ?? declared.region;
     if (autoApply && declared.mode !== "dev") throw new OperationError(400, "Production is applied only after its review.");
-    if (autoApply || createSecrets || review === "change-set") {
-      assertPrivateDeployTarget(declared, { account: declared.account, region: regionName, mode: declared.mode });
+    if (writes) {
+      assertPrivateDeployTarget(declared, { account: text(params, "account") ?? declared.account, region: regionName, mode: declared.mode });
       if (autoApply) throw new OperationError(409, "Apply the separately saved and reviewed deployment plan.");
     }
     const credentials = await profile(context, params);
@@ -189,7 +221,7 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
       {
         label: review === "change-set" ? "Synthesize and prepare change sets in AWS" : "Synthesize and compare AWS templates (read-only)",
         run: async step => {
-          if (declared.mode === "dev" && (autoApply || createSecrets || review === "change-set")) await assertDevelopmentRuntimeStopped(context, step.job);
+          if (declared.mode === "dev" && writes) await assertDevelopmentRuntimeStopped(context, step.job);
           synthesisFingerprint = context.plans.captureSynthesis(declared.mode, credentials.name, declared.inputs);
         },
         command: () => context.tools.cli("deploy", [
@@ -228,8 +260,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
       });
     }
     return {
-      kind: "deploy-plan", title: `${autoApply ? "Deploy" : review === "template" ? "Synthesize" : "Plan"} ${name}`, params: { deployment: name, profile: credentials.name, ...(review ? { review } : {}), ...(createSecrets ? { createSecrets } : {}), ...(autoApply ? { autoApply } : {}) },
-      deployment: name, planId: key, locks: [`deployment:${name}`, ...(autoApply ? ["exports"] : []), ...(declared.mode === "dev" && (autoApply || createSecrets || review === "change-set") ? ["local"] : [])], steps,
+      kind: "deploy-plan", title: `${autoApply ? "Deploy" : review === "template" ? "Synthesize" : "Plan"} ${name}`, params: { deployment: name, profile: credentials.name, ...(writes ? { account: declared.account, region: regionName } : {}), ...(review ? { review } : {}), ...(createSecrets ? { createSecrets } : {}), ...(autoApply ? { autoApply } : {}) },
+      deployment: name, planId: key, locks: [`deployment:${name}`, ...(autoApply ? ["exports"] : []), ...(declared.mode === "dev" && writes ? ["local"] : [])], steps,
       cancelNote: "Stopped planning. Change sets it had already prepared stay listed as an unfinished plan: discard it to remove them.",
       onSettled: (job) => {
         stopFollowing?.();
@@ -246,10 +278,10 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     if (!plan) throw new OperationError(404, "That plan no longer exists. Plan again.");
     const name = plan.identity.deployment;
     const requestedProfile = text(params, "profile");
-    assertPrivateDeployTarget(target(context, name), plan.identity);
     if (!requestedProfile || plan.profile !== requestedProfile || !plan.synthesis?.current) {
       throw new OperationError(409, "Review the current project sources with the selected profile before applying.");
     }
+    assertPrivateDeployTarget(await resolveDeployTarget(context, target(context, name), requestedProfile), plan.identity);
     if (plan.identity.mode === "prod" && (plan.review !== "change-set" || plan.stacks.some(stack =>
       stack.changes.some(change => change.action === "remove" || change.action === "modify" && change.replacement !== "False")))) {
       throw new OperationError(409, "Production requires a reviewed change set without removals or replacements.");
@@ -296,8 +328,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     if (!plan) throw new OperationError(404, "That plan no longer exists.");
     const selectedProfile = text(params, "profile") ?? plan.profile;
     const name = plan.identity.deployment;
-    assertPrivateDeployTarget(target(context, name), plan.identity);
     if (!selectedProfile || selectedProfile !== plan.profile) throw new OperationError(409, "Choose the profile used to review this deployment plan.");
+    assertPrivateDeployTarget(await resolveDeployTarget(context, target(context, name), selectedProfile), plan.identity);
     const credentials = await profile(context, { ...params, profile: selectedProfile });
     // A template review prepares no AWS change sets. Keep unknown/interrupted
     // preparation conservative, including older accepted operation records.
@@ -325,9 +357,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     const review = text(params, "review");
     if (!review) throw new OperationError(428, "Review the exact deployed stack set before deleting it.");
     const reviewed = context.teardowns.read(review);
-    if (!requestedProfile || !regionName || !declared.account || !declared.appId || !declared.stage
-      || declared.region !== regionName || declared.mode !== deployMode
-      || reviewed.account !== declared.account || reviewed.region !== regionName
+    if (!requestedProfile || !regionName || !declared.appId || !declared.stage || declared.origin === "named"
+      || declared.mode !== deployMode || reviewed.region !== regionName
       || reviewed.scope?.root !== context.root || reviewed.scope?.profile !== requestedProfile
       || reviewed.scope?.appId !== declared.appId || reviewed.scope?.stage !== declared.stage) {
       throw new OperationError(409, "Teardown requires a current review for this project's exact profile, account, region, and target.");
@@ -336,6 +367,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     if (reviewed.blockers?.length) throw new OperationError(409, reviewed.blockers.join("; "));
     const retainFailed = flag(params, "retainFailed");
     if (retainFailed !== Boolean(reviewed.policy?.retainFailed)) throw new OperationError(409, "Retained-resource policy changed. Review deletion again.");
+    const destination = await resolveDeployTarget(context, declared, requestedProfile);
+    assertPrivateDeployTarget(destination, reviewed);
     const credentials = await profile(context, params);
     let stopFollowing: (() => void) | undefined;
     return {

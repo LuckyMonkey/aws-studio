@@ -10,6 +10,13 @@ identity administration and frontend publication. Each has its own destination a
 
 ## Before deployment
 
+In Studio, choose **Production** and a profile for the declared account. When the
+stage omits its region, Studio uses the profile's region. On **Deploy**, choose
+**Synthesize**, open **Review plan**, then choose **Prepare change sets** for a
+ready template. This prepares a new review in AWS. Review the change sets before
+confirming deployment. **Destroy…** uses the same stage, account and region and
+requires its own review and typed deployment name.
+
 Install dependencies with npm ci and verify the account with aws sts get-caller-identity.
 A production deployment is a stage declared in `cdk-app/cdk.json`, with the account it is
 pinned to and its own inputs file. It deploys as `<app>-<stage>`, the app being named by

@@ -2,9 +2,9 @@ import type { ChainNodeId, GraphQLChain, LinkId } from "aws-studio/contract-chai
 import { codingTaskActive, type CodingTask } from "../shared/agent-runtime";
 import { CONTRACT_STAGES, contractStageForLink, type ContractStage } from "../shared/contract-propagation";
 import { codingContractProofProblem } from "./coding-presentation";
-import { chainStatus, stageSettled, stageStatus, type ChainAvailability, type ChainStatus } from "./graphql-chain";
+import { chainStatus, hasModelChanges, stageSettled, stageStatus, type ChainAvailability, type ChainStatus } from "./graphql-chain";
 
-export type ChainAction = "check" | "baseline" | "codegen" | "review" | "propagate" | "draft" | "task";
+export type ChainAction = "update" | "check" | "baseline" | "codegen" | "review" | "propagate" | "draft" | "task";
 
 /** Where the chain stands and what the developer does about it: the header's one sentence and one filled button. */
 export interface ChainNextStep {
@@ -32,7 +32,7 @@ export interface ChainNextStepInput {
   readonly propagate: boolean;
   readonly task?: CodingTask;
   readonly taskHistoryUnavailable?: boolean;
-  readonly work?: "renew" | "regenerate";
+  readonly work?: "renew" | "regenerate" | "update";
 }
 
 const linkIds: readonly LinkId[] = ["prisma-pothos", "pothos-generated", "generated-client"];
@@ -77,6 +77,7 @@ function uncheckedStep(statuses: readonly ChainStatus[], codegen: ChainNextStepI
   if (open < 0) return { action: "check", message: statuses.every(status => status.label !== "Hashes match")
     ? "Approved, and nothing has changed since. Check again to verify it here."
     : "Recorded hashes match your files. Check again to verify the contract and find any open reviews." };
+  if (open === 0 && label === "Upstream changed") return { action: "update", message: "The database contract changed. Regenerate and check through React Query." };
   if (label === "Regeneration needed" && codegen === "regenerate") return regenerate;
   if (label === "Not recorded") return { message: "This contract is not fully recorded yet. Check again to see what to review.", action: "check" };
   const [from, to] = layers[linkIds[open]!];
@@ -95,9 +96,14 @@ function checkedStep(chain: GraphQLChain, { baseline, codegen, review, propagate
   if (link.id === "pothos-generated" && link.checks.documents.status === "failed" && link.checks.documents.diagnostics.some(item => item.code === "INVALID_DOCUMENT"))
     return { message: "A client operation is invalid, so GraphQL can’t be generated. Fix it, or propagate with an agent.", action };
   if (link.id === "pothos-generated" && link.state.status === "out-of-date" && codegen === "regenerate") return regenerate;
+  const database = chain.verification.database;
+  if (stage === "api" && database.status !== "passed" && database.diagnostics.some(item =>
+    ["GENERATED_DATABASE_STALE", "GENERATED_DATABASE_TYPES_STALE", "GENERATED_ACCESS_GRAPH_STALE", "GENERATED_ROLE_POLICIES_STALE", "GENERATED_CLIENT_ACCESS_STALE", "GENERATED_CONTRACT_UNAVAILABLE"].includes(item.code)
+    || item.code === "VALIDATION_UNAVAILABLE" && /^(?:Generated access settings are missing\.|The generated Access Graph artifact is missing\.)/.test(item.message)))
+    return { action: "update", message: "Database outputs need regeneration. Update the contract to rebuild them and check downstream consumers." };
   if (link.confidence.status === "failed") return { message: `Checks failed for ${stageSubjects[stage]}. Fix the problem, or propagate the change with an agent.`, action };
   if (link.confidence.status === "unavailable") return { message: `Checks could not run for ${stageSubjects[stage]}. Resolve the cause, then check again.`, action: "check" };
-  if (link.id === "prisma-pothos" && link.state.status === "changed") return { action, message: `${chainStatus(link).label} since the last review. ${link.actions.some(item => item.kind === "acknowledge" && item.scope.kind === "model")
+  if (link.id === "prisma-pothos" && hasModelChanges(link)) return { action, message: `${chainStatus(link).label} since the last review. ${link.actions.some(item => item.kind === "acknowledge" && item.scope.kind === "model")
     ? "Mark the change reviewed if the API stays the same, or propagate it with an agent." : "Update the API, or propagate the change with an agent."}` };
   return { message: `${stage === "api" ? "The API needs" : stage === "codegen" ? "Generated GraphQL needs" : "Client operations need"} work before the chain can be approved. Update it yourself, or use an agent.`, action };
 }
@@ -108,20 +114,23 @@ function checkedStep(chain: GraphQLChain, { baseline, codegen, review, propagate
  */
 export function chainNextStep(input: ChainNextStepInput): ChainNextStep {
   const { chain, availability, checking, codegen, task, taskHistoryUnavailable, work } = input;
+  if (work === "update") return { action: "update", message: "Updating Prisma, Access Graph and GraphQL, then running offline tests and checking React Query consumers…" };
   if (work) return { message: work === "renew" ? "Renewing the Codegen proof…" : "Regenerating GraphQL from the saved schema and operations…", action: "codegen" };
   if (availability === "loading") return { message: "Reading saved contract hashes…", action: "check" };
   if (checking) return { message: chain?.inspection?.status === "checking" && chain.inspection.message || "Checking the contract chain in the background…", action: "check" };
   if (!chain || availability === "failed") return { message: "The saved contract could not be read. Check again to retry.", action: "check" };
-  if (chain.inspection?.status === "failed") return { message: "Check failed. See the contract details below.", action: "check" };
-  const stale = chain.inspection?.status === "stale";
-  const approved = !stale && linkIds.every(id => chain.links.find(link => link.id === id)?.confidence.status === "verified");
-  const run = !taskHistoryUnavailable && task?.contract && (!approved || codingTaskActive(task) || task.status === "recovery_required") ? task : undefined;
-  // Before a check the chain has no source revision to compare, so an older run cannot be told apart yet.
-  const superseded = !stale && !!run && run.contract!.context.sourceRevision !== chain.revision;
+  const stale = chain.inspection?.status === "stale", failed = chain.inspection?.status === "failed";
+  const approved = !stale && !failed && linkIds.every(id => chain.links.find(link => link.id === id)?.confidence.status === "verified");
+  const run = task?.contract && (!approved || codingTaskActive(task) || task.status === "recovery_required" || task.contract.approval?.status === "checking") ? task : undefined;
+  // Before a successful check the chain has no source revision to compare.
+  const superseded = !stale && !failed && !!run && run.contract!.context.sourceRevision !== chain.revision;
   const running = run && currentRun(run, superseded);
-  if (running) return running;
+  if (running) return taskHistoryUnavailable ? { message: "Task history is unavailable.", exclusive: true } : running;
+  if (chain.inspection?.status === "failed" && chain.inspection.diagnostics?.some(item => item.code === "GENERATED_CONTRACT_UNAVAILABLE"))
+    return { action: "update", message: "Database outputs are unavailable. Rebuild the contract and check the client." };
+  if (chain.inspection?.status === "failed") return { message: "Check failed. See the contract details below.", action: "check" };
   const step = stale ? uncheckedStep(linkIds.map(id => stageStatus(chain, id, { availability: "available", checking: false, retained: true })), codegen)
     : chain.record === "invalid" ? { message: "The saved review record is invalid. Resolve graphql-chain.review.json, then check again.", action: "check" as const }
-    : !input.baseline && run && stoppedRun(run, superseded) || checkedStep(chain, input);
-  return taskHistoryUnavailable ? { message: "Task history is unavailable.", ...(step.action === "propagate" ? {} : { action: step.action }) } : step;
+    : !taskHistoryUnavailable && !input.baseline && run && stoppedRun(run, superseded) || checkedStep(chain, input);
+  return taskHistoryUnavailable ? { message: step.action === "update" ? step.message + " Task history is unavailable." : "Task history is unavailable.", ...(step.action === "propagate" ? {} : { action: step.action }) } : step;
 }

@@ -82,6 +82,22 @@ function prepare(id: string, prompt: string, repository = response.snapshot.repo
   ui.act(() => prepareCodingTask(repository, { id, prompt }));
 }
 
+test("guided propagation shows the reviewed and current access rules, including protection on a new field", async () => {
+  await renderTray();
+  const contract = { ...contractTaskFixture().contract!.context, affected: [
+    { surface: "prisma", subject: "Project", path: "Project.title (access)", change: "changed", before: "read-only", after: "server-only" },
+    { surface: "prisma", subject: "Project", path: "Project.notes", change: "added", before: null, after: JSON.stringify({ type: "String", nullability: "optional", default: null, access: "read-only" }) },
+  ] } as const;
+  ui.act(() => prepareCodingTask(response.snapshot.repositoryRoot, { id: "access", prompt: "Inspect these changes.", contract }));
+  const changes = await ui.screen.findByRole("list", { name: "Saved contract changes" });
+  assert.equal(changes.tabIndex, 0);
+  assert.ok(ui.within(changes).getByText("Reviewed · read-only"));
+  assert.ok(ui.within(changes).getByText("Current · server-only"));
+  assert.ok(ui.within(changes).getByText("Current · String? · read-only"));
+  assert.equal(ui.screen.getByRole("button", { name: "Start propagation" }).hasAttribute("disabled"), true);
+  assert.equal(posts.length, 0);
+});
+
 test("a GraphQL handoff opens the ordinary composer with no checks or submission before Start", async () => {
   startSucceeds = true;
   const tray = await renderTray();

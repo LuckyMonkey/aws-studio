@@ -15,7 +15,7 @@ import { runArchitecturePreview } from "./architecture-preview-runner";
 import { readAgentRuntimeRelease, type AgentRuntimeRelease } from "./runtime-release-manifest";
 import type { ReviewedStructuredSource } from "./structured-proposal";
 import { StudioRuntimeActivation, type StudioRuntimeRegistration, type StudioRuntimeTarget } from "./activation";
-import { assertContractOrigin, contractInputDigest, refreshContractContext, validateContractCandidate } from "./contract-validation";
+import { assertContractOrigin, contractInputDigest, prepareContractDatabase, refreshContractContext, validateContractCandidate } from "./contract-validation";
 import { finalizeContractStages } from "./contract-finalization";
 import { projectRuntime } from "../project-runtime";
 
@@ -52,9 +52,10 @@ export function nativeAgentOptions(release?: AgentRuntimeRelease, restartStudio?
     restartStudio,
     runProvider,
     validateContract: options => { requireContractRelease(); return validateContractCandidate({ ...options, evaluationCache }, release?.contractToolchain); },
-    contractOrigin: (root, context, signal, onProgress) => { requireContractRelease(); return assertContractOrigin(root, context, release?.contractToolchain, { onProgress }, signal); },
+    prepareContractDatabase: options => { requireContractRelease(); return prepareContractDatabase(options, release?.contractToolchain); },
+    contractOrigin: (root, context, signal, onProgress, generateDatabase) => { requireContractRelease(); return assertContractOrigin(root, context, release?.contractToolchain, { onProgress, generateDatabase }, signal); },
     contractIdentity: (workspace, stage, signal) => { requireContractRelease(); return contractInputDigest(workspace, stage, release?.contractToolchain, signal); },
-    contractRefreshContext: (root, stage, decisions, previous, signal) => { requireContractRelease(); return refreshContractContext(root, stage, decisions, release?.contractToolchain, previous, {}, signal); },
+    contractRefreshContext: (root, stage, decisions, previous, signal, generateDatabase) => { requireContractRelease(); return refreshContractContext(root, stage, decisions, release?.contractToolchain, previous, { generateDatabase }, signal); },
     finalizeContract: (workspace, proposal, stages, decisions) => { requireContractRelease(); return finalizeContractStages(workspace, proposal, stages, decisions, release?.contractToolchain); },
     preview: (workspace, proposal, signal, onExecution) => runArchitecturePreview({ workspace, proposal, signal, onExecution, projectorAsset: release?.projector }),
     validate: async options => {

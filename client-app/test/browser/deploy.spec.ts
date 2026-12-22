@@ -39,11 +39,15 @@ for (const width of [1440, 390]) test(`Saved settings for an absent development 
   await expect(page.getByRole("button", { name: "Local runtime details", exact: true })).toHaveCount(0);
   await assertAccessible(page);
   active = true;
+  const runtimeRead = page.waitForResponse(response => new URL(response.url()).pathname === "/api/deploy/local" && response.ok());
   await studio.emit("deploy-changed", { profile: "dev-connection", deployment: "browser-dev" });
-  await expect(control).toBeChecked();
+  expect(await (await runtimeRead).json()).toMatchObject({ lifecycle: "running", startedBy: "studio" });
+  // Confirmed absence hides the Map switch. Deploy still offers Stop for the active checkout.
+  await expect(control).toHaveCount(0);
   await page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "Deploy", exact: true }).click();
   await expect(main.getByText("Local runtime is active, but browser-dev is not deployed here", { exact: true })).toBeVisible();
   await expect(main).toContainText("Starting it again requires a fully completed development deployment");
+  await expect(main.getByRole("button", { name: "Stop development", exact: true })).toBeEnabled();
   await assertAccessible(page);
   expect(studio.requests.filter(request => request.method === "POST")).toEqual([]);
 });

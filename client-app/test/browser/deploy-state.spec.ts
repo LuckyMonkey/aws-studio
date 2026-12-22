@@ -129,6 +129,37 @@ for (const width of [1440, 390])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
+test("a new account under the same development profile closes the old deletion review", async ({ page, studio }) => {
+  let account = ACCOUNT;
+  studio.reply("GET", "/api/deploy/status", (route, url) => route.fulfill({ json: { ok: true,
+    value: observed(url, url.searchParams.get("deployment") === "browser-dev" ? deployment("dev", account) : undefined, account) } }));
+  studio.reply("GET", "/api/deploy/teardown", route => {
+    const review: TeardownPlanView = { key: `review-${account}`, deployment: "browser-dev", mode: "dev", account,
+      region: "us-east-1", expiresAt: "2099-01-01T00:00:00Z", stacks: [], leftInPlace: [], remains: [], secrets: [], record: true };
+    return route.fulfill({ json: { ok: true, value: review } });
+  });
+  await studio.goto("/deploy");
+  const card = page.getByRole("group", { name: "Deployed deployment" });
+  const dialog = page.getByRole("dialog", { name: /^Delete browser-dev\b/ });
+  const input = dialog.getByRole("textbox", { name: "Type browser-dev to delete it" });
+  const confirm = dialog.getByRole("button", { name: "Delete browser-dev", exact: true });
+  await card.locator("summary").click();
+  await card.getByRole("button", { name: "Destroy…" }).click();
+  await input.fill("browser-dev");
+  await expect(confirm).toBeEnabled();
+  account = "999999999999";
+  await studio.emit("deploy-stacks", { deployment: "browser-dev", profile: "browser" });
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('[data-slot="deployment-context"]')).toContainText(account);
+  await card.locator("summary").click();
+  await card.getByRole("button", { name: "Destroy…" }).click();
+  await expect(dialog).toContainText(account);
+  await expect(input).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(studio.requests.filter(request => request.method !== "GET")).toEqual([]);
+});
+
 test("synthesis and same-destination source refresh preserve deployed evidence", async ({ page, studio }) => {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -206,7 +237,7 @@ test("mode dots follow their own deployed destination and clear on connection ch
   await expect(production).toHaveAccessibleDescription(/AWS changes are in progress/);
   const warningColor = await prodDot.evaluate(element => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--local)";
+    probe.style.color = "var(--local-signal)";
     element.append(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();

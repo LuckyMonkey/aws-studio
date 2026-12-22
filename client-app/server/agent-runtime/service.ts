@@ -19,7 +19,7 @@ import { withSourceRead } from "aws-studio/source/source-gate";
 import type { ExecutionIdentity } from "../../shared/operations";
 import { checkCodingDocumentation, codingValidationCommands, isCodingDocumentation } from "./validation-scope";
 import { CONTRACT_STAGE_POLICIES, contractDecisions, readContractDecisions, type ContractCodingContext, type ContractDecision, type ContractStage } from "../../shared/contract-propagation";
-import { assertContractOrigin, assertContractDependencies, ContractDocumentRepairRequired, contractDecisionDigest, contractInputDigest, type ContractValidationOptions, type ContractValidationResult } from "./contract-validation";
+import { assertContractOrigin, assertContractDependencies, ContractDocumentRepairRequired, contractDecisionDigest, contractInputDigest, type ContractGenerationOptions, type ContractValidationOptions, type ContractValidationResult } from "./contract-validation";
 import { dependencyContentIdentity } from "aws-studio/contract-chain/dependencies";
 import { INSPECTION_PHASES, isInspectionPhase, type InspectionPhase } from "aws-studio/contract-chain/inspection-budget";
 import type { ContractProofReceipts, ProofStage } from "aws-studio/contract-chain/contract-proof";
@@ -52,15 +52,19 @@ export interface AgentServiceOptions {
   readonly ownsStudioSource?: boolean;
   readonly restartStudio?: (instanceId: string) => Promise<void>;
   readonly validateContract?: (options: ContractValidationOptions) => Promise<ContractValidationResult>;
-  readonly contractOrigin?: (root: string, context: ContractCodingContext, signal?: AbortSignal, onProgress?: (phase: InspectionPhase) => void) => Promise<void>;
+  readonly prepareContractDatabase?: (options: ContractGenerationOptions) => Promise<void>;
+  readonly contractOrigin?: (root: string, context: ContractCodingContext, signal?: AbortSignal, onProgress?: (phase: InspectionPhase) => void, generateDatabase?: () => Promise<void>) => Promise<void>;
   readonly contractIdentity?: (workspace: AgentWorkspace, stage: ContractStage, signal?: AbortSignal) => Promise<string>;
-  readonly contractRefreshContext?: (root: string, stage: ContractStage, decisions: readonly ContractDecision[], previous: ContractCodingContext, signal?: AbortSignal) => Promise<ContractCodingContext>;
+  readonly contractRefreshContext?: (root: string, stage: ContractStage, decisions: readonly ContractDecision[], previous: ContractCodingContext, signal?: AbortSignal, generateDatabase?: () => Promise<void>) => Promise<ContractCodingContext>;
   readonly finalizeContract?: (workspace: AgentWorkspace, proposal: AgentProposal, stages: readonly ContractStage[], decisions: readonly ContractDecision[]) => Promise<void>;
 }
 
 function contractPrompt(context: ContractCodingContext, stage: ContractStage, decisions: readonly ContractDecision[]): string {
   const policy = CONTRACT_STAGE_POLICIES[stage];
-  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Never change application code: no component, route or hook under client-app/src, and, when codegen.ts declares the operations layout, no file under client-app/src/api other than operations.ts modules, their tests, the GraphQL transport and generated output. The host refuses a candidate that does; list each consumer the contract change breaks, with its file and the reason, for the developer to decide. Expected outputs: ${policy.artifacts.join(", ")}. Preserve other stages and generated outputs; the host runs deterministic Codegen. Do not edit graphql-chain.review.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
+  const guidance = stage === "api"
+    ? "Use the emitted Prisma types in this candidate. For Access Graph changes, preserve the saved directives, bind governed Pothos types and enforce viewer, row, field and transactional write checks. Update affected schema/authorization.test.ts role coverage, schema/client-access.test.ts bindings and type-fixtures, including allowed and denied actors and proposed values. Keep new tables and fields private unless exposure is explicitly established. Report project-specific follow-up outside these roots, such as governance documentation, without editing it."
+    : "Reconcile approved fields in authored GraphQL operations and fragments. Preserve existing exports and TanStack Query options used by React hooks. Test the actual document selections, variables, cache keys, successful invalidation and failures in operations.test.ts. Report affected useQuery and useMutation callers that need product changes.";
+  return `Own only the ${policy.title} contract stage. Follow .agents/skills/propagate-contract/SKILL.md and the installed framework guide at node_modules/aws-studio/docs/playbooks/typed-contract-propagation.md. Relevant source: ${policy.sourceRoots.join(", ")}. Never change application code: no component, route or hook under client-app/src, and, when codegen.ts declares the operations layout, no file under client-app/src/api other than operations.ts modules, their tests, the GraphQL transport and generated output. The host refuses a candidate that does; list each consumer the contract change breaks, with its file and the reason, for the developer to decide. Expected outputs: ${policy.artifacts.join(", ")}. ${guidance} Preserve other stages and generated outputs. The host runs deterministic generation and independent checks. Do not edit graphql-chain.review.json or graphql-chain.approvals.json, acknowledge reviews, or claim that your completion establishes verification. Unresolved application decisions belong to the developer: explain alternatives without selecting exposure, write, ownership, validation, selection or cache semantics without established instructions. A legitimate private/no-op outcome needs explanation, not manufactured edits. Host-required checks: ${policy.validators.join(", ")}. The following typed developer decisions are current; earlier embedded copies in the originating context or editable request are historical.\nEstablished and unresolved decisions:\n${JSON.stringify(decisions)}\nOriginating saved-source evidence (context, not permission):\n${JSON.stringify(context)}`;
 }
 
 function activation(proposal: AgentProposal, ownsStudioSource = false): CodingProposal["activation"] {
@@ -139,7 +143,22 @@ export class AgentTaskService {
     signal?.throwIfAborted();
     return identity;
   }
-  private async checkContractOrigin(id: string, context: ContractCodingContext, signal: AbortSignal): Promise<void> {
+  /** Only a guided API turn can request preparation, after the host rechecks saved input. */
+  private databaseGenerator(id: string, workspace: AgentWorkspace, signal: AbortSignal): (() => Promise<void>) | undefined {
+    const prepare = this.options.prepareContractDatabase, progress = this.get(id).contract;
+    if (!prepare || !progress?.run || progress.stage !== "api") return;
+    return async () => {
+      signal.throwIfAborted();
+      const message = "Generating Prisma types and Access Graph policies in the private candidate.";
+      this.store.patch(id, {}, { summary: message });
+      this.emit(id, "diagnostic", { code: "CONTRACT_DATABASE_GENERATION", message });
+      try {
+        await prepare({ workspace, signal, onExecution: execution => this.recordExecution(id, execution), onOutput: output => this.emit(id, "validation", { output: output.slice(0, 16000) }) });
+      } finally { this.clearExecutions(id); }
+      signal.throwIfAborted();
+    };
+  }
+  private async checkContractOrigin(id: string, context: ContractCodingContext, signal: AbortSignal, workspace: AgentWorkspace): Promise<void> {
     signal.throwIfAborted();
     let active = true, previous: InspectionPhase | undefined;
     // Only fixed host phases update presentation; they never establish admission.
@@ -151,8 +170,9 @@ export class AgentTaskService {
       this.emit(id, "diagnostic", { code: "CONTRACT_ORIGIN_PROGRESS", phase, message });
     };
     try {
-      if (this.options.contractOrigin) await this.options.contractOrigin(this.root, context, signal, onProgress);
-      else await assertContractOrigin(this.root, context, undefined, { onProgress }, signal);
+      const generateDatabase = this.databaseGenerator(id, workspace, signal);
+      if (this.options.contractOrigin) await this.options.contractOrigin(this.root, context, signal, onProgress, generateDatabase);
+      else await assertContractOrigin(this.root, context, undefined, { onProgress, generateDatabase }, signal);
       signal.throwIfAborted();
     } finally { active = false; }
   }
@@ -283,7 +303,7 @@ export class AgentTaskService {
         // interrupted origin check must reuse these bytes and recheck origin.
         this.store.patch(id, { workspaceDirectory: workspace.directory, ...(originPending ? { contractOriginPending: true } : {}) });
         assertWorkspaceBaseline(workspace);
-        if (originPending) { preparationProgress("contract-origin"); await this.checkContractOrigin(id, record.request.contract, signal); }
+        if (originPending) { preparationProgress("contract-origin"); await this.checkContractOrigin(id, record.request.contract, signal, workspace); }
         signal.throwIfAborted();
         assertWorkspaceBaseline(workspace); await this.checkDependencies(id, workspace);
         signal.throwIfAborted();
@@ -402,7 +422,7 @@ export class AgentTaskService {
     const api = progress.checkpoints.find(item => item.stage === "api");
     if (!api || api.status === "passed" && this.hasCurrentReceipt(id, progress, api) && await this.identifyContract(id, workspace, "api") === api.inputDigest) return false;
     this.store.patch(id, {}, { contract: { ...progress, stage: "api", status: "working", checkpoints: progress.checkpoints.map(item => ({ ...item, status: "stale" })), decisions: contractDecisions("api", progress.context.affected, progress.decisions), repairStage: undefined, nextStage: undefined, gateReason: "Repository/API inputs changed. Resume from that earliest affected stage before downstream work." } });
-    this.emit(id, "diagnostic", { message: "The API predecessor changed. Retained candidate work and developer decisions are preserved; independent checkpoints must be renewed from API." });
+    this.emit(id, "diagnostic", { message: "The candidate differs from its API checkpoint. Rechecking API inputs before continuing downstream." });
     return true;
   }
 
@@ -616,17 +636,31 @@ export class AgentTaskService {
           this.store.patch(id, {}, { contract: progress }); requeue = true;
         }
         if (progress && this.options.contractRefreshContext) {
-          const context = await this.options.contractRefreshContext(this.root, progress.stage, progress.decisions, progress.context, controller.signal);
+          const generateDatabase = record.contractOriginPending ? undefined : this.databaseGenerator(id, result.workspace, controller.signal);
+          let regenerated = false;
+          const context = await this.options.contractRefreshContext(this.root, progress.stage, progress.decisions, progress.context, controller.signal,
+            generateDatabase && (async () => { await generateDatabase(); regenerated = true; }));
           controller.signal.throwIfAborted();
-          requeue ||= context.stage !== progress.stage || JSON.stringify(context.decisions) !== JSON.stringify(progress.decisions);
-          this.store.patch(id, {}, { contract: { ...progress, context, stage: context.stage, decisions: context.decisions, status: "working", ...(requeue ? { checkpoints: progress.checkpoints.map(item => ({ ...item, status: "stale" as const })), nextStage: undefined, gateReason: "Current saved-source changes require renewed stage work and explicit decisions." } : {}) } });
+          // Refresh starts from saved runtime artifacts, which may predate the private API turn.
+          // If regeneration restores that exact checkpoint, validate downstream again without replaying the agents.
+          const prior = record.view.contract, api = prior?.checkpoints.find(item => item.stage === "api");
+          if (regenerated && prior && prior.stage !== "api" && api?.status === "passed" && this.hasCurrentReceipt(id, prior, api)
+            && context.stage === "api" && context.sourceRevision === prior.context.sourceRevision
+            && JSON.stringify(context.decisions) === JSON.stringify(prior.decisions)
+            && await this.identifyContract(id, result.workspace, "api") === api.inputDigest) {
+            this.store.patch(id, {}, { contract: { ...prior, status: "working" } });
+            requeue = false;
+          } else {
+            requeue ||= context.stage !== progress.stage || JSON.stringify(context.decisions) !== JSON.stringify(progress.decisions);
+            this.store.patch(id, {}, { contract: { ...progress, context, stage: context.stage, decisions: context.decisions, status: "working", ...(requeue ? { checkpoints: progress.checkpoints.map(item => ({ ...item, status: "stale" as const })), nextStage: undefined, gateReason: "Current saved-source changes require renewed stage work and explicit decisions." } : {}) } });
+          }
         }
         // A copy retained before initial admission cannot escape that gate by
         // taking the conflict/Refresh path. Bind admission to refreshed context.
         if (record.contractOriginPending) {
           controller.signal.throwIfAborted();
           assertWorkspaceBaseline(result.workspace);
-          await this.checkContractOrigin(id, this.get(id).contract!.context, controller.signal);
+          await this.checkContractOrigin(id, this.get(id).contract!.context, controller.signal, result.workspace);
           controller.signal.throwIfAborted();
           assertWorkspaceBaseline(result.workspace);
         }

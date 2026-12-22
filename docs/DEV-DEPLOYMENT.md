@@ -516,6 +516,11 @@ Deploy's **Client environment** panel describes how
 local resource manifest. **Start development** automatically regenerates all three
 before any Compose startup, so you can start directly from **Ready to run locally**.
 
+In Studio, choose **Development** and its AWS profile. Deploy and **Destroy…** use
+the same account and region shown for that deployment. The default development
+stage needs no account or region added to the app. A stage with its own region
+uses that region, and any declared account must match the selected profile.
+
 Keep editing local code while the runtime runs. You can also synthesize and review
 infrastructure changes then. Before deploying a new dev stack, applying a dev plan,
 refreshing exported settings or destroying development resources, stop local runtime.
@@ -786,6 +791,12 @@ A deliberate database reset requires stopping the project, identifying its exact
 postgres_data volume, and removing that volume. This deletes local application data;
 it is separate from rebuilding dependencies. AWS teardown is documented in
 [Production](PROD-DEPLOYMENT.md#teardown), using the dev mode and account instead.
+
+If the command failed while waiting for the last stack, refresh Deploy with the
+same declaration mode and AWS profile. Once the deployment is absent, Studio
+can [verify every reviewed stack ID](aws-studio-knowledge/deployment/operations.md)
+and release the finished command's locks. This check only reads AWS. Keep the
+operation records and private review files intact.
 
 ### Local images
 

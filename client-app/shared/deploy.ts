@@ -31,7 +31,10 @@ export interface StackView {
   readonly status: string;
   readonly health: StackHealth;
   readonly evidence: "tags" | "output" | "template" | "none";
-  readonly identity?: { readonly deployment: string; readonly mode: DeployMode; readonly contract?: 1 | 2; readonly stack?: string };
+  readonly identity?: {
+    readonly deployment: string; readonly mode: DeployMode; readonly contract?: 1 | 2; readonly stack?: string;
+    readonly appId?: string; readonly stage?: string; readonly account?: string; readonly region?: string;
+  };
 }
 
 export type DeploymentStateView =

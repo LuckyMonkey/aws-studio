@@ -116,6 +116,10 @@ The source checkout can have a newer checker even at the same version.
 npm run studio:pinned -- --project ../aws-studio-projects/my-app
 ```
 
+After saving Prisma or Access Graph edits, open **GraphQL → Update contract**
+to regenerate and check the chain without Codex. See [Data features](docs/DATA-FEATURES.md)
+for new private tables, API and client decisions, approvals and migration planning.
+
 This uses the two prepared repositories above. It reads the framework archive
 from the pinned starter commit, checks its integrity and builds a local distribution
 on first use. Subsequent launches reuse it under `.cache/studio-pinned/` until
