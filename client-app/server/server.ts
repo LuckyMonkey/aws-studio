@@ -325,7 +325,7 @@ async function configureServer(
   const edits = new EditService(repositoryRoot, builder);
   const resources = new ResourceService(repositoryRoot, builder);
   const inputs = new DeploymentInputService(repositoryRoot, builder);
-  const commands = new CommandRunner(repositoryRoot);
+  const commands = new CommandRunner(repositoryRoot, progress => broadcast("contract-update", progress));
   const graphqlChain = new GraphQLChainService(repositoryRoot);
   defer(() => graphqlChain.dispose());
   defer(() => commands.dispose());
@@ -592,7 +592,7 @@ async function configureServer(
 
   api.get("/events", (request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-    response.write(`event: hello\ndata: ${JSON.stringify({ revision: builder.current?.snapshot.revision ?? null, evaluating, sourceWatch })}\n\n`);
+    response.write(`event: hello\ndata: ${JSON.stringify({ revision: builder.current?.snapshot.revision ?? null, evaluating, sourceWatch, contractUpdate: commands.contractUpdate })}\n\n`);
     clients.add(response);
     const heartbeat = setInterval(() => response.write(": keep-alive\n\n"), 25_000);
     request.on("close", () => {
@@ -687,7 +687,9 @@ async function configureServer(
       try {
         if (name === "framework:check") return await deploy.frameworkCheck(request.body?.requestKey);
         if (deploy.hasUnobservedOperations() || deploy.activeJobs().some(job => !isLocalProcessKind(job.kind))) throw Object.assign(new Error("Wait for active operations before regenerating workspace files."), { status: 409 });
-        return await commands.run(name, (request.body as { confirmed?: unknown })?.confirmed === true);
+        const privateModels: unknown = request.body?.privateModels;
+        if (privateModels !== undefined && (name !== "contract:update" || typeof privateModels !== "string" || !/^[a-f0-9]{64}$/.test(privateModels))) throw new EditError(400, "Review the proposed private model list before updating.");
+        return await commands.run(name, request.body?.confirmed === true, privateModels);
       } finally {
         broadcast("command", { name, running: false });
       }

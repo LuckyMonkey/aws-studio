@@ -1,5 +1,5 @@
 import type { ChainDiff, ChainLink, ChainVerification, Diagnostic, GraphQLChain, ReviewScope } from "aws-studio/contract-chain/graphql-chain";
-import { chainLinkNames, chainStatus, localChainStatus, shortFingerprint, standingExplanation, type ChainStatus } from "../../graphql-chain";
+import { chainLinkNames, chainStatus, contractDiffValue, hasModelChanges, localChainStatus, shortFingerprint, standingExplanation, type ChainStatus } from "../../graphql-chain";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/classes";
 import { Notice } from "../../ui/Surface";
@@ -15,16 +15,6 @@ import { GraphQLProofLineage } from "./GraphQLProofLineage";
 const titles = { "prisma-pothos": "Pothos review", "pothos-generated": "Generated GraphQL", "generated-client": "Client operations review" } as const;
 const changeLabels = { added: "Added", removed: "Removed", changed: "Changed" } as const;
 
-function diffValue(diff: ChainDiff, value: string | null): string {
-  if (value === null) return "—";
-  if (diff.surface === "prisma") {
-    try {
-      const field = JSON.parse(value);
-      if (field && typeof field.type === "string" && ["required", "optional"].includes(field.nullability)) return `${field.type}${field.nullability === "optional" ? "?" : ""}${field.default === null ? "" : `\nDefault: ${field.default}`}`;
-    } catch { /* SDL and older literal fixture values are already display text. */ }
-  }
-  return value;
-}
 const verificationStatus: Readonly<Record<ChainVerification[keyof ChainVerification]["status"], ChainStatus>> = {
   passed: { label: "Passed", shape: "passed", tone: "accept" },
   failed: { label: "Failed", shape: "failed", tone: "refuse" },
@@ -57,12 +47,12 @@ export function ChainDiffTable({ diffs }: { readonly diffs: readonly ChainDiff[]
   const prisma = diffs[0]?.surface === "prisma";
   return <div role="region" aria-label={prisma ? "Prisma changes since review" : "SDL changes since review"} tabIndex={0} className={documentTableRegionClasses}>
     <table className={documentDataTableClasses}>
-      <thead><tr>{[prisma ? "Prisma field" : "Type or field", "Change", "Reviewed", prisma ? "Storage type" : "Current"].map(title => <th key={title} scope="col" className={graphqlTableHeadClasses}>{title}</th>)}</tr></thead>
+      <thead><tr>{[prisma ? "Prisma declaration" : "Type or field", "Change", "Reviewed", "Current"].map(title => <th key={title} scope="col" className={graphqlTableHeadClasses}>{title}</th>)}</tr></thead>
       <tbody>{diffs.map((diff, index) => <tr key={`${diff.path}-${index}`}>
         <th scope="row" className={graphqlTableCodeCellClasses}>{diff.path}</th>
         <td className={graphqlTableCellClasses}>{changeLabels[diff.change]}</td>
-        <td className={graphqlTableCodeCellClasses}>{diffValue(diff, diff.before)}</td>
-        <td className={graphqlTableCodeCellClasses}>{diffValue(diff, diff.after)}</td>
+        <td className={graphqlTableCodeCellClasses}>{contractDiffValue(diff, diff.before)}</td>
+        <td className={graphqlTableCodeCellClasses}>{contractDiffValue(diff, diff.after)}</td>
       </tr>)}</tbody>
     </table>
   </div>;
@@ -121,6 +111,12 @@ export function GraphQLChainDetails({ link, standing, hashesMatch = false, basel
   const proofStages: readonly ProofStage[] = link.id === "prisma-pothos" ? ["database", "api"] : link.id === "pothos-generated" ? ["codegen"] : ["client"];
   const models = link.id === "prisma-pothos" && state.status !== "unknown" ? Object.entries(link.models) : [];
   const reviewedModels = models.filter(([, model]) => model.status === "reviewed").length;
+  // The link lists changes to existing models. Newly added models carry their own diffs.
+  const modelChanges = !baseline && hasModelChanges(link);
+  const diffs = modelChanges ? [...new Map([
+    ...(state.status === "changed" || state.status === "no-review" ? state.diffs ?? [] : []),
+    ...models.flatMap(([, model]) => model.status === "no-review" ? model.diffs ?? [] : []),
+  ].map(diff => [diff.path, diff])).values()] : state.status === "changed" ? state.diffs : [];
   const modelList = models.length ? <ul aria-label="Model reviews" className="m-0 grid list-none gap-2 p-0">{models.map(([name, model]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption"><strong className="font-semibold">{name}</strong><ChainStatusLabel status={modelStatus[model.status]} /></li>)}</ul> : null;
   return <DocumentCard aria-labelledby="graphql-chain-detail-heading">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 max-[361px]:flex-col max-[361px]:items-start">
@@ -138,9 +134,9 @@ export function GraphQLChainDetails({ link, standing, hashesMatch = false, basel
     {hashesMatch && !placeholder && standing?.label !== "Hashes match" && standing?.label !== "Saved approval" ? <p className={documentSupportClasses}>Recorded input and output hashes match the current files.</p> : null}
     {state.status === "reviewed" ? <p className={documentProseClasses}>{link.id === "prisma-pothos" ? "Recorded model shapes match the current database contract." : "Recorded client review matches the current schema surface."}</p> : null}
     {state.status === "current" ? <p className={documentProseClasses}>{link.confidence.status === "verified" ? "The generated schema, documents and files match their source." : "Generated files match the current schema and documents; upstream confidence is reported separately."}</p> : null}
-    {state.status === "no-review" && !baseline ? <p className={documentProseClasses}>Record the current source as the reviewed baseline after checking {link.id === "prisma-pothos" ? "Pothos exposure" : "client selections and query options"}.</p> : null}
-    {state.status === "changed" ? <ChainDiffTable diffs={state.diffs} /> : null}
-    {modelList ? state.status === "changed" ? modelList : <details className={documentSupportClasses}>
+    {state.status === "no-review" && !baseline && !modelChanges ? <p className={documentProseClasses}>Record the current source as the reviewed baseline after checking {link.id === "prisma-pothos" ? "Pothos exposure" : "client selections and query options"}.</p> : null}
+    {diffs.length ? <ChainDiffTable diffs={diffs} /> : null}
+    {modelList ? modelChanges ? modelList : <details className={documentSupportClasses}>
       <summary className="cursor-pointer font-medium">Model reviews · {reviewedModels} of {models.length} reviewed</summary>
       <div className="mt-3">{modelList}</div>
     </details> : null}
@@ -167,7 +163,7 @@ export function GraphQLChainDetails({ link, standing, hashesMatch = false, basel
     </div> : null}
     {proof ? <GraphQLProofLineage proof={proof} stages={proofStages} current={retained && link.confidence.status === "verified" || proofCurrent && pending !== "checking"} /> : null}
     {commands.map(action => <CopyCode key={action.command} code={action.command} label="command" />)}
-    {state.status === "changed" && link.id === "prisma-pothos" ? <p className={documentSupportClasses}>A database change needs review; it does not grant permission to expose a field.</p> : null}
+    {modelChanges ? <p className={documentSupportClasses}>Review which fields the API can expose and who can read or change them.</p> : null}
     {onAcknowledge && reviews.length ? <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">{reviews.map(action => <Button key={action.scope.kind === "model" ? action.scope.model : action.scope.kind} type="button" disabled={pending !== "idle"} aria-busy={pending === "reviewing"} onClick={() => onAcknowledge(action.scope)}>{acknowledgeLabel(action.scope)}</Button>)}</div>
       {pending === "reviewing" ? <p role="status" className={documentSupportClasses}>Preparing review…</p> : null}

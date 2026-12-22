@@ -204,6 +204,88 @@ test("synthesis freshness follows the host's explicit inputs override", () => {
   } finally { rmSync(f.state, { recursive: true, force: true }); }
 });
 
+test("implicit dev apply verifies the selected profile against the reviewed destination", async () => {
+  const f = synthesisStore();
+  try {
+    const before = f.before(); f.save(); f.plans.recordSynthesis(f.key, before);
+    const target = { name: "my-aws-app-dev", mode: "dev", appId: "fixture-app-id", stage: "dev", origin: "implicit" };
+    const destination = { profile: "dev", account: "222233334444", region: "us-east-1" };
+    let identity: typeof destination | undefined = destination;
+    let reads = 0;
+    const context = {
+      root: f.checkout, plans: f.plans, env: f.env, targets: () => [target], profiles: async () => [{ name: "dev" }],
+      jobs: { holder: () => undefined }, probeDocker: async () => ({ engine: "stopped" }), local: { assertStopped: async () => {} },
+      observer: { identity: async (profile: string, force: boolean) => {
+        reads++;
+        assert.equal(profile, "dev"); assert.equal(force, true);
+        if (!identity) return { ok: false, problem: { kind: "expired", message: "Session expired" } };
+        return { ok: true, value: { context: identity } };
+      } },
+    } as unknown as OperationContext;
+    const request = { kind: "deploy-apply" as const, params: { plan: f.key, profile: "dev", currentSource: true } };
+    await assert.rejects(buildOperation(context, { ...request, params: { ...request.params, profile: "other" } }), { status: 409 });
+    assert.equal(reads, 0);
+    assert.equal((await buildOperation(context, request)).deployment, target.name);
+    assert.equal(reads, 1);
+    for (const mismatch of [{ region: "us-west-2" }, { account: "111122223333" }, { profile: "other" }, { region: "" }]) {
+      identity = { ...destination, ...mismatch };
+      await assert.rejects(buildOperation(context, request), { status: 409 });
+    }
+    identity = undefined;
+    await assert.rejects(buildOperation(context, request), { status: 409, message: /Session expired/ });
+    identity = destination;
+    const discard = { kind: "deploy-discard" as const, params: { plan: f.key, profile: "dev" } };
+    assert.equal((await buildOperation(context, discard)).params.discardCloud, false);
+    const plan = { kind: "deploy-plan" as const, params: { deployment: target.name, profile: "dev", createSecrets: true } };
+    assert.equal((await buildOperation(context, plan)).deployment, target.name);
+    await assert.rejects(buildOperation(context, { ...plan, params: { ...plan.params, region: "us-west-2" } }), { status: 409 });
+  } finally { rmSync(f.state, { recursive: true, force: true }); }
+});
+
+test("declared development stages resolve missing pins consistently for preparation, apply, discard and destroy", async () => {
+  const f = synthesisStore();
+  try {
+    const before = f.before(); f.save(); f.plans.recordSynthesis(f.key, before);
+    const target = { name: "my-aws-app-dev", mode: "dev", appId: "fixture-app-id", stage: "qa", origin: "declared" } as const;
+    const profile = "dev", account = "222233334444", region = "us-east-1";
+    const teardowns = new TeardownStore(f.state);
+    const review = teardowns.save({ deployment: target.name, mode: "dev", account, region, digest: "fixture",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), stacks: [], leftInPlace: [], remains: [], secrets: [], record: false },
+    { root: f.checkout, profile, appId: target.appId, stage: target.stage });
+    const destroy = { kind: "destroy" as const, params: { deployment: target.name, mode: target.mode, profile, region, review: review.key, confirm: target.name } };
+    const prepare = { kind: "deploy-plan" as const, params: { deployment: target.name, profile, review: "change-set", account, region } };
+    for (const pins of [{}, { account }, { region }]) {
+      let reads = 0;
+      let caller = { profile, account, region };
+      const context = {
+        root: f.checkout, plans: f.plans, env: f.env, teardowns,
+        targets: () => [{ ...target, ...pins }], profiles: async () => [{ name: profile }],
+        jobs: { holder: () => undefined }, probeDocker: async () => ({ engine: "stopped" }), local: { assertStopped: async () => {} },
+        observer: { identity: async (name: string, force: boolean, pinned?: string) => {
+          reads++;
+          assert.deepEqual([name, force, pinned], [profile, true, pins.region]);
+          return { ok: true, value: { context: caller } };
+        } },
+      } as unknown as OperationContext;
+      for (const change of [{ confirm: "" }, { profile: "production" }, { region: "us-west-2" }, { mode: "prod" }, { retainFailed: true }]) {
+        await assert.rejects(buildOperation(context, { ...destroy, params: { ...destroy.params, ...change } }));
+      }
+      assert.equal(reads, 0, "reject conflicting request fields before contacting AWS");
+      const requests = [prepare, destroy, { kind: "deploy-apply", params: { plan: f.key, profile } },
+        { kind: "deploy-discard", params: { plan: f.key, profile } }] as const;
+      for (const request of requests) {
+        const operation = await buildOperation(context, request);
+        assert.equal(operation.deployment, target.name);
+        if (request === prepare) assert.deepEqual([operation.params.account, operation.params.region], [account, region]);
+      }
+      for (const change of [{ account: "111122223333" }, { region: "us-west-2" }]) {
+        caller = { profile, account, region, ...change };
+        for (const request of requests) await assert.rejects(buildOperation(context, request), { status: 409 });
+      }
+    }
+  } finally { rmSync(f.state, { recursive: true, force: true }); }
+});
+
 test("deployment apply keeps the private review scope and legacy saved-assembly behavior", async () => {
   const f = synthesisStore();
   try {

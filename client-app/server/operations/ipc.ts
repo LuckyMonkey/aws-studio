@@ -192,6 +192,8 @@ export function callIpc<T>(socket: string, route: string, body?: unknown, timeou
 
 /** Version of the local-runtime observation/admission contract, independent of the journal protocol. */
 export const LOCAL_RUNTIME_CAPABILITY = 2;
+/** Resolves missing stage pins from a verified profile on admission and in the worker. */
+export const DEPLOYMENT_TARGETS_CAPABILITY = 1;
 
 export interface CoordinatorInfo {
   readonly version: typeof OPERATIONS_VERSION;
@@ -200,4 +202,5 @@ export interface CoordinatorInfo {
   readonly state: string;
   /** Capability of the running host; journal and IPC version remain unchanged. */
   readonly localRuntime?: 1 | typeof LOCAL_RUNTIME_CAPABILITY;
+  readonly deploymentTargets?: typeof DEPLOYMENT_TARGETS_CAPABILITY;
 }

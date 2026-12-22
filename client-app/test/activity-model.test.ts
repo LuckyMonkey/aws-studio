@@ -133,6 +133,21 @@ test("verified stack deletion reports Deleted confidently and an unverified dele
   assert.equal(needsAttention(unverified), true);
 });
 
+test("verified deletion can supersede a failed CLI check without covering other failures", () => {
+  const recovered = job({ kind: "destroy", status: "failed", execution: "finished", outcome: "confirmed", exitCode: 1,
+    steps: [{ label: "Delete stacks", status: "failed" }], summary: "All 6 reviewed stacks deleted." });
+  assert.equal(statusLabel(recovered), "Deleted (command failed)");
+  assert.equal(statusTone(recovered), "accept");
+  assert.equal(needsAttention(recovered), false);
+  assert.equal(jobOutcome(recovered, recovered.summary), recovered.summary);
+  for (const incomplete of [{ outcome: "uncertain" }, { outcome: "unverified" }, { execution: "lost" }, { kind: "deploy-apply" }] as const) {
+    const other = { ...recovered, ...incomplete };
+    assert.equal(statusTone(other), "refuse");
+    assert.equal(needsAttention(other), true);
+    assert.equal(jobOutcome(other, other.summary), "Failed at Delete stacks");
+  }
+});
+
 test("legacy successful discard reports command completion without promoting its AWS outcome", () => {
   const legacy = job({ kind: "deploy-discard", status: "succeeded", execution: "finished", exitCode: 0, outcome: "unverified",
     summary: "Plan discarded.", recovery: "Refresh AWS observations to confirm remaining change sets and resources." });

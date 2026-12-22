@@ -176,6 +176,29 @@ test("a changed model names the field and leaves other models reviewed", async (
   assert.match(ui.screen.getByRole("list", { name: "Model reviews" }).textContent!, /User\s*Reviewed/);
 });
 
+for (const mixed of [false, true]) test(`a new table${mixed ? " beside an access change" : ""} shows its fields and policies without offering a first baseline`, async () => {
+  const first = chain.links[0]; assert.equal(first.id, "prisma-pothos"); if (first.id !== "prisma-pothos") return;
+  const model = {
+    fields: { id: { type: "Uuid", nullability: "required", default: null }, note: { type: "String", nullability: "optional", default: null, access: "server-only" } },
+    relations: {}, enums: {}, policies: [JSON.stringify({ read: "authenticated" })],
+  };
+  const added = { surface: "prisma", subject: "Memo", path: "Memo", change: "added", before: null, after: JSON.stringify(model) } as const;
+  const changed = { status: "changed", diffs: [{ surface: "prisma", subject: "Project", path: "Project.title (access)", change: "changed", before: "read-only", after: "server-only" }] } as const;
+  useLink({ ...first, state: mixed ? changed : { status: "no-review" }, models: {
+    ...first.models, Memo: { status: "no-review", diffs: [added] }, ...(mixed ? { Project: changed } : {}),
+  }, actions: [{ kind: "acknowledge", scope: { kind: "model", model: "Memo" } }] });
+  mount();
+  const changes = ui.within(await ui.screen.findByRole("region", { name: "Prisma changes since review" }));
+  assert.ok(changes.getByRole("rowheader", { name: "Memo" }));
+  assert.ok(changes.getByRole("cell", { name: /id Uuid\s+note String\? · server-only\s+Access · \{"read":"authenticated"\}/ }));
+  assert.equal(changes.getAllByRole("rowheader").length, mixed ? 2 : 1);
+  if (mixed) assert.ok(changes.getByRole("row", { name: "Project.title (access) Changed read-only server-only" }));
+  assert.ok(ui.screen.getByRole("button", { name: mixed ? "Pothos review: 2 models changed" : "Pothos review: Memo added" }));
+  assert.equal(ui.screen.queryByText(/Record the current source as the reviewed baseline/), null);
+  assert.ok(ui.screen.getByRole("button", { name: "Mark Memo reviewed, no API change" }));
+  assert.equal(accepts.length, 0);
+});
+
 test("outdated schema and documents show the exact next command", async () => {
   useLink({ id: "pothos-generated", kind: "derived", state: { status: "out-of-date", reasons: ["schema-changed", "documents-changed"], files: ["client-app/src/api/generated/gql.ts"] }, checks: { schema: { status: "failed", diagnostics: [] }, documents: { status: "failed", diagnostics: [] }, "generated-files": { status: "failed", diagnostics: [] } }, actions: [{ kind: "command", command: "npm run codegen" }] });
   mount("explorer"); await ui.screen.findByText("Schema changed.");

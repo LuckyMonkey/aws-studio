@@ -24,6 +24,7 @@ source:
   - client-app/server/operations/client.ts
   - client-app/server/operations/summaries.ts
   - client-app/server/operations/teardown-outcome.ts
+  - client-app/server/operations/teardown-recovery.ts
   - client-app/src/operations/live.ts
   - client-app/src/views/deploy/activity-model.ts
   - client-app/src/views/deploy/ActivityOutput.tsx
@@ -66,11 +67,16 @@ ranks a waiting plan as what comes next. The newest
 completed plan generation decides what is current for its exact destination, including
 an applied generation. Applying it leaves older proposals in **Earlier plans** rather
 than promoting one back to current. Older reviews are retained without automatic deletion.
-Synthesis never applies a plan; deployment requires
-explicit confirmation inside its review.
+Synthesis is read-only. A production template review offers **Prepare change sets**.
+That explicit action uses the same profile and destination to create a new CloudFormation
+review. Applying the prepared plan requires a separate confirmation.
 The **Deployed · N stacks** card expands to show the observed destination and stack
 statuses. **Destroy…** opens the existing identity-scoped teardown review and requires
 its typed confirmation before deletion. Expanding the card never changes AWS.
+Studio verifies the selected mode's profile and checks any stage pins. It checks
+the deployment and its identified stacks against the project, including app ID
+and stage when available. An account, region, profile or mode change invalidates
+the open review. The worker checks the reviewed destination again before execution.
 Selecting a deployed stack opens **Stack details**. Its sections load on demand:
 overview and stack policy, resources, events, outputs, parameters, original/processed
 templates, tags, change sets and cross-stack dependencies. Overview includes stack IDs,
@@ -207,9 +213,8 @@ Ambiguous dispatch and lost workers
 are never dispatched again. Resource claims remain held on execution uncertainty. A
 matching verified CLI result can reconcile infrastructure completion without changing
 lost execution to successful execution or making the review reusable. That observation
-does not release resource claims: the CLI records success before local export, so it
-does not prove that all local execution has stopped. There is no explicit inspected
-lock-release workflow in this version.
+does not release resource claims because the CLI records success before local export.
+The separate teardown check below requires a finished worker and no pending local execution.
 
 Studio projects worker progress into shared operation events and preserves deployment
 event compatibility. Sanitized CloudFormation stack/event payloads have a separate
@@ -235,7 +240,16 @@ partial or mismatched receipt remains unverified. Older successfully finished
 deletions receive the same read-only projection in list, detail and log responses;
 this never promotes failed/lost execution, changes recorded evidence, releases
 claims or makes a consumed review reusable. The receipt proves the reviewed stack
-deletion, not absence of every deployment-tagged resource.
+deletion. Deployment-tagged resources may remain.
+
+If the command exited with an error while checking the final stack, refreshing
+the absent deployment with the original profile can settle the outcome. Studio
+checks the accepted review, project, destination, ordered receipt and worker exit,
+then verifies the caller and requires CloudFormation to return `DELETE_COMPLETE`
+for every immutable stack ID. It checks the evidence again before releasing only
+that operation's locks. The failed command, logs, receipt and consumed approval
+stay intact. Missing stacks, denied reads, earlier interruptions, live or lost
+workers and recovery holds keep their claims. Studio never repeats a delete.
 Authentication output and private SQL parameters do not belong to this log protocol.
 Drift reports retain their account/region/deployment scope in separate private artifacts.
 
@@ -255,10 +269,13 @@ Database, publication, identity, DNS, authentication and
 synthesis services retain their current review, privacy and recovery boundaries.
 
 The coordinator starts on demand and exits after 60 seconds without client requests
-when no accepted/dispatched/running worker or active local runtime remains. Local runtime
-calls advertise a capability independently of journal version; an idle legacy coordinator
-can be replaced only after checking its private lease, complete native identity, workspace
-binding and absence of active or uncertain operations.
+when no accepted/dispatched/running worker or active local runtime remains. The host
+advertises local runtime and deployment target support separately from journal version.
+Before submitting a plan, apply, discard or teardown, Studio checks that the coordinator
+can resolve the selected mode's profile. This matters after a Studio restart because
+the coordinator keeps its original registry in memory. Studio replaces an older idle
+coordinator only after checking its private lease, complete native identity, workspace
+binding and absence of active or uncertain operations. Existing work stays on its owner.
 On Windows, an older host without a graceful drain protocol is preserved and automatic
 replacement is refused: Node's `SIGTERM` would terminate it without running cleanup.
 Inspect its work before an explicit host restart; capability-1 hosts still accept local
@@ -281,11 +298,12 @@ Both development and production require explicit plan review before Studio appli
 
 **No CloudWatch application log/metric/trace explorer is implemented in these operational paths.** Lambda log groups exist in CDK and local/job/CloudFormation logs are available; those do not establish a CloudWatch observability product.
 
-[destroy.ts](../../../packages/aws-studio/cli/destroy.ts) discovers deployment-owned stacks from AWS identity instead of relying on current source, validates account/mode, orders importers before exports, saves a 15-minute deletion review binding account/region/mode, immutable StackIds, policies/templates/imports and retain-failed/protection choices. Required unreadable consequences or external importers block execution. Apply rechecks the scope, uses StackIds, records each phase atomically and requires typed confirmation plus reviewed opt-in to lift termination protection. Managed secrets are retained. Studio's destroy service can address discovered deployments beyond repository-declared targets; the current Deploy page follows the active source-mode target and does not expose the former discovery rail or actions menu. Teardown requires separate environment-specific authorization.
+[destroy.ts](../../../packages/aws-studio/cli/destroy.ts) discovers deployment-owned stacks from AWS identity instead of relying on current source, validates account/mode, orders importers before exports, saves a 15-minute deletion review binding account/region/mode, immutable StackIds, policies/templates/imports and retain-failed/protection choices. Required unreadable consequences or external importers block execution. Apply rechecks the scope, uses StackIds, records each phase atomically and requires typed confirmation plus reviewed opt-in to lift termination protection. Managed secrets are retained. The standalone CLI can address a deployed name without current source. Studio requires a project stage and binds the review to the checkout, app ID, stage and selected profile. Teardown requires separate environment-specific authorization.
 
 Tests: Studio [jobs](../../../client-app/test/deploy-jobs.test.ts), [tether](../../../client-app/test/deploy-tether.test.ts), [log store](../../../client-app/test/deploy-log-store.test.ts), [infrastructure](../../../client-app/test/infrastructure.test.ts); CDK [status](../../../packages/aws-studio/test/cdk/deployment-status.test.ts), [destroy](../../../packages/aws-studio/test/cdk/deployment-destroy.test.ts), [inventory](../../../packages/aws-studio/test/cdk/infrastructure-inventory.test.ts). Cloud status, Docker readiness and browser event recovery need their corresponding environments, not just offline verify.
 
 Independent runner fixtures cover [store/recovery](../../../client-app/test/operations-store.test.ts),
+[finished teardown verification](../../../client-app/test/teardown-recovery.test.ts),
 [worker output and failure handling](../../../client-app/test/operations-worker.test.ts)
 and [coordinator lifecycle](../../../client-app/test/operations-process.test.ts).
 These use controlled local commands; they do not establish live AWS execution.

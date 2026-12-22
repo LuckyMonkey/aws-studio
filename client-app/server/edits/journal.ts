@@ -8,12 +8,12 @@ import type { SourceRecovery } from "../../shared/source-recovery";
 import { assertSourceGateAvailable, isCompletedSourceCheckout, withSourceRecoverySync } from "aws-studio/source/source-gate";
 import { ensurePrivateDirectory, openPrivateFileSync, writePrivateFileSync } from "aws-studio/cli/private-files";
 import type { ScaffoldSnapshot } from "aws-studio/scaffolding";
-import { assertCodegenWritePath } from "../graphql-chain/codegen-files";
+import { PRIVATE_MODEL_TEST, assertCodegenWritePath, assertContractOutputPath, unlinkedFile } from "../graphql-chain/codegen-files";
 import { projectUpgradeFile } from "../project-upgrade";
 import { resolveProjectInstallation } from "../project-release";
 import { finishInstallation, installationRecovery, restoreInstallation, validateInstallationJournal, type InstallationJournal } from "./installation-journal";
 
-interface Change { readonly file: string; readonly before: string | null; readonly after: string | null; readonly authority?: "native" | "resource" | "graphql-codegen" | "project-upgrade" }
+interface Change { readonly file: string; readonly before: string | null; readonly after: string | null; readonly authority?: "native" | "resource" | "graphql-codegen" | "contract-output" | "private-models" | "project-upgrade" }
 interface Journal { readonly version: 1; readonly id: string; readonly root: string; readonly ownerPid?: number; readonly authority?: "resource"; readonly installation?: InstallationJournal; readonly label: string; readonly templates?: readonly Pick<ScaffoldSnapshot, "id" | "fingerprint">[]; readonly createdAt: string; readonly changes: readonly Change[]; readonly status: "pending" | "complete" | "restored" | "conflicted" }
 interface SourceLock { readonly id: string; readonly root: string; readonly ownerPid: number }
 /** Shared by edit/recovery service instances in this process. A running apply is never recovery work. */
@@ -55,6 +55,11 @@ export class SourceJournal {
     try { return action(); } finally { this.unlock(recoveryId, "recovery.lock"); }
   }
   private sourceFile(journal: Pick<Journal, "authority">, relative: string, authority?: Change["authority"]): string {
+    if (authority === "private-models") {
+      if (relative !== PRIVATE_MODEL_TEST) throw new EditError(422, "This path is outside the private model inventory.");
+      return unlinkedFile(this.root, PRIVATE_MODEL_TEST);
+    }
+    if (authority === "contract-output") return assertContractOutputPath(this.root, relative);
     if (authority === "graphql-codegen") return assertCodegenWritePath(this.root, relative);
     if (authority === "project-upgrade") return projectUpgradeFile(this.root, relative);
     if (authority === "native" && !/^cdk-app\/lib\/[A-Za-z0-9._/-]+\.ts$/.test(relative)) throw new EditError(422, "This is not a native stack recovery path.");
@@ -126,7 +131,7 @@ export class SourceJournal {
     if (journal.version !== 1 || journal.id !== id || !belongs || !Array.isArray(journal.changes) || journal.authority !== undefined && journal.authority !== "resource") throw new EditError(422, "This source recovery record does not belong to this checkout.");
     if (journal.installation !== undefined) validateInstallationJournal(journal.installation);
     for (const change of journal.changes) {
-      if (typeof change.file !== "string" || change.before !== null && typeof change.before !== "string" || change.after !== null && typeof change.after !== "string" || change.authority !== undefined && change.authority !== "native" && change.authority !== "resource" && change.authority !== "graphql-codegen" && change.authority !== "project-upgrade") throw new EditError(422, "This source recovery record is invalid.");
+      if (typeof change.file !== "string" || change.before !== null && typeof change.before !== "string" || change.after !== null && typeof change.after !== "string" || change.authority !== undefined && change.authority !== "native" && change.authority !== "resource" && change.authority !== "graphql-codegen" && change.authority !== "contract-output" && change.authority !== "private-models" && change.authority !== "project-upgrade") throw new EditError(422, "This source recovery record is invalid.");
       this.sourceFile(journal, change.file, change.authority);
     }
     return journal;
@@ -134,7 +139,11 @@ export class SourceJournal {
   finish(id: string, status: Journal["status"]): void {
     const journal = this.read(id);
     try {
-      this.save({ ...journal, status });
+      // Keep the recovery bytes until the whole update has settled. Completed
+      // records stay small and readable by hosts predating these authorities.
+      const settledUpdate = (status === "complete" || status === "restored")
+        && journal.changes.every(change => change.authority === "contract-output" || change.authority === "private-models");
+      this.save({ ...journal, status, changes: settledUpdate ? [] : journal.changes });
       this.unlock(id);
       if (journal.installation && (status === "complete" || status === "restored")) {
         // The settled state is durable before discarding a backup. A cleanup

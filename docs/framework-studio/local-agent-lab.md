@@ -41,7 +41,9 @@ outside the checkout, runs the selected native coding CLI there, captures its pr
 checks the changed files, and retains an immutable file proposal.
 **Approve and apply** is a separate action bound to that proposal's digest.
 
-To propagate a saved change, choose **GraphQL → Check again → Propagate with agent**.
+For generation and verification alone, choose **GraphQL → Update contract**.
+This needs no Codex session and records passing hashes without approving behavior.
+For authored changes, choose **GraphQL → Check again → Propagate with agent**.
 Review the affected fields and enter the behavior and evidence for each remaining
 scope. **Start propagation** confirms your instructions for all listed fields and
 starts one sequential task. Studio chooses the earliest unverified stage and runs
@@ -106,7 +108,13 @@ checks recompute trust even when a recorded receipt says it passed. The mandator
 `npm run contract:check` gate repeats those checks without a Coding agent or Studio.
 Receipt integrity and a matching optional CI observation do not authenticate a reviewer
 or CI provider; repository review/access controls remain the decision authority.
-Guided validation regenerates stale database artifacts in the private workspace.
+Guided propagation prepares stale or missing database and Access Graph outputs
+in the private workspace before the API agent works against the changed types.
+Independent validation checks the resulting candidate again.
+When refreshing a downstream candidate, Studio can reuse the API checkpoint
+if private regeneration reproduces the exact inputs, the receipt is current
+and saved source and decisions are unchanged. It still revalidates the refreshed
+candidate before proposing it for review.
 After explicit approval the host copies the fixed runtime outputs during
 finalization and checks the checkout independently. For an ordinary task, generate
 stale database artifacts separately before checking saved source. Inspection alone

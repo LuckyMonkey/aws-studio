@@ -31,10 +31,12 @@ import { StackHooks } from "./StackHooks";
  * deleting, importers first, and verifies each stack is gone.
  */
 export function Teardown(props: {
+  readonly scope: string;
   readonly deployment: string;
   readonly mode: DeployMode;
   readonly profile: string;
-  readonly region?: string;
+  readonly account: string;
+  readonly region: string;
   readonly busy: string | undefined;
   readonly returnFocusRef?: RefObject<HTMLButtonElement | null>;
   readonly runtimeGate?: RuntimeMutationGate;
@@ -44,14 +46,17 @@ export function Teardown(props: {
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const confirmationInput = useRef<HTMLInputElement>(null);
-  const [typed, setTyped] = useState("");
+  const [confirmation, setConfirmation] = useState<{ key: string; text: string }>();
+  const [restoreFocus, setRestoreFocus] = useState(false);
   const [retainFailed, setRetainFailed] = useState(false);
   const [disableProtection, setDisableProtection] = useState(false);
   const { data, error, isPending, isFetching } = useQuery({
     queryKey: [
       "deploy",
       "teardown",
+      props.scope,
       props.profile,
+      props.account,
       props.region,
       props.deployment,
       props.mode,
@@ -68,6 +73,7 @@ export function Teardown(props: {
         disableProtection,
       ),
     staleTime: 0,
+    retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
@@ -81,12 +87,27 @@ export function Teardown(props: {
       if (target?.isConnected && !target.hasAttribute("disabled")) target.focus({ preventScroll: true });
     };
   }, []);
-  const plan = data?.ok ? data.value : undefined;
-  useEffect(() => {
-    setTyped("");
-  }, [plan?.key]);
+  // A failed refetch may leave previous data in the cache. Only a successful
+  // review for this exact observed destination can accept typed confirmation.
+  const reviewed = !error && data?.ok ? data.value : undefined;
+  const mismatch = reviewed && (reviewed.account !== props.account || reviewed.region !== props.region
+    || reviewed.deployment !== props.deployment || reviewed.mode !== props.mode);
+  const plan = mismatch ? undefined : reviewed;
+  const typed = plan?.key && confirmation?.key === plan.key ? confirmation.text : "";
+  // A failed read invalidates the confirmation even if a later retry returns
+  // the same saved review.
+  useEffect(() => { setConfirmation(undefined); }, [plan?.key]);
   const failed = plan?.stacks.some((stack) => stack.status === "DELETE_FAILED");
   const runtimeGate = props.mode === "dev" ? props.runtimeGate : undefined;
+  // Stopping local runtime also refreshes the review. Wait for both responses
+  // before choosing between a still-confirmed button and a new input.
+  useEffect(() => {
+    if (!restoreFocus || runtimeGate || isFetching || props.busy) return;
+    setRestoreFocus(false);
+    if (document.activeElement !== document.body && document.activeElement?.isConnected) return;
+    const target = deleteButton.current?.disabled ? confirmationInput.current : deleteButton.current;
+    target?.focus({ preventScroll: true });
+  }, [restoreFocus, runtimeGate, isFetching, props.busy]);
 
   return (
     <dialog
@@ -126,6 +147,11 @@ export function Teardown(props: {
         {data && !data.ok ? (
           <p className="border-l-[3px] border-refuse py-0.5 pl-[10px]" role="alert">
             {data.problem.message}
+          </p>
+        ) : null}
+        {mismatch ? (
+          <p className="border-l-[3px] border-refuse py-0.5 pl-[10px]" role="alert">
+            The deletion review does not match the selected deployment, mode, account and region. Close this dialog and refresh deployment status.
           </p>
         ) : null}
         {plan ? (
@@ -254,7 +280,7 @@ export function Teardown(props: {
       </div>
       <footer className={dialogFooterClasses}>
         {runtimeGate ? <RuntimeMutationNotice gate={runtimeGate}
-          focusAfterRemoval={() => deleteButton.current && !deleteButton.current.disabled ? deleteButton.current : confirmationInput.current} /> : null}
+          focusAfterRemoval={() => { setRestoreFocus(true); return null; }} /> : null}
         {plan ? (
           <label className="grid min-w-0 flex-[1_1_100%] gap-2 wrap-anywhere [&_input]:w-full [&_input]:min-w-0 [&_input]:font-mono">
             <span className="text-caption">
@@ -263,7 +289,7 @@ export function Teardown(props: {
             <TextInput
               ref={confirmationInput}
               value={typed}
-              onChange={(event) => setTyped(event.target.value)}
+              onChange={(event) => setConfirmation(plan.key ? { key: plan.key, text: event.target.value } : undefined)}
               aria-label={`Type ${props.deployment} to delete it`}
               autoComplete="off"
               spellCheck={false}
@@ -280,6 +306,11 @@ export function Teardown(props: {
         </button>
         <button
           ref={deleteButton}
+          onBlur={event => {
+            // A trailing status event can disable this button just after focus
+            // returns. Only restore focus lost to a refresh, never a Tab away.
+            if (!event.relatedTarget && event.currentTarget.disabled && isFetching) setRestoreFocus(true);
+          }}
           data-variant="primary"
           className={cx(
             dialogPrimaryActionClasses,

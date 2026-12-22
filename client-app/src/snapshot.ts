@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { SnapshotEvent, SnapshotResponse } from "../shared/api";
+import type { ContractUpdateProgress, SnapshotEvent, SnapshotResponse } from "../shared/api";
 import type { SourceWatchState } from "../shared/watch";
 import type { AwsConnectionObservation } from "../shared/aws-connections";
 import { call, ApiError, token } from "./http";
@@ -25,6 +25,7 @@ export interface LiveState {
   readonly connected: boolean;
   readonly evaluating: boolean;
   readonly running: string | null;
+  readonly contractUpdate?: ContractUpdateProgress;
   readonly awsConnectionRevision?: number;
   readonly awsConnectionGeneration?: AwsConnectionGeneration;
   readonly sourcePublicationRevision?: string;
@@ -87,8 +88,8 @@ export function useLiveUpdates(onExternal: (files: readonly string[]) => void, c
       void queryClient.invalidateQueries({ queryKey: ["aws-connections", "catalog"] });
     };
     source.addEventListener("hello", (event) => {
-      const data = JSON.parse((event as MessageEvent<string>).data || "{}") as { sourceWatch?: SourceWatchState };
-      setState(current => ({ ...current, connected: true, sourceWatch: data.sourceWatch }));
+      const data = JSON.parse((event as MessageEvent<string>).data || "{}") as { sourceWatch?: SourceWatchState; contractUpdate?: ContractUpdateProgress };
+      setState(current => ({ ...current, connected: true, sourceWatch: data.sourceWatch, contractUpdate: data.contractUpdate }));
       if (welcomed.current) {
         // Authentication events may have been missed during disconnection.
         invalidateConnections([]);
@@ -106,6 +107,10 @@ export function useLiveUpdates(onExternal: (files: readonly string[]) => void, c
     source.addEventListener("status", (event) => {
       const { evaluating } = JSON.parse((event as MessageEvent<string>).data) as { evaluating: boolean };
       setState((current) => ({ ...current, evaluating }));
+    });
+    source.addEventListener("contract-update", event => {
+      const progress = JSON.parse((event as MessageEvent<string>).data) as ContractUpdateProgress | null;
+      setState(current => ({ ...current, contractUpdate: progress ?? undefined }));
     });
     source.addEventListener("command", (event) => {
       const { name, running } = JSON.parse((event as MessageEvent<string>).data) as { name: string; running: boolean };

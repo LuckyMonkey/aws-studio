@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { OPERATIONS_VERSION, type ExecutionIdentity, type JobView, type OperationRequest } from "../../shared/operations";
 import { prepareIntent, reconcileOutcome, validateRequest } from "./adapter";
 import { processIdentity, identityAlive, observeExecutions } from "aws-studio/source/identity";
-import { closeIpcAuthentication, ipcAuthentication, isNamedPipe, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, secureSocket, type AuthenticatedIpcRequest } from "./ipc";
+import { DEPLOYMENT_TARGETS_CAPABILITY, closeIpcAuthentication, ipcAuthentication, isNamedPipe, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, secureSocket, type AuthenticatedIpcRequest } from "./ipc";
 import { assertWindowsPrivatePath } from "aws-studio/cli/windows-security";
 import { canonicalRequest, OperationStore } from "./store";
 import { DeployService, type DeployServiceOptions } from "../deploy/service";
@@ -154,7 +154,7 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
       lastRequest = Date.now();
       if (request.headers["x-operations-version"] !== String(OPERATIONS_VERSION)) throw new OperationsError(409, "Operations protocol mismatch.");
       const url = new URL(request.url ?? "/", "http://local");
-      if (request.method === "GET" && url.pathname === "/ping") return { version: OPERATIONS_VERSION, pid: process.pid, root, state, localRuntime: LOCAL_RUNTIME_CAPABILITY };
+      if (request.method === "GET" && url.pathname === "/ping") return { version: OPERATIONS_VERSION, pid: process.pid, root, state, localRuntime: LOCAL_RUNTIME_CAPABILITY, deploymentTargets: DEPLOYMENT_TARGETS_CAPABILITY };
       if (storageProblem) throw new OperationsError(503, "Operation storage or recovery is unavailable. Preserve its files; no uncertain work will be restarted.");
       if (request.method === "GET" && url.pathname === "/local/status") return localRuntime().localStatus(url.searchParams.get("force") === "1");
       if (request.method === "POST" && url.pathname === "/local/perform") {

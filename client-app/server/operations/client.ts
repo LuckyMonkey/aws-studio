@@ -9,18 +9,30 @@ import { identityAlive, isExecutionIdentity, processIdentity, sameUser } from "a
 import { assertWindowsPrivatePath } from "aws-studio/cli/windows-security";
 import type { ExecutionIdentity, JobLogLine, JobView, OperationRecord, OperationRequest } from "../../shared/operations";
 import { isLocalProcessKind, OPERATIONS_VERSION } from "../../shared/operations";
-import { callIpc, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, type CoordinatorInfo } from "./ipc";
+import { callIpc, DEPLOYMENT_TARGETS_CAPABILITY, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, type CoordinatorInfo } from "./ipc";
 import { projectSynthesisSummary } from "./summaries";
 import { needsTeardownProjection, projectTeardownOutcome } from "./teardown-outcome";
 import type { LocalRunView } from "../../shared/deploy";
 
 const loader = pathToFileURL(createRequire(path.join(__dirname, "../../package.json")).resolve("tsx")).href;
 const coordinator = path.join(__dirname, "coordinator.ts");
-const runtimeUpgrades = new Map<string, Promise<void>>();
-const upgradeBlocked = () => new OperationsError(409, "The running operations host needs an update for local runtime reconnection. Finish or reconcile its active or uncertain operations, then check again. Existing work and containers were preserved.");
+const capabilities = { localRuntime: LOCAL_RUNTIME_CAPABILITY, deploymentTargets: DEPLOYMENT_TARGETS_CAPABILITY };
+type Capability = keyof typeof capabilities;
+const hostUpgrades = new Map<string, Promise<void>>();
+const upgradeBlocked = () => new OperationsError(409, "The running operations host needs an update. Finish or reconcile its active or uncertain operations, then check again. Existing work and containers were preserved.");
 const blocksHostUpgrade = (job: JobView) => !job || typeof job.kind !== "string" || !["running", "succeeded", "failed", "cancelled", "interrupted"].includes(job.status)
   || job.status === "running" && !isLocalProcessKind(job.kind)
   || job.execution === "lost" && job.outcome !== "confirmed" || job.outcome === "uncertain";
+
+/** Only replace a known older version. Never downgrade a newer host. */
+function supports(info: CoordinatorInfo, capability: Capability): boolean {
+  if (info[capability] === capabilities[capability]) return true;
+  if ((info.localRuntime !== undefined && info.localRuntime !== 1 && info.localRuntime !== LOCAL_RUNTIME_CAPABILITY)
+    || (info.deploymentTargets !== undefined && info.deploymentTargets !== DEPLOYMENT_TARGETS_CAPABILITY)) {
+    throw new OperationsError(409, "The running operations host advertises an unsupported capability. Preserve its active sessions and use a compatible Studio version.");
+  }
+  return false;
+}
 
 function privatePath(file: string, directory = false): void {
   const stat = lstatSync(file);
@@ -139,34 +151,32 @@ export class OperationsClient {
     return this.starting;
   }
 
-  private async ensureRuntime(): Promise<void> {
+  async ensureCapability(capability: Capability): Promise<void> {
     const info = await this.ensure();
-    if (info.localRuntime === LOCAL_RUNTIME_CAPABILITY) return;
-    if (info.localRuntime !== undefined && info.localRuntime !== 1) throw new OperationsError(409, "The running operations host advertises an unsupported local runtime capability. Preserve its active sessions and use a compatible Studio version.");
+    if (supports(info, capability)) return;
     const endpoint = privateEndpoint(this.root, this.state);
-    let upgrading = runtimeUpgrades.get(endpoint.socket);
+    let upgrading = hostUpgrades.get(endpoint.socket);
     if (!upgrading) {
-      upgrading = this.refreshLegacyHost(info, endpoint.directory).finally(() => { runtimeUpgrades.delete(endpoint.socket); });
-      runtimeUpgrades.set(endpoint.socket, upgrading);
+      upgrading = this.refreshLegacyHost(info, endpoint.directory, capability).finally(() => { hostUpgrades.delete(endpoint.socket); });
+      hostUpgrades.set(endpoint.socket, upgrading);
     }
     await upgrading;
-    if ((await this.ensure()).localRuntime !== LOCAL_RUNTIME_CAPABILITY) throw upgradeBlocked();
+    if (!supports(await this.ensure(), capability)) throw upgradeBlocked();
   }
 
   /** Refresh only an idle, authenticated older owner; independent workers are never signalled. */
-  private async refreshLegacyHost(info: CoordinatorInfo, directory: string): Promise<void> {
+  private async refreshLegacyHost(info: CoordinatorInfo, directory: string, capability: Capability): Promise<void> {
     let owner: ExecutionIdentity;
     try {
       const current = await this.connected();
-      if (current.localRuntime === LOCAL_RUNTIME_CAPABILITY) return;
-      if (current.localRuntime !== undefined && current.localRuntime !== 1) throw upgradeBlocked();
+      if (supports(current, capability)) return;
       if (current.pid !== info.pid) throw upgradeBlocked();
       owner = legacyOwner(directory, info.pid);
       if (identityAlive(owner) === false) return;
-      // Capability 1 also owns local jobs outside the independent journal. Its
+      // Runtime-capable hosts also own local jobs outside the independent journal. Their
       // watcher/client/log subscriptions can close gracefully and reconnect, but
       // a start, stop or other operation must keep its current owner.
-      if (current.localRuntime === 1) {
+      if (current.localRuntime !== undefined) {
         const jobs = await callIpc<JobView[]>(this.endpoint(), "/operations");
         if (!Array.isArray(jobs) || jobs.some(blocksHostUpgrade)) throw upgradeBlocked();
       }
@@ -189,7 +199,7 @@ export class OperationsClient {
         // Recheck local admission from its durable jobs without awaiting IPC while
         // holding the writer lock: the old host's maintenance tick may need that
         // same lock before it can answer. Job acceptance writes these files first.
-        if (current.localRuntime === 1) {
+        if (current.localRuntime !== undefined) {
           const jobs = path.join(this.state, "jobs");
           let files: string[];
           try { files = readdirSync(jobs); }
@@ -208,7 +218,7 @@ export class OperationsClient {
       if (["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
       // Another Studio process can finish the same handoff while this client
       // waits for the existing writer lock. Never signal a changed lease owner.
-      try { if ((await this.connected()).localRuntime === LOCAL_RUNTIME_CAPABILITY) return; } catch { /* Preserve the original refusal. */ }
+      try { if (supports(await this.connected(), capability)) return; } catch { /* Preserve the original refusal. */ }
       throw error instanceof OperationsError ? error : upgradeBlocked();
     }
     const deadline = Date.now() + 10_000;
@@ -221,20 +231,20 @@ export class OperationsClient {
     throw new OperationsError(409, "The verified idle operations host did not stop for its update. Inspect that host before retrying; existing containers and operation journals were preserved.");
   }
 
-  private async call<T>(route: string, body?: unknown, runtime = false): Promise<T> {
-    if (runtime) await this.ensureRuntime(); else await this.ensure();
+  private async call<T>(route: string, body?: unknown, capability?: Capability): Promise<T> {
+    if (capability) await this.ensureCapability(capability); else await this.ensure();
     try { return await callIpc<T>(this.endpoint(), route, body); }
     catch (error) {
       // A coordinator can exit between the observational ping and this read.
       // Mutations keep their own request-key retry rules in submit().
       if (body !== undefined || error instanceof OperationsError || !["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      if (runtime) await this.ensureRuntime(); else await this.ensure();
+      if (capability) await this.ensureCapability(capability); else await this.ensure();
       return callIpc<T>(this.endpoint(), route);
     }
   }
 
   ping(): Promise<CoordinatorInfo> { return this.call("/ping"); }
-  localStatus(force = false): Promise<LocalRunView> { return this.call(`/local/status${force ? "?force=1" : ""}`, undefined, true); }
+  localStatus(force = false): Promise<LocalRunView> { return this.call(`/local/status${force ? "?force=1" : ""}`, undefined, "localRuntime"); }
   async localPerform(request: OperationRequest): Promise<JobView> {
     // The host serializes lifecycle admissions. A lost mutation response is not
     // replayed: the next status/Activity read discovers its accepted job.
@@ -243,7 +253,7 @@ export class OperationsClient {
     // Preserve that escape while its active operation postpones the upgrade.
     if (request.kind === "local-stop" && (await this.ensure()).localRuntime === 1)
       return callIpc(this.endpoint(), "/local/perform", intent);
-    return this.call("/local/perform", intent, true);
+    return this.call("/local/perform", intent, "localRuntime");
   }
   async list(): Promise<JobView[]> {
     if (this.closed) throw new OperationsError(503, "This operations observer is closed.");
@@ -277,12 +287,14 @@ export class OperationsClient {
   cancel(id: string): Promise<JobView> { return this.call(`/operations/${encodeURIComponent(id)}/cancel`, {}); }
   async submit(request: OperationRequest): Promise<JobView> {
     const intent = { ...request, requestKey: request.requestKey ?? randomUUID() };
-    try { return await this.call("/submit", intent); } catch (error) {
+    // A coordinator survives Studio restarts and imports its registry only once.
+    const capability = ["deploy-plan", "deploy-apply", "deploy-discard", "destroy"].includes(request.kind) ? "deploymentTargets" : undefined;
+    try { return await this.call("/submit", intent, capability); } catch (error) {
       // Retry only transport loss, with the identical key. Domain errors are never retried.
       if (error instanceof OperationsError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
       if (!["ECONNRESET", "ECONNREFUSED", "EPIPE", "ENOENT"].includes(code ?? "")) throw error;
-      return this.call("/submit", intent);
+      return this.call("/submit", intent, capability);
     }
   }
   close(): void { this.closed = true; }

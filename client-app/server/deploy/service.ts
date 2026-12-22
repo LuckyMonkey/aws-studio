@@ -2,6 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { OperationsClient } from "../operations/client";
+import { reconcileFinishedTeardown } from "../operations/teardown-recovery";
 import { privateValues, RUNNER_KINDS } from "../operations/adapter";
 import { isLocalProcessKind, LOCAL_PROCESS_KINDS } from "../../shared/operations";
 import { deriveRuntimeLifecycle, runtimeOperationKind } from "../../shared/local-lifecycle";
@@ -18,7 +19,7 @@ import { probeDockerStatus, probePrerequisites } from "./prereqs";
 import { DockerStatus } from "../machine/docker";
 import { withDockerStatus } from "../../shared/machine";
 import { runCommand, Tools, type Runner } from "./process";
-import { assertDevelopmentRuntimeStopped, buildOperation, changesDevelopmentResources, exportDirectory, managedSpec, OperationError, type ManagedCommands, type OperationContext, type RepositoryTarget } from "./registry";
+import { assertDevelopmentRuntimeStopped, assertRepositoryStage, buildOperation, changesDevelopmentResources, exportDirectory, managedSpec, OperationError, verifyProfileDestination, type ManagedCommands, type OperationContext, type RepositoryTarget } from "./registry";
 import type { AwsConnectionsService } from "../aws-connections/service";
 import { StackInspector } from "./stack-inspection";
 import type { StackInspectionRequest } from "../../shared/stack-inspection";
@@ -74,6 +75,7 @@ export class DeployService {
   private readonly context: OperationContext;
   private connections?: Pick<AwsConnectionsService, "catalog" | "check" | "startAuthentication">;
   private readonly operationsClient?: OperationsClient;
+  private readonly deletionChecks = new Map<string, Promise<boolean>>();
   private readonly runtimeHost: boolean;
   private readonly state: string;
   private operationViews: JobView[] = [];
@@ -381,8 +383,24 @@ export class DeployService {
     return this.observer.discover(profile, region, force);
   }
 
-  status(profile: string, deployment: string, region: string | undefined, force: boolean): Promise<Observation<unknown>> {
-    return this.observer.status(profile, deployment, region, force);
+  async status(profile: string, deployment: string, region: string | undefined, force: boolean): Promise<Observation<unknown>> {
+    const observed = await this.observer.status(profile, deployment, region, force);
+    // Only a status read for the original profile can trigger recovery. Absence
+    // by name is a reason to inspect the reviewed IDs, never proof on its own.
+    if (!this.operationsClient || !observed.ok || observed.value.detail || observed.value.context.profile !== profile
+      || observed.value.deployment !== deployment || (region && region !== observed.value.context.region)
+      || !observed.value.targets.some(target => target.name === deployment && target.status === "absent")) return observed;
+    const job = this.operationViews.find(entry => entry.kind === "destroy" && entry.deployment === deployment
+      && entry.params.profile === profile && entry.status === "failed" && entry.execution === "finished" && entry.outcome === "uncertain");
+    if (job) {
+      const { root, state } = this.operationsClient;
+      const { account, region } = observed.value.context;
+      const check = this.deletionChecks.get(job.id) ?? reconcileFinishedTeardown(root, state, job.id,
+        { profile, deployment, account, region }, this.env, this.run).finally(() => this.deletionChecks.delete(job.id));
+      this.deletionChecks.set(job.id, check);
+      if (await check && !this.disposed) await this.refreshOperations();
+    }
+    return observed;
   }
 
   inspectStack(request: StackInspectionRequest, force: boolean) {
@@ -393,13 +411,38 @@ export class DeployService {
 
   async teardown(profile: string, deployment: string, mode: "dev" | "prod", region: string | undefined, retainFailed = false, disableProtection = false) {
     const target = this.targets().find(item => item.name === deployment);
-    if (!target?.appId || !target.stage || !target.account || !region || region !== target.region || target.mode !== mode) {
-      throw new OperationError(409, "Choose a declared app target with its explicit account, mode, and region before reviewing teardown.");
+    if (!target?.appId || !target.stage || target.mode !== mode) {
+      throw new OperationError(409, "Choose a deployment and mode from this project before reviewing deletion.");
     }
-    const observation = await this.observer.teardown(profile, deployment, mode, region, retainFailed, disableProtection);
+    assertRepositoryStage(target);
+    // Discovery verifies the profile and checks the owner even for same-name
+    // deployments. Older stacks may carry only the deployment name and mode.
+    const observed = await this.observer.discover(profile, target.region, true);
+    if (!observed.ok) return observed;
+    const destination = verifyProfileDestination(target, profile, observed.value.context);
+    const live = observed.value.deployments.find(item => item.name === deployment);
+    if (!live || live.mode !== mode || live.account !== destination.account || live.region !== destination.region
+      || (region && region !== destination.region)) {
+      throw new OperationError(409, "The deployment does not match the selected AWS profile, region and mode. Refresh deployment status.");
+    }
+    const differentOwner = (owner: { appId?: string; stage?: string }) =>
+      (owner.appId && owner.appId !== target.appId) || (owner.stage && owner.stage !== target.stage);
+    const owned = new Set<string>();
+    if (differentOwner(live)) throw new OperationError(409, "This deployment belongs to a different application or stage. Check the selected AWS profile.");
+    for (const { name, identity } of live.stacks) {
+      if (!identity) continue; // Unmarked stacks are left in place.
+      if (differentOwner(identity) || identity.deployment !== deployment || identity.mode !== mode
+        || (identity.account && identity.account !== destination.account) || (identity.region && identity.region !== destination.region)) {
+        throw new OperationError(409, `${name} belongs to another application, stage or AWS destination. Check the selected deployment.`);
+      }
+      owned.add(name);
+    }
+    const observation = await this.observer.teardown(profile, deployment, mode, destination.region, retainFailed, disableProtection);
     if (!observation.ok) return observation;
-    if (observation.value.account !== target.account || observation.value.region !== region) {
-      throw new OperationError(409, "Teardown review resolved a different account or region from the declared target.");
+    if (observation.value.account !== destination.account || observation.value.region !== destination.region
+      || observation.value.deployment !== deployment || observation.value.mode !== mode
+      || observation.value.stacks.some(stack => !owned.has(stack.name))) {
+      throw new OperationError(409, "The deletion review resolved a different destination. Refresh deployment status and review again.");
     }
     return { ok: true as const, value: this.teardowns.save(observation.value, { root: this.root, profile, appId: target.appId, stage: target.stage }) };
   }

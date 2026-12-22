@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { OperationsClient } from "../server/operations/client";
-import { callIpc, closeIpcAuthentication, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, type CoordinatorInfo } from "../server/operations/ipc";
+import { callIpc, closeIpcAuthentication, DEPLOYMENT_TARGETS_CAPABILITY, LOCAL_RUNTIME_CAPABILITY, OperationsError, privateEndpoint, type CoordinatorInfo } from "../server/operations/ipc";
 import { identityAlive, inspectProcess } from "aws-studio/source/identity";
 
 const loader = pathToFileURL(require.resolve("tsx")).href;
@@ -20,7 +20,7 @@ async function eventually<T>(read: () => Promise<T>, accepts: (value: T) => bool
   throw new Error("Legacy coordinator fixture did not settle.");
 }
 
-async function fixture(mode: "idle" | "active" | "uncertain" | "stale-owner" | "foreign" | "unsupported" | "runtime-idle" | "runtime-support" | "runtime-active" | "runtime-uncertain" | "runtime-late-active" | "runtime-draining") {
+async function fixture(mode: "idle" | "active" | "uncertain" | "stale-owner" | "foreign" | "unsupported" | "runtime-idle" | "runtime-support" | "runtime-active" | "runtime-uncertain" | "runtime-late-active" | "runtime-draining", localRuntime?: 2) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "studio-host-upgrade-"))), state = path.join(root, ".state");
   mkdirSync(state, { mode: 0o700 });
   const endpoint = privateEndpoint(root, state);
@@ -30,7 +30,16 @@ async function fixture(mode: "idle" | "active" | "uncertain" | "stale-owner" | "
   writeFileSync(unavailable, "process.exit(127);\n");
   // This fixture never invokes Docker or AWS, including after launching the replacement host.
   const env = { ...process.env, FRAMEWORK_DOCKER_CLI: unavailable, FRAMEWORK_AWS_CLI: unavailable };
-  const legacy = spawn(process.execPath, ["--import", loader, path.join(__dirname, "support/legacy-operations-host.ts"), root, state, mode], { env: process.env, stdio: "ignore", windowsHide: true });
+  if (localRuntime === 2) {
+    // Model a checkout with implicit development and a stopped local runtime.
+    mkdirSync(path.join(root, "cdk-app"));
+    writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: {
+      "framework:app": "fixture", "framework:appId": "12345678-1234-4321-8123-123456789abc",
+    } }));
+    env.FRAMEWORK_DOCKER_CLI = path.join(root, "stopped-docker.mjs");
+    writeFileSync(env.FRAMEWORK_DOCKER_CLI, 'if (process.argv[2] === "version") console.log(JSON.stringify({ Server: null })); else process.exit(1);\n');
+  }
+  const legacy = spawn(process.execPath, ["--import", loader, path.join(__dirname, "support/legacy-operations-host.ts"), root, state, mode, ...(localRuntime ? [String(localRuntime)] : [])], { env: process.env, stdio: "ignore", windowsHide: true });
   const info = await eventually(() => callIpc<CoordinatorInfo>(endpoint.socket, "/ping", undefined, 1000), value => value.pid === legacy.pid);
   const clients = [new OperationsClient(root, state, env), new OperationsClient(root, state, env)];
   return { root, state, info, clients, env,
@@ -93,6 +102,47 @@ for (const mode of ["idle", "runtime-idle", "runtime-support"] as const) test(`c
     assert.equal(current[0]!.pid, current[1]!.pid);
     assert.deepEqual(await f.clients[0]!.list(), []);
     assert.ok(existsSync(path.join(f.state, "graceful-close")), "the verified old host closes gracefully");
+  } finally { await f.close(); }
+});
+
+const unconfirmedDeletion = { kind: "destroy", params: { deployment: "fixture-dev", mode: "dev", profile: "dev", region: "us-east-1" } } as const;
+
+test("a deletion request refreshes an idle runtime-2 host missing deployment target support before checking confirmation", { timeout: 35_000 }, async () => {
+  const f = await fixture("idle", 2);
+  try {
+    const client = f.clients[0]!;
+    assert.equal(f.info.localRuntime, 2);
+    assert.equal(f.info.deploymentTargets, undefined);
+    if (process.platform === "win32") {
+      const evidence = retainedHostEvidence(f);
+      await assert.rejects(client.submit(unconfirmedDeletion), windowsUpgradeRefusal);
+      await assertHostPreserved(f, evidence);
+      return;
+    }
+    await assert.rejects(client.submit(unconfirmedDeletion), { status: 428, message: /Type fixture-dev to delete it/ });
+    const current = await client.ping();
+    assert.notEqual(current.pid, f.info.pid);
+    assert.equal(current.version, f.info.version);
+    assert.equal(current.localRuntime, LOCAL_RUNTIME_CAPABILITY);
+    assert.equal(current.deploymentTargets, DEPLOYMENT_TARGETS_CAPABILITY);
+    assert.ok(existsSync(path.join(f.state, "graceful-close")));
+    assert.deepEqual(await client.list(), [], "no deletion was accepted");
+  } finally { await f.close(); }
+});
+
+for (const mode of ["active", "uncertain", "runtime-active", "runtime-uncertain"] as const) test(`deployment target handoff preserves ${mode} work on a runtime-2 host`, { timeout: 25_000 }, async () => {
+  const f = await fixture(mode, 2);
+  try {
+    const client = f.clients[0]!;
+    assert.equal(f.info.localRuntime, 2);
+    assert.equal(f.info.deploymentTargets, undefined);
+    const jobs = await client.list();
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0]!.status, mode.endsWith("active") ? "running" : "interrupted");
+    const evidence = retainedHostEvidence(f);
+    await assert.rejects(client.submit(unconfirmedDeletion), { status: 409, message: /Finish or reconcile/ });
+    await assertHostPreserved(f, evidence);
+    assert.deepEqual(await client.list(), jobs);
   } finally { await f.close(); }
 });
 

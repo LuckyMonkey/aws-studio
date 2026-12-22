@@ -27,6 +27,7 @@ import { openActivity } from "../activity";
 import { AccountBar } from "./deploy/AccountBar";
 import { Detail } from "./deploy/Detail";
 import { PlanReview } from "./deploy/PlanReview";
+import { confirmedDeletion } from "./deploy/activity-model";
 import type { RailRow } from "./deploy/Rail";
 import { Teardown } from "./deploy/Teardown";
 import { KeepDeployedName } from "./deploy/KeepDeployedName";
@@ -66,8 +67,6 @@ export function Deploy() {
   const { profile, overviewQuery, statusQuery, discoveryQuery, status, discovery, problem, target } = observation;
   const connectionKey = observation.contextKey;
   const refreshDeployment = useRefreshDeployment();
-  const currentConnection = useRef(connectionKey);
-  currentConnection.current = connectionKey;
   const queryClient = useQueryClient();
   const machineQuery = useDockerStatus();
   const dockerStart = useDockerStart();
@@ -75,23 +74,18 @@ export function Deploy() {
   const runtimeOperations = useQuery({ ...operationsQuery(), enabled: false });
   const overview = overviewQuery.data ? withDockerStatus(overviewQuery.data, machineQuery.status ?? unavailableDockerStatus("Checking Docker…")) : undefined;
   const refreshInFlight = useRef(false);
-  const [review, setReview] = useState<{ key: string; currentSource: boolean }>();
+  const [review, setReview] = useState<{ key: string; currentSource: boolean; scope?: string }>();
   const reviewKey = review?.key;
   const reviewCurrentSource = review?.currentSource ?? false;
   const synthesizeButton = useRef<HTMLButtonElement>(null);
   const reviewButton = useRef<HTMLButtonElement | null>(null);
   const [preparing, setPreparing] = useState<string>();
   const preparingConnection = useRef<string | undefined>(undefined);
-  const [teardown, setTeardown] = useState<{
-    deployment: string;
-    mode: "dev" | "prod";
-    region?: string;
-  }>();
+  const [teardownScope, setTeardownScope] = useState<string>();
   const teardownButton = useRef<HTMLButtonElement | null>(null);
   const [keepName, setKeepName] = useState<{ stage: string; mode: "dev" | "prod"; deployAs: string }>();
   const [liveEvents, setLiveEvents] = useState<Record<string, StackEventView[]>>({});
   const startedHere = useRef(new Set<string>());
-  const startedConnections = useRef(new Map<string, string>());
   /** What to do once a job this page started succeeds: one operation after another. */
   const afterSuccess = useRef(new Map<string, () => void>());
 
@@ -111,12 +105,7 @@ export function Deploy() {
     },
   } : undefined;
 
-  useEffect(() => {
-    setReview(undefined);
-    setTeardown(undefined);
-    // Follow-up actions must not acquire a new actor after their starting context changes.
-    afterSuccess.current.clear();
-  }, [connectionKey]);
+  useEffect(() => { setReview(undefined); }, [connectionKey]);
 
   const jobs = overview?.jobs ?? [];
   const runningFor = (name: string | undefined) =>
@@ -129,6 +118,30 @@ export function Deploy() {
 
   const selectedName = target?.name;
   const selectedContext = status?.context ?? discovery?.context;
+  const detail = status?.detail;
+  const ownershipConflict = target && detail && [detail, ...detail.stacks.map(stack => stack.identity)].some(owner =>
+    owner && (target.appId && owner.appId && owner.appId !== target.appId || target.stage && owner.stage && owner.stage !== target.stage));
+  // An implicit development target has no account or region pin. A new status
+  // read can change the observed destination or caller under the same profile.
+  const observed = target && profile && !problem && !overviewQuery.error && !overviewQuery.isPlaceholderData
+    && !observation.retained && !ownershipConflict && status?.deployment === target.name && status.context.profile === profile
+    && status.context.account && status.context.region
+    && (!detail || detail.name === target.name && detail.mode === target.mode
+      && detail.account === status.context.account && detail.region === status.context.region)
+    && (!target.account || target.account === status.context.account) && (!target.region || target.region === status.context.region)
+    ? {
+        scope: JSON.stringify([connectionKey, target.appId, target.stage, status.context.account, status.context.region, status.context.arn]),
+        profile, deployment: target.name, mode: target.mode, account: status.context.account, region: status.context.region,
+      }
+    : undefined;
+  const destination = detail ? observed : undefined;
+  // A profile can resolve to a different account or caller while discard runs.
+  const currentConnection = useRef(observed?.scope);
+  currentConnection.current = observed?.scope;
+  useEffect(() => { afterSuccess.current.clear(); }, [observed?.scope]);
+  // Check during render so a switch cannot start a review under the new actor.
+  const teardown = destination?.scope === teardownScope ? destination : undefined;
+  useEffect(() => { setTeardownScope(undefined); }, [destination?.scope]);
 
   const rows: RailRow[] = useMemo(() => {
     const targets = overview?.targets ?? [];
@@ -179,11 +192,11 @@ export function Deploy() {
       const then = afterSuccess.current.get(job.id);
       afterSuccess.current.delete(job.id);
       if (then && job.status === "succeeded") then();
-      if (startedHere.current.has(job.id) && job.status === "failed")
+      if (startedHere.current.has(job.id) && job.status === "failed" && !confirmedDeletion(job))
         toast(`${job.title} failed: ${job.summary ?? "see Activity"}`);
       if (
         startedHere.current.has(job.id) &&
-        job.status === "succeeded" &&
+        (job.status === "succeeded" || confirmedDeletion(job)) &&
         job.summary &&
         job.summary !== "Done." &&
         job.kind !== "deploy-plan"
@@ -211,10 +224,8 @@ export function Deploy() {
       params: Record<string, string | boolean | undefined>,
     ): Promise<JobView | undefined> => {
       try {
-        const capturedConnection = currentConnection.current;
         const job = kind === "docker-start" ? await dockerStart.start() : await deployApi.operate(kind, params);
         startedHere.current.add(job.id);
-        startedConnections.current.set(job.id, capturedConnection);
         openActivity(job.id);
         // The live stream may already have reported this job further along: keep that.
         queryClient.setQueryData(
@@ -256,13 +267,14 @@ export function Deploy() {
   ]), [refreshDeployment, queryClient]);
   const deploymentProgress = useDeploymentProgress(connectionKey, applying, jobs, refreshAfterDeployment);
 
-  const synthesize = async () => {
+  const synthesize = async (changeSets?: { account: string; region: string }) => {
     if (!row || !profile || preparingConnection.current === connectionKey || activeJob) return;
     const connection = connectionKey;
     preparingConnection.current = connection;
     setPreparing(connection);
     try {
-      await operate("deploy-plan", { deployment: row.name, profile, review: "template" });
+      await operate("deploy-plan", { deployment: row.name, profile,
+        ...(changeSets ? { review: "change-set", account: changeSets.account, region: changeSets.region } : { review: "template" }) });
     } finally {
       if (preparingConnection.current === connection) preparingConnection.current = undefined;
       setPreparing(current => current === connection ? undefined : current);
@@ -291,7 +303,9 @@ export function Deploy() {
             // The selected deployment as its own status read it (in its pinned region), else as discovery saw it.
             name: row.name,
             target: row.target,
-            match: status ? status.targets.find((entry) => entry.name === row.name) : row.match,
+            match: ownershipConflict && row.target ? { ...row.target, status: "conflict",
+              detail: "The AWS stacks identify a different app or stage. Check the selected AWS profile and the app ID and stage in cdk-app/cdk.json before deleting." }
+              : status ? status.targets.find((entry) => entry.name === row.name) : row.match,
             deployment: status ? status.detail : row.deployment,
             detail: status?.detail,
             context: selectedContext,
@@ -309,6 +323,7 @@ export function Deploy() {
       overview,
       awsKnown,
       status,
+      ownershipConflict,
       discovery,
       selectedContext,
       profile,
@@ -334,6 +349,15 @@ export function Deploy() {
     && !finding.actions.some(action => action.plan === currentPlan?.key));
   const blocked = !profile || !selectedContext || !awsKnown || Boolean(problem)
     || findings.some(finding => finding.severity === "blocking" && finding.scope !== "local" && finding.code !== "OPERATION_UNVERIFIED");
+  const reviewTarget = observed && observed.scope === review?.scope && !blocked && !pending
+    && !activeJob && !deploymentProgress && !plansQuery.error ? observed : undefined;
+  const canReplan = (plan: PlanView, createSecrets: boolean) => Boolean(reviewTarget && plan.key === reviewKey
+    && plan.identity.deployment === reviewTarget.deployment && plan.identity.mode === reviewTarget.mode
+    && plan.identity.account === reviewTarget.account && plan.identity.region === reviewTarget.region
+    && (plan.result && !createSecrets || plan.profile === reviewTarget.profile)
+    && (!createSecrets || !plan.result && !plan.expired && plan.review === "change-set" && plan.status === "needs-secrets"
+      && plan.synthesis?.current && currentPlan?.key === plan.key && currentPlan.status === "needs-secrets"
+      && !currentPlan.expired && currentPlan.synthesis?.current));
 
   const act = (action: Action, trigger?: HTMLButtonElement) => {
     if (!row || !profile) return;
@@ -357,7 +381,7 @@ export function Deploy() {
         break;
       case "review-plan":
         reviewButton.current = trigger ?? synthesizeButton.current;
-        setReview(action.plan ? { key: action.plan, currentSource: action.plan === currentPlan?.key && currentPlan.synthesis !== undefined } : undefined);
+        setReview(action.plan ? { key: action.plan, scope: observed?.scope, currentSource: action.plan === currentPlan?.key && currentPlan.synthesis !== undefined } : undefined);
         break;
       case "discard-plan":
         void operate("deploy-discard", { plan: action.plan, profile });
@@ -384,8 +408,12 @@ export function Deploy() {
         void operate("docker-start", {});
         break;
       case "delete":
+        if (!destination) {
+          toast("Refresh deployment status before reviewing deletion.");
+          return;
+        }
         teardownButton.current = trigger ?? null;
-        setTeardown({ deployment: name, mode: row.mode, region: selectedContext?.region ?? row.target?.region });
+        setTeardownScope(destination.scope);
         break;
       case "deploy-as":
         if (row.target?.stage && action.deployAs) setKeepName({ stage: row.target.stage, mode: row.mode, deployAs: action.deployAs });
@@ -526,6 +554,13 @@ export function Deploy() {
           planKey={reviewKey}
           busy={reviewBusy}
           currentSource={reviewCurrentSource}
+          prepareChangeSets={reviewTarget?.mode === "prod" && currentPlan && currentPlan.key === reviewKey
+            && currentPlan.status === "ready" && !currentPlan.expired && currentPlan.synthesis?.current
+            ? { ...reviewTarget, onPrepare: () => {
+                setReview(undefined);
+                void synthesize(reviewTarget);
+              } }
+            : undefined}
           runtimeGate={runtimeGate}
           returnFocusRef={reviewButton}
           onClose={() => setReview(undefined)}
@@ -543,31 +578,23 @@ export function Deploy() {
             setReview(undefined);
             void operate("deploy-discard", { plan: plan.key, profile });
           }}
+          canReplan={canReplan}
           onReplan={(plan, createSecrets) => {
+            if (!reviewTarget || !canReplan(plan, createSecrets)) return;
             setReview(undefined);
             if (plan.result) {
-              void operate("deploy-plan", {
-                deployment: plan.identity.deployment,
-                profile,
-                review: plan.review,
-              });
+              void synthesize();
               return;
             }
-            void operate("deploy-discard", {
-              plan: plan.key,
-              profile,
-            }).then((job) => {
-              if (job && startedConnections.current.get(job.id) === currentConnection.current)
-                afterSuccess.current.set(
-                  job.id,
-                  () =>
-                    void operate("deploy-plan", {
-                      deployment: plan.identity.deployment,
-                      profile,
-                      review: plan.review,
-                      ...(createSecrets ? { createSecrets: true } : {}),
-                    }),
-                );
+            const { scope, profile, deployment, account, region } = reviewTarget;
+            void operate("deploy-discard", { plan: plan.key, profile }).then((job) => {
+              if (!job || currentConnection.current !== scope) return;
+              afterSuccess.current.set(job.id, () => {
+                if (currentConnection.current !== scope) return;
+                void operate("deploy-plan", { deployment, profile, ...(createSecrets
+                  ? { review: "change-set", account, region, createSecrets: true }
+                  : { review: "template" }) });
+              });
             });
           }}
         />
@@ -580,27 +607,23 @@ export function Deploy() {
           onClose={() => setKeepName(undefined)}
         />
       ) : null}
-      {teardown && profile ? (
+      {teardown ? (
         <Teardown
-          deployment={teardown.deployment}
-          mode={teardown.mode}
-          profile={profile}
-          region={teardown.region}
+          {...teardown}
           busy={runningFor(teardown.deployment)?.title}
           runtimeGate={teardown.mode === "dev" ? runtimeGate : undefined}
           returnFocusRef={teardownButton}
-          onClose={() => setTeardown(undefined)}
+          onClose={() => setTeardownScope(undefined)}
           onDelete={({ confirm, retainFailed, review }) => {
             if (teardown.mode === "dev" && runtimeGate) return;
-            const target = teardown;
-            setTeardown(undefined);
+            setTeardownScope(undefined);
             void operate("destroy", {
-              deployment: target.deployment,
-              mode: target.mode,
-              profile,
+              deployment: teardown.deployment,
+              mode: teardown.mode,
+              profile: teardown.profile,
+              region: teardown.region,
               confirm,
               review,
-              ...(target.region ? { region: target.region } : {}),
               ...(retainFailed ? { retainFailed: true } : {}),
             });
           }}

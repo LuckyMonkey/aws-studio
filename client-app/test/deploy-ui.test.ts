@@ -156,6 +156,33 @@ test("Activity ignores delayed job events while accepting completion without ano
   assert.equal(current()?.status, "succeeded", "late progress cannot resurrect a terminal job");
 });
 
+test("Activity reports later AWS deletion proof, keeps the failed exit code and allows fresh synthesis", async () => {
+  const running: JobView = { id: "verified-delete", kind: "destroy", title: "Delete my-aws-app",
+    deployment: "my-aws-app", params: { deployment: "my-aws-app", mode: "dev", profile: "dev" },
+    status: "running", execution: "running", startedAt: "2026-11-04T12:00:00Z", lastSeq: 0 };
+  const failed: JobView = { ...running, status: "failed", execution: "finished", outcome: "uncertain", exitCode: 1,
+    endedAt: "2026-11-04T12:00:10Z", summary: "Final check failed.", lastSeq: 1 };
+  const verified: JobView = { ...failed, outcome: "confirmed", summary: "All 6 reviewed stacks deleted.",
+    completionDetail: "CloudFormation verified deletion after the command failed. Retained resources and managed secrets are separate." };
+  render({ ...deploymentAnswers(), "/deploy/overview": overview({ jobs: [running] }), "/operations": { jobs: [running] },
+    [`/operations/${running.id}/log`]: { job: failed, lines: [{ seq: 1, stream: "err", text: "Final check failed.", at: failed.endedAt }] } });
+  const panel = ui.within(await ui.screen.findByRole("region", { name: "Activity" }));
+  ui.fireEvent.click(panel.getByRole("button", { name: /^Activity:/ }));
+  await panel.findByTitle(/Delete my-aws-app · Running/);
+  ui.act(() => { emit("operation-job", failed); emit("deploy-job", failed); });
+  ui.fireEvent.click(await panel.findByTitle(/Delete my-aws-app · Outcome uncertain/));
+  await panel.findByRole("button", { name: "Ask in Conversation" });
+  ui.act(() => { emit("operation-job", verified); emit("deploy-job", verified); });
+  await panel.findByText("All 6 reviewed stacks deleted.");
+  assert.ok(panel.getByText(verified.completionDetail!));
+  assert.ok(panel.getByText(/exit 1/));
+  assert.ok(panel.getByText("Delete my-aws-app: Deleted (command failed)"));
+  assert.equal(panel.queryByRole("button", { name: "Ask in Conversation" }), null);
+  assert.equal(panel.getByTitle(/Delete my-aws-app · Deleted/).getAttribute("data-status"), "failed");
+  assert.equal((ui.screen.getByRole("button", { name: "Synthesize" }) as HTMLButtonElement).disabled, false);
+  assert.deepEqual(operations(), []);
+});
+
 test("deployment progress waits for a final read, and a rejected read returns to actionable findings", async () => {
   const running: JobView = { id: "progress-apply", kind: "deploy-apply", title: "Deploy fixture", deployment: "fixture", params: {}, status: "running", startedAt: "2026-11-08", lastSeq: 0 };
   let reject!: (error: Error) => void, calls = 0;
@@ -330,7 +357,7 @@ for (const confirmed of [false, true]) test(`runtime stop completion returns del
   function Review() {
     const [blocked, setBlocked] = useState(true), [waiting, setWaiting] = useState(false);
     finish = () => setBlocked(false);
-    return h(dialogs.Teardown, { deployment: teardown.deployment, mode: "dev", profile: "dev", busy: undefined, onClose() {}, onDelete() {},
+    return h(dialogs.Teardown, { deployment: teardown.deployment, mode: "dev", profile: "dev", scope: "focus", account: context.account, region: context.region, busy: undefined, onClose() {}, onDelete() {},
       runtimeGate: blocked ? { reason: "Stop local runtime before changing development resources.", action: waiting ? "Waiting for local runtime…" : "Stop local runtime", disabled: waiting, onAction: () => setWaiting(true) } : undefined,
     });
   }
@@ -728,6 +755,87 @@ function deploymentAnswers() {
     "/deploy/status": { ok: true, value: { ...discovery(), deployment: "my-aws-app" } } };
 }
 
+function productionTemplate(): PlanView {
+  const plan = synthesizedPlan();
+  return { ...plan, key: "template-prod", planId: "plan-template-prod", profile: "prod",
+    identity: { ...plan.identity, deployment: "my-aws-app-prod", mode: "prod" },
+    confirmation: { level: "name", reasons: ["Production"] } };
+}
+
+async function openProductionPlan(plan: PlanView, summary = synthesisSummary(plan)) {
+  render({ ...deploymentAnswers(), "/deploy/plans": [summary], [`/deploy/plans/${summary.key}`]: plan });
+  await ui.screen.findByRole("heading", { name: /my-aws-app Dev/ });
+  ui.act(() => activeStudio.setMode("prod"));
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Review plan" }));
+  await ui.screen.findByRole("region", { name: "Deployment summary" });
+}
+
+test("production synthesis is read-only until explicit preparation, which keeps the template and never applies", async () => {
+  const plan = productionTemplate();
+  render({ ...deploymentAnswers(), [`/deploy/plans/${plan.key}`]: plan });
+  await ui.screen.findByRole("heading", { name: /my-aws-app Dev/ });
+  ui.act(() => activeStudio.setMode("prod"));
+  await ui.screen.findByRole("heading", { name: /my-aws-app-prod Prod/ });
+  const synthesize = ui.screen.getByRole("button", { name: "Synthesize" });
+  await ui.waitFor(() => assert.equal((synthesize as HTMLButtonElement).disabled, false));
+  ui.fireEvent.click(synthesize);
+  await ui.waitFor(() => assert.deepEqual(operations(), [{ kind: "deploy-plan", params: {
+    deployment: plan.identity.deployment, profile: "prod", review: "template",
+  } }]));
+  answers["/deploy/plans"] = [synthesisSummary(plan)];
+  ui.act(() => {
+    emit("deploy-job", { ...job("deploy-plan", {}), id: "job-1", deployment: plan.identity.deployment, status: "succeeded", planId: plan.key });
+    emit("deploy-changed", { profile: "prod", deployment: plan.identity.deployment });
+  });
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Review plan" }));
+  const prepare = await ui.screen.findByRole("button", { name: "Prepare change sets" });
+  assert.ok(ui.screen.getByText(/synthesizes the current source again and writes CloudFormation change sets to AWS. It does not deploy/));
+  assert.equal(ui.screen.queryByRole("button", { name: "Deploy production" }), null);
+  assert.equal(ui.screen.queryByLabelText("Type my-aws-app-prod to apply"), null);
+  assert.equal(operations().length, 1);
+  ui.fireEvent.click(prepare);
+  await ui.waitFor(() => assert.deepEqual(operations().slice(1), [{ kind: "deploy-plan", params: {
+    deployment: plan.identity.deployment, profile: "prod", account: context.account, region: context.region, review: "change-set",
+  } }]));
+  assert.equal(ui.screen.queryByRole("dialog"), null);
+});
+
+for (const mismatch of ["profile", "account", "region", "deployment", "source"] as const)
+  test(`a production template cannot prepare for another ${mismatch}`, async () => {
+    const plan = productionTemplate();
+    await openProductionPlan({ ...plan, profile: mismatch === "profile" ? "dev" : plan.profile,
+      synthesis: { current: mismatch !== "source" },
+      identity: { ...plan.identity, ...(["account", "region", "deployment"].includes(mismatch) ? { [mismatch]: "other" } : {}) },
+    }, synthesisSummary(plan));
+    assert.equal(ui.screen.queryByRole("button", { name: "Prepare change sets" }), null);
+    assert.equal(ui.screen.queryByRole("button", { name: "Deploy production" }), null);
+    assert.deepEqual(operations(), []);
+  });
+
+test("a newer plan revokes preparation from an open production template", async () => {
+  const plan = productionTemplate();
+  await openProductionPlan(plan);
+  assert.ok(ui.screen.getByRole("button", { name: "Prepare change sets" }));
+  answers["/deploy/plans"] = [synthesisSummary(plan), { ...synthesisSummary(plan), key: "newer", createdAt: "2026-11-06T12:00:00Z" }];
+  ui.act(() => emit("deploy-changed", { profile: "prod", deployment: plan.identity.deployment }));
+  await ui.screen.findByText(/open the latest plan for this profile/);
+  assert.equal(ui.screen.queryByRole("button", { name: "Prepare change sets" }), null);
+  assert.deepEqual(operations(), []);
+});
+
+for (const risk of ["True", "Conditional", "Unknown", "remove"] as const)
+  test(`a production change set with ${risk} removal or replacement risk cannot be applied`, async () => {
+    const plan = productionTemplate();
+    await openProductionPlan({ ...plan, review: "change-set", stacks: plan.stacks.map(stack => ({
+      ...stack, changes: stack.changes.map(change => ({ ...change,
+        action: risk === "remove" ? "remove" : "modify", replacement: risk === "remove" ? "False" : risk })),
+    })) });
+    assert.ok(ui.screen.getByText(/Production blocks removals and possible replacements/));
+    assert.equal(ui.screen.queryByRole("button", { name: "Deploy production" }), null);
+    assert.equal(ui.screen.queryByLabelText("Type my-aws-app-prod to apply"), null);
+    assert.deepEqual(operations(), []);
+  });
+
 test("synthesis produces a plan card whose review deploys the prepared assembly", async () => {
   const plan = synthesizedPlan();
   render({ ...deploymentAnswers(), [`/deploy/plans/${plan.key}`]: plan });
@@ -876,6 +984,87 @@ test("the deployed card reveals its exact stacks and opens reviewed destruction 
   assert.equal(document.activeElement, destroy);
   assert.equal(operations().length, 0);
 });
+
+async function openDevelopmentTeardown(review: Partial<TeardownPlanView> = {}) {
+  const deployment = deployed("my-aws-app", "dev");
+  const target = { ...overview().targets[0]!, stage: "dev", appId: "fixture-app-id" };
+  const observed = { ...discovery([deployment]), deployment: deployment.name, detail: { ...deployment, events: [], changeSets: [] } };
+  const plan: TeardownPlanView = {
+    key: "scope-review", expiresAt: "2099-01-01T00:00:00Z", deployment: deployment.name, mode: "dev",
+    account: context.account, region: context.region, stacks: [], leftInPlace: [], remains: [], secrets: [], record: true, ...review,
+  };
+  render({
+    "/deploy/overview": overview({ targets: [target, overview().targets[1]!] }),
+    "/deploy/status": { ok: true, value: observed }, "/deploy/teardown": { ok: true, value: plan },
+  });
+  const title = await ui.screen.findByText("Deployed · 1 stack");
+  ui.fireEvent.click(title.closest("details")!.querySelector("summary")!);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Destroy…" }));
+  return observed;
+}
+
+for (const source of ["deployment app ID", "stack stage"] as const)
+  test(`a conflicting ${source} closes teardown and explains the ownership mismatch`, async () => {
+    const observed = await openDevelopmentTeardown();
+    const input = await ui.screen.findByLabelText("Type my-aws-app to delete it");
+    ui.fireEvent.change(input, { target: { value: observed.deployment } });
+    const detail = source === "deployment app ID" ? { ...observed.detail, appId: "other-app" }
+      : { ...observed.detail, stacks: observed.detail.stacks.map(stack => ({ ...stack, identity: { ...stack.identity, stage: "other-stage" } })) };
+    answers["/deploy/status"] = { ok: true, value: { ...observed, detail } };
+    ui.act(() => emit("deploy-stacks", { profile: "dev", deployment: observed.deployment }));
+    await ui.screen.findByText(/different app or stage. Check the selected AWS profile/);
+    assert.equal(ui.screen.queryByRole("dialog"), null);
+    assert.equal(ui.screen.queryByRole("button", { name: "Destroy…" }), null);
+    assert.deepEqual(operations(), []);
+  });
+
+for (const change of ["profile switch", "mode switch", "caller change", "account change", "region change", "status failure"] as const) test(`typed teardown confirmation is cleared on ${change}`, async () => {
+  const observed = await openDevelopmentTeardown();
+  const input = await ui.screen.findByLabelText("Type my-aws-app to delete it");
+  ui.fireEvent.change(input, { target: { value: observed.deployment } });
+  assert.equal((ui.screen.getByRole("button", { name: "Delete my-aws-app" }) as HTMLButtonElement).disabled, false);
+  if (change === "profile switch") ui.act(() => activeStudio.setAwsProfile("dev", "prod"));
+  else if (change === "mode switch") ui.act(() => activeStudio.setMode("prod"));
+  else {
+    const account = change === "account change" ? "555566667777" : context.account;
+    const region = change === "region change" ? "us-west-2" : context.region;
+    const arn = change === "caller change" ? `arn:aws:iam::${account}:role/Other` : context.arn.replace(context.account, account);
+    answers["/deploy/status"] = change === "status failure"
+      ? { ok: false, problem: { kind: "failed", message: "Cannot read status." } }
+      : { ok: true, value: { ...observed, context: { ...context, account, region, arn }, detail: { ...observed.detail, account, region } } };
+    ui.act(() => emit("deploy-stacks", { profile: "dev", deployment: observed.deployment }));
+  }
+  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog"), null));
+  const reviews = requested.filter(path => path.startsWith("/deploy/teardown"));
+  assert.equal(reviews.length, 1, "a change must not fetch the old deployment through a new profile");
+  assert.deepEqual(Object.fromEntries(new URL(reviews[0]!, "http://localhost").searchParams),
+    { profile: "dev", mode: "dev", deployment: observed.deployment, region: context.region });
+  assert.equal(operations().length, 0);
+});
+
+test("a failed teardown refresh removes the cached review and typed confirmation", async () => {
+  const observed = await openDevelopmentTeardown();
+  const input = await ui.screen.findByLabelText("Type my-aws-app to delete it");
+  ui.fireEvent.change(input, { target: { value: observed.deployment } });
+  const initial = answers["/deploy/teardown"];
+  answers["/deploy/teardown"] = new Response(JSON.stringify({ error: "Review unavailable" }), { status: 409 });
+  await ui.act(async () => { await clients[0]!.invalidateQueries({ queryKey: ["deploy", "teardown"] }); });
+  await ui.screen.findByText(/Review unavailable/);
+  assert.equal(ui.screen.queryByLabelText("Type my-aws-app to delete it"), null);
+  answers["/deploy/teardown"] = initial;
+  await ui.act(async () => { await clients[0]!.invalidateQueries({ queryKey: ["deploy", "teardown"] }); });
+  assert.equal((await ui.screen.findByLabelText("Type my-aws-app to delete it") as HTMLInputElement).value, "");
+  assert.equal(operations().length, 0);
+});
+
+for (const mismatch of [{ account: "555566667777" }, { region: "us-west-2" }, { deployment: "different" }, { mode: "prod" }] as const)
+  test(`teardown refuses a review for another ${Object.keys(mismatch)[0]}`, async () => {
+    await openDevelopmentTeardown(mismatch);
+    await ui.screen.findByText(/deletion review does not match/i);
+    assert.equal(ui.screen.queryByLabelText("Type my-aws-app to delete it"), null);
+    assert.equal((ui.screen.getByRole("button", { name: "Delete my-aws-app" }) as HTMLButtonElement).disabled, true);
+    assert.equal(operations().length, 0);
+  });
 
 test("synthesis leaves the deployed card inspectable and disables overlapping destruction", async () => {
   const deployment = deployed("my-aws-app", "dev");

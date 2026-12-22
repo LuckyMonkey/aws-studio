@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { TeardownPlan } from "aws-studio/cli/destroy";
 import type { JobView, OperationIntent, OperationRecord } from "../../shared/operations";
 import { OPERATIONS_VERSION } from "../../shared/operations";
-import { teardownReviewPath } from "../deploy/plans";
+import { teardownReviewPath, type ScopedTeardownPlan } from "../deploy/plans";
 import type { StackHookRunView } from "../../shared/stack-hooks";
 
 interface TeardownReceipt {
@@ -19,7 +19,7 @@ interface TeardownReceipt {
   readonly stackHookRun?: StackHookRunView;
 }
 
-function scopedTeardownReceipt(state: string, intent: OperationIntent): { review: TeardownPlan; receipt: TeardownReceipt } | undefined {
+export function scopedTeardownReceipt(state: string, intent: OperationIntent): { review: TeardownPlan & Pick<ScopedTeardownPlan, "scope">; receipt: TeardownReceipt } | undefined {
   if (intent.version !== OPERATIONS_VERSION || intent.request.kind !== "destroy" || intent.view.kind !== "destroy") return;
   try {
     const file = teardownReviewPath(state, String(intent.request.params.review));

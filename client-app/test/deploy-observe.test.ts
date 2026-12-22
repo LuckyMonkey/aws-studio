@@ -21,6 +21,17 @@ function fixture(t: TestContext) {
   return { observer, requests, config };
 }
 
+test("profile identity in a stage's declared region stays separate from its default region", async t => {
+  const { observer, requests } = fixture(t);
+  const defaultRegion = observer.identity("dev", true);
+  const pinnedRegion = observer.identity("dev", true, "us-west-2");
+  assert.equal(requests.length, 2);
+  assert.ok(!requests[0]!.spec.args.includes("--region"));
+  assert.deepEqual(requests[1]!.spec.args.slice(-3), ["--region", "us-west-2", "--json"]);
+  for (const request of requests) request.resolve(success({ context: {} }));
+  await Promise.all([defaultRegion, pinnedRegion]);
+});
+
 test("normal and forced reads share pending work even after the completed-cache TTL would have elapsed", async t => {
   let now = 1_000;
   t.mock.method(Date, "now", () => now);

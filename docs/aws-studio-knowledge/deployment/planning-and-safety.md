@@ -32,6 +32,10 @@ frontend publication have independent review/effect boundaries described in the
 
 Use the [production procedure](../../playbooks/prod-deployment.md) for authorized operations. Source work or this wiki never authorizes deployment. A template plan can be read-oriented, but change-set preparation writes AWS review objects; `--create-secrets` also writes new secrets.
 
+In Studio the active declaration mode selects the project's deployment stage and its AWS profile. The default development stage and explicitly named development stages can use the verified profile for either or both missing account and region. Production requires a declared account. Either mode can use the profile's region when the stage omits it. A declared region takes precedence over the profile default, and account pins must match the caller.
+
+[The operation registry](../../../client-app/server/deploy/registry.ts) resolves unpinned fields independently of request parameters and saved evidence before preparing cloud changes, applying, discarding or deleting. The independent worker checks the accepted destination again. Plans must match the selected profile and resolved destination. Applying requires current synthesis. [Teardown review](operations.md) also checks the observed application and stage.
+
 The enforcement core is [packages/aws-studio/cli/deploy.ts](../../../packages/aws-studio/cli/deploy.ts), not only the Studio buttons:
 
 | Gate | Enforcement / result |

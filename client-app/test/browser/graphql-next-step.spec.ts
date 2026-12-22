@@ -18,7 +18,7 @@ const outdated = withChainLink(ready, { id: "pothos-generated", kind: "derived",
 
 /** The journey from everything out of sync to all approved, by agent and by hand. */
 const journey: readonly { readonly name: string; readonly chain: GraphQLChain; readonly task?: CodingTask; readonly section?: string; readonly says: RegExp; readonly main: string | null }[] = [
-  { name: "out of sync", chain: uncheckedChainFixture(changedDatabase), says: /database contract changed/, main: "Check again" },
+  { name: "out of sync", chain: uncheckedChainFixture(changedDatabase), says: /database contract changed/, main: "Update contract" },
   { name: "checked", chain: changed, says: /^Project changed/, main: "Propagate with agent" },
   { name: "agent working", chain: changed, task: run("running"), says: /working on client operations, stage 3 of 3/, main: "View agent progress" },
   { name: "agent ready", chain: changed, task: run("awaiting_review", { status: "ready" }), says: /passed its checks/, main: "Review agent update" },
@@ -95,11 +95,109 @@ test("the header opens the agent run it describes", async ({ page, studio }) => 
   await expect(page.getByRole("region", { name: "Coding", exact: true }).or(page.getByRole("tab", { name: "Coding", exact: true })).first()).toBeVisible();
 });
 
+const updatePath = "/api/commands/contract%3Aupdate";
+const updateOutput = "Contract hashes match. Offline checks passed through React Query, consumer types and persisted operations. Approval is pending.";
+
+test("a tab joining an update sees the current step and reloads the hashes when it finishes", async ({ page, studio }) => {
+  let updated = false;
+  studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: uncheckedChainFixture(updated ? {} : changedDatabase) }));
+  await studio.goto("/graphql/schema");
+  const header = page.locator('[data-ui="graphql-chain"]');
+  await expect(header.getByRole("button", { name: "Update contract", exact: true })).toBeEnabled();
+  const progress = { startedAt: new Date().toISOString(), message: "Generating Prisma and Access Graph outputs…" };
+  await studio.emit("hello", { contractUpdate: progress });
+  await expect(header.getByRole("status")).toHaveText(progress.message);
+  await expect(header.getByRole("button", { name: "Updating contract…" })).toBeDisabled();
+  await studio.emit("contract-update", { ...progress, message: "Running offline API checks…" });
+  await expect(header.getByRole("status")).toHaveText("Running offline API checks…");
+  updated = true;
+  await studio.emit("contract-update", null);
+  await expect(header.getByRole("button", { name: /: Hashes match$/ })).toHaveCount(3);
+  expect(studio.requests.filter(request => request.method === "POST")).toEqual([]);
+});
+
+test("Update contract reports a failed check and retries once without opening Coding or granting approval", async ({ page, studio }) => {
+  let updated = false, attempts = 0, release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: uncheckedChainFixture(updated ? {} : changedDatabase) }));
+  studio.reply("POST", updatePath, async route => {
+    if (++attempts === 1) return route.fulfill({ json: { command: "contract:update", exitCode: 1, durationMs: 1,
+      output: "No new hashes or approvals were recorded. React Query consumer types failed." } });
+    await running;
+    updated = true;
+    return route.fulfill({ json: { command: "contract:update", exitCode: 0, durationMs: 2, output: updateOutput } });
+  });
+  await studio.goto("/graphql/schema");
+  const header = page.locator('[data-ui="graphql-chain"]');
+  const update = header.getByRole("button", { name: "Update contract", exact: true });
+  await expect(update).toBeEnabled();
+  await update.press("Enter");
+  const failure = page.getByRole("alert").filter({ hasText: "React Query consumer types failed." });
+  await expect(failure).toContainText("No new hashes or approvals were recorded.");
+  await expect(update).toBeEnabled();
+  await expect(header.getByRole("status")).toHaveText(/database contract changed/);
+  expect(attempts).toBe(1);
+  const sourceReads = () => studio.requests.filter(request => request.path === "/api/graphql/workspace").length;
+  const beforeRetry = sourceReads();
+  await update.click();
+  const busy = header.getByRole("button", { name: "Updating contract…", exact: true });
+  try {
+    await expect(busy).toBeDisabled();
+    await expect(busy).toHaveAttribute("aria-busy", "true");
+    await expect(header.getByRole("button", { name: "Check again", exact: true })).toBeDisabled();
+    await expect(failure).toHaveCount(0);
+    await expect.poll(() => attempts).toBe(2);
+  } finally { release(); }
+  await expect(page.getByText(updateOutput, { exact: true })).toBeVisible();
+  await expect(header.getByRole("status")).toHaveText(/hashes match your files/);
+  await expect(header.getByRole("button", { name: /: Hashes match$/ })).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Coding tasks", exact: true })).toHaveCount(0);
+  expect(sourceReads()).toBeGreaterThan(beforeRetry);
+  const writes = studio.requests.filter(request => request.method === "POST");
+  expect(writes.map(request => request.path)).toEqual([updatePath, updatePath]);
+  for (const request of writes) expect(request.body).toEqual({ confirmed: true, requestKey: expect.any(String) });
+  expect(writes[0]!.body).not.toEqual(writes[1]!.body);
+});
+
+test("a new table previews the private test change and one keyboard action submits only the reviewed digest", async ({ page, studio }) => {
+  const plan = { digest: "b".repeat(64), models: ["InternalNote"], file: "compute/http/graphql-api/schema/client-access.test.ts",
+    previousList: '["ProjectMember"]', nextList: '["InternalNote", "ProjectMember"]' };
+  let updated = false;
+  studio.reply("GET", "/api/graphql/chain", route => route.fulfill({ json: uncheckedChainFixture(updated ? {} : changedDatabase) }));
+  studio.reply("GET", "/api/graphql/chain/private-models", route => route.fulfill({ json: updated ? null : plan }));
+  studio.reply("POST", updatePath, route => {
+    updated = true;
+    return route.fulfill({ json: { command: "contract:update", exitCode: 0, durationMs: 2, output: `Updated the private model inventory. ${updateOutput}` } });
+  });
+  await studio.goto("/graphql/schema");
+  const header = page.locator('[data-ui="graphql-chain"]');
+  const update = header.getByRole("button", { name: "Keep private and update", exact: true });
+  await expect(update).toHaveAttribute("data-variant", "primary");
+  await expect(header.getByRole("status")).toContainText("Keep InternalNote out of GraphQL?");
+  await expect(header.getByRole("button", { name: "Update contract", exact: true })).toHaveCount(0);
+  const preview = header.getByRole("button", { name: "Review test change", exact: true });
+  await preview.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Private model test" });
+  await expect(dialog.getByText(plan.file, { exact: true })).toBeVisible();
+  await expect(dialog.locator("pre")).toHaveText([plan.previousList, plan.nextList]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
+  expect(studio.requests.filter(request => request.method === "POST")).toEqual([]);
+  await update.press("Enter");
+  await expect(page.getByText(/Updated the private model inventory\. Contract hashes match\./)).toBeVisible();
+  await expect(header.getByRole("status")).toHaveText(/hashes match your files/);
+  await expect(preview).toHaveCount(0);
+  expect(studio.requests.filter(request => request.method === "POST")).toEqual([
+    { method: "POST", path: updatePath, body: { confirmed: true, requestKey: expect.any(String), privateModels: plan.digest } },
+  ]);
+});
+
 test("a check started from the header keeps its button, fill and focus until the next step is known", async ({ page, studio }) => {
   let phase: "stale" | "checking" | "ready" = "stale";
   studio.reply("GET", "/api/graphql/chain", route => {
     if (new URL(route.request().url()).search.includes("check=")) phase = "checking";
-    return route.fulfill({ json: phase === "stale" ? uncheckedChainFixture(changedDatabase) : phase === "checking" ? { ...uncheckedChainFixture(changedDatabase), inspection: { status: "checking", message: "Checking saved source." } } : changed });
+    return route.fulfill({ json: phase === "stale" ? uncheckedChainFixture() : phase === "checking" ? { ...uncheckedChainFixture(changedDatabase), inspection: { status: "checking", message: "Checking saved source." } } : changed });
   });
   await studio.goto("/graphql");
   const actions = page.locator('[data-ui="graphql-chain"] [data-ui="workbench-actions"]');

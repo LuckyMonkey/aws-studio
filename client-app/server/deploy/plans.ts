@@ -215,7 +215,7 @@ export function teardownReviewPath(stateDirectory: string, key: string): string 
 }
 
 /** Deletion reviews are private fixed snapshots; clients select a key, never a path. */
-interface ScopedTeardownPlan extends TeardownPlanView {
+export interface ScopedTeardownPlan extends TeardownPlanView {
   readonly scope?: { readonly root: string; readonly profile: string; readonly appId: string; readonly stage: string };
 }
 

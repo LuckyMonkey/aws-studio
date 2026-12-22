@@ -155,6 +155,11 @@ export interface CommandInfo {
   readonly writes: boolean;
 }
 
+export interface ContractUpdateProgress {
+  readonly startedAt: string;
+  readonly message: string;
+}
+
 export interface CommandResult {
   readonly command: string;
   readonly exitCode: number | null;

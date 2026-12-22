@@ -122,7 +122,15 @@ export function PlanReview(props: {
   readonly planKey: string;
   readonly onClose: () => void;
   readonly onApply: (plan: PlanView, confirm: string | undefined) => void;
+  readonly prepareChangeSets?: {
+    readonly deployment: string;
+    readonly profile: string;
+    readonly account: string;
+    readonly region: string;
+    readonly onPrepare: () => void;
+  };
   readonly onDiscard: (plan: PlanView) => void;
+  readonly canReplan?: (plan: PlanView, createSecrets: boolean) => boolean;
   readonly onReplan: (plan: PlanView, createSecrets: boolean) => void;
   readonly busy: string | undefined;
   /** Ordinary Deploy follows current source; explicit saved-artifact recovery may inspect older bytes. */
@@ -139,10 +147,12 @@ export function PlanReview(props: {
     data: plan,
     error,
     isPending,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: ["deploy", "plan", props.planKey],
     queryFn: () => deployApi.plan(props.planKey),
+    retry: false,
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
@@ -165,9 +175,21 @@ export function PlanReview(props: {
   const name = plan?.identity.deployment ?? "";
   const needsName = plan?.confirmation.level === "name";
   const sourceChanged = props.currentSource && plan?.synthesis?.current !== true;
-  const applicable = plan && !plan.result && !plan.expired && !sourceChanged && plan.status === "ready";
+  const ready = plan && !error && !plan.result && !plan.expired && !sourceChanged && plan.status === "ready";
+  const productionTemplate = plan?.identity.mode === "prod" && plan.review === "template";
+  const productionBlocked = plan?.identity.mode === "prod" && (removing.length > 0 || changes.some(change =>
+    change.action === "modify" && (productionTemplate ? replaces(change) : change.replacement !== "False")));
+  const applicable = ready && !productionTemplate && !productionBlocked;
+  const target = props.prepareChangeSets;
+  const prepare = ready && productionTemplate && !productionBlocked && target && plan.key === props.planKey
+    && plan.synthesis?.current && plan.profile === target.profile && name === target.deployment
+    && plan.identity.account === target.account && plan.identity.region === target.region ? target.onPrepare : undefined;
   const runtimeGate = plan?.identity.mode === "dev" ? props.runtimeGate : undefined;
-  const replanWrites = plan?.review === "change-set";
+  const discardWrites = plan && !plan.result && (plan.review === "change-set" || plan.stacks.some(stack => stack.changeSet));
+  const canReplan = plan && !error && (props.canReplan?.(plan, false) ?? true);
+  const needsSecrets = plan?.status === "needs-secrets" && !plan.result && !plan.expired;
+  const canCreate = needsSecrets && !error && plan.synthesis?.current && props.canReplan?.(plan, true);
+  const retry = plan && (plan.expired || plan.status === "blocked" || plan.result || sourceChanged || needsSecrets && !canCreate);
 
   return (
     <dialog
@@ -270,12 +292,37 @@ export function PlanReview(props: {
                 changed since.
               </p>
             ) : null}
+            {needsSecrets && canCreate ? (
+              <p className={planBannerClasses("warn")}>
+                Creating secrets writes to AWS and prepares new CloudFormation change sets for review. It does not deploy.
+              </p>
+            ) : needsSecrets && !sourceChanged ? (
+              <p className={planBannerClasses("warn")}>
+                Creating secrets requires the latest synthesis for this profile, account and region. Refresh status and synthesize again.
+              </p>
+            ) : null}
+            {retry && discardWrites ? (
+              <p className={planBannerClasses("warn")}>
+                Synthesizing again discards this plan and any change sets it prepared in AWS. The new plan compares templates only.
+              </p>
+            ) : null}
             {sourceChanged && !plan.result && !plan.expired ? (
               <p className={planBannerClasses("warn")} role="alert">
                 <AlertTriangle size={iconSize.label} aria-hidden /> {plan.synthesis?.reason ?? "Source changed since synthesis. Synthesize again before deploying."}
               </p>
             ) : null}
-            {!props.currentSource && plan.synthesis?.current !== true && !plan.result ? (
+            {ready && productionBlocked ? (
+              <p className={planBannerClasses("bad")} role="alert">
+                Production blocks removals and possible replacements. Revise the changes and synthesize again.
+              </p>
+            ) : ready && productionTemplate ? (
+              <p className={planBannerClasses("warn")}>
+                {prepare
+                  ? "Production requires a change set review. Preparing change sets synthesizes the current source again and writes CloudFormation change sets to AWS. It does not deploy. Review the new plan before deploying."
+                  : "To prepare production change sets, refresh deployment status and open the latest plan for this profile, account and region. Synthesize again if the source changed."}
+              </p>
+            ) : null}
+            {!productionTemplate && !props.currentSource && plan.synthesis?.current !== true && !plan.result ? (
               <p className={planBannerClasses("warn")}>
                 <AlertTriangle size={iconSize.label} aria-hidden /> This review deploys previously saved templates and assets; newer source is not included.
               </p>
@@ -462,7 +509,7 @@ export function PlanReview(props: {
         ) : null}
       </div>
       <footer className={dialogFooterClasses}>
-        {runtimeGate && (applicable || plan?.status === "needs-secrets" || replanWrites) ? <RuntimeMutationNotice gate={runtimeGate}
+        {runtimeGate && (applicable || needsSecrets || discardWrites) ? <RuntimeMutationNotice gate={runtimeGate}
           focusAfterRemoval={() => applyButton.current && !applyButton.current.disabled ? applyButton.current : confirmationInput.current} /> : null}
         {plan && applicable && needsName ? (
           <label className="grid min-w-0 flex-[1_1_100%] gap-2 wrap-anywhere [&_input]:w-full [&_input]:min-w-0 [&_input]:font-mono">
@@ -491,35 +538,45 @@ export function PlanReview(props: {
           <button
             className={buttonClasses({ variant: "quiet", size: "regular" })}
             onClick={() => props.onDiscard(plan)}
-            disabled={Boolean(props.busy)}
+            disabled={Boolean(props.busy) || Boolean(discardWrites && (runtimeGate || !canReplan))}
           >
             Discard plan
           </button>
         ) : null}
-        {plan?.status === "needs-secrets" && !plan.expired ? (
+        {plan && needsSecrets ? (
           <button
             data-variant="primary"
             className={cx(
               dialogPrimaryActionClasses,
               buttonClasses({ variant: "primary", size: "regular" }),
             )}
-            onClick={() => { if (!runtimeGate) props.onReplan(plan, true); }}
-            disabled={Boolean(props.busy) || Boolean(runtimeGate)}
+            onClick={() => { if (canCreate && !runtimeGate) props.onReplan(plan, true); }}
+            disabled={isFetching || Boolean(props.busy) || Boolean(runtimeGate) || !canCreate}
           >
             Create secrets and plan again
           </button>
         ) : null}
-        {plan && (plan.expired || plan.status === "blocked" || plan.result || sourceChanged) ? (
+        {plan && retry ? (
           <button
             data-variant="primary"
             className={cx(
               dialogPrimaryActionClasses,
               buttonClasses({ variant: "primary", size: "regular" }),
             )}
-            onClick={() => { if (!runtimeGate || !replanWrites) props.onReplan(plan, false); }}
-            disabled={Boolean(props.busy) || Boolean(runtimeGate && replanWrites)}
+            onClick={() => { if (canReplan && (!runtimeGate || !discardWrites)) props.onReplan(plan, false); }}
+            disabled={Boolean(props.busy) || Boolean(runtimeGate && discardWrites) || !canReplan}
           >
             Synthesize again
+          </button>
+        ) : null}
+        {prepare ? (
+          <button
+            data-variant="primary"
+            className={cx(dialogPrimaryActionClasses, buttonClasses({ variant: "primary", size: "regular" }))}
+            disabled={isFetching || Boolean(props.busy)}
+            onClick={prepare}
+          >
+            Prepare change sets
           </button>
         ) : null}
         {applicable ? (

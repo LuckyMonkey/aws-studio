@@ -8,10 +8,12 @@ import fsPromises from "node:fs/promises";
 import fs from "node:fs";
 import { dependencyContentIdentity } from "aws-studio/contract-chain/dependencies";
 import { syncBuiltinESMExports } from "node:module";
-import { assertContractControl, assertContractOrigin, ContractDocumentRepairRequired, contractInputDigest, refreshContractContext, validateContractCandidate as validateActualContractCandidate, type ContractToolchain } from "../server/agent-runtime/contract-validation";
+import { assertContractControl, assertContractOrigin, ContractDocumentRepairRequired, contractInputDigest, prepareContractDatabase, refreshContractContext, validateContractCandidate as validateActualContractCandidate, type ContractToolchain } from "../server/agent-runtime/contract-validation";
 import { prepareAgentWorkspace, readSourceManifest } from "aws-studio/source/workspace";
 import { GraphQLChainInspector } from "aws-studio/contract-chain/inspector";
 import { ChainEvaluationError, RUNTIME_CONTRACT } from "aws-studio/contract-chain/evaluation";
+import { ACCESS_GRAPH_OUTPUT, CLIENT_ACCESS_OUTPUT } from "aws-studio/contract-chain/runtime-artifacts";
+import { ACCESS_POLICY_FILE } from "../server/graphql-chain/codegen-files";
 import { buildContractCodingContext, type ContractStage } from "../shared/contract-propagation";
 import { prepareContractRun, withContractInstructions } from "../src/graphql-chain-agent-request";
 import { putRuntimeArtifacts, verifiedEvaluation, fixtureProofIdentity } from "./support/chain-verification";
@@ -242,6 +244,116 @@ test("only a proven stale database contract invokes the related private emitter 
   const f = await fixture(t); let calls = 0, evaluations = 0;
   const result = await validateContractCandidate(f.options("api"), f.toolchain, async options => { calls++; assert.equal(options.cwd, f.workspace.workingDirectory); assert.deepEqual(options.command.args, [path.join(f.workspace.workingDirectory, "node_modules/aws-studio/cli/fixture.cjs"), "db:generate"]); return { exitCode: 0, stdout: "", stderr: "" }; }, async () => { const value = verifiedEvaluation(sdl); if (++evaluations === 1) value.verification = { ...value.verification, database: { status: "failed", diagnostics: [{ code: "GENERATED_DATABASE_STALE", message: "stale" }] } }; return value; });
   assert.equal(calls, 1); assert.ok(result.checks.every(check => check.status === "passed"));
+});
+
+test("origin and refresh use fresh inspector results for private generation, never caller diagnostics", async t => {
+  const f = await fixture(t), candidate = f.workspace.workingDirectory, before = readSourceManifest(f.root).digest;
+  let stale = false, generations = 0;
+  const evaluate = async () => {
+    const result = verifiedEvaluation(sdl);
+    if (stale) result.verification = { ...result.verification, database: { status: "failed", diagnostics: [{ code: "GENERATED_ACCESS_GRAPH_STALE", message: "changed" }] } };
+    return result;
+  };
+  const generateDatabase = () => prepareContractDatabase(f.options("api"), f.toolchain, async command => {
+    generations++;
+    assert.equal(command.cwd, candidate);
+    assert.deepEqual(command.command.args, [path.join(candidate, "node_modules/aws-studio/cli/fixture.cjs"), "db:generate"]);
+    put(candidate, CLIENT_ACCESS_OUTPUT, "export {};\n"); put(candidate, ACCESS_GRAPH_OUTPUT, "{}\n");
+    put(candidate, ACCESS_POLICY_FILE, "export const policies = {};\n");
+    return { exitCode: 0, stdout: "", stderr: "" };
+  });
+  const dependencies = { evaluate, portableIdentity: fixtureProofIdentity, generateDatabase };
+  const context = await refreshContractContext(f.root, "api", [], f.toolchain, undefined, dependencies);
+  await assertContractOrigin(f.root, { ...context, diagnostics: [{ code: "GENERATED_DATABASE_STALE", message: "untrusted" }] }, f.toolchain, dependencies);
+  assert.equal(generations, 0);
+  stale = true;
+  await assert.rejects(assertContractOrigin(f.root, { ...context, sourceRevision: "outdated" }, f.toolchain, dependencies), /source or review evidence changed/);
+  assert.equal(generations, 0);
+  await assertContractOrigin(f.root, context, f.toolchain, dependencies);
+  assert.equal(generations, 1);
+  assert.equal(readFileSync(path.join(candidate, ACCESS_GRAPH_OUTPUT), "utf8"), "{}\n");
+  await refreshContractContext(f.root, "api", [], f.toolchain, context, dependencies);
+  assert.equal(generations, 2);
+  assert.equal(readSourceManifest(f.root).digest, before);
+  assert.equal(fs.existsSync(path.join(f.root, ACCESS_GRAPH_OUTPUT)), false);
+});
+
+test("missing optional Access Graph outputs trigger one generation and an independent candidate recheck", async t => {
+  for (const [file, message] of [[CLIENT_ACCESS_OUTPUT, "Generated access settings are missing."], [ACCESS_GRAPH_OUTPUT, "The generated Access Graph artifact is missing."]] as const) {
+    const f = await fixture(t), candidate = f.workspace.workingDirectory;
+    let generations = 0, checks = 0;
+    put(candidate, file === CLIENT_ACCESS_OUTPUT ? ACCESS_GRAPH_OUTPUT : CLIENT_ACCESS_OUTPUT, "existing");
+    const result = await validateContractCandidate(f.options("api"), f.toolchain, async command => {
+      assert.equal(command.command.args[1], "db:generate");
+      generations++; put(candidate, file, "generated");
+      return { exitCode: 0, stdout: "", stderr: "" };
+    }, async () => {
+      const value = verifiedEvaluation(sdl);
+      if (++checks === 1) value.verification = { ...value.verification, database: { status: "unavailable", diagnostics: [{ code: "VALIDATION_UNAVAILABLE", message }] } };
+      return value;
+    });
+    assert.equal(checks, 2); assert.equal(generations, 1);
+    assert.ok(result.checks.every(check => check.status === "passed"));
+  }
+});
+
+test("a missing emitted Prisma contract is recoverable at guided admission without starting an extra evaluation", async t => {
+  const f = await fixture(t);
+  rmSync(path.join(f.root, RUNTIME_CONTRACT));
+  let evaluations = 0, generations = 0;
+  const dependencies = {
+    portableIdentity: fixtureProofIdentity,
+    evaluate: async () => { evaluations++; throw new ChainEvaluationError("GENERATED_CONTRACT_UNAVAILABLE", "missing artifact"); },
+  };
+  const context = await refreshContractContext(f.root, "api", [], f.toolchain, undefined, dependencies);
+  await assertContractOrigin(f.root, context, f.toolchain, { ...dependencies, generateDatabase: async () => { generations++; } });
+  assert.equal(generations, 1);
+  assert.equal(evaluations, 2, "one refresh and one originating inspection");
+  assert.equal(fs.existsSync(path.join(f.root, RUNTIME_CONTRACT)), false);
+});
+
+test("preparation stops on incomplete output, authored changes, linked targets, or cancellation", async t => {
+  const f = await fixture(t), root = f.workspace.workingDirectory, options = f.options("api");
+  const ok = { exitCode: 0, stdout: "", stderr: "" };
+  await assert.rejects(prepareContractDatabase(options, f.toolchain, async () => ok), /did not emit all Prisma/);
+  await assert.rejects(prepareContractDatabase(options, f.toolchain, async () => {
+    put(root, "public.ts", "export const changed = true;\n");
+    return ok;
+  }), /changed authored source .*public.ts/);
+  const controller = new AbortController();
+  await assert.rejects(prepareContractDatabase({ ...options, signal: controller.signal }, f.toolchain, async () => {
+    controller.abort(new Error("generation cancelled"));
+    return ok;
+  }), /generation cancelled/);
+  const external = path.join(f.workspace.directory, "outside-candidate");
+  writeFileSync(external, "unchanged");
+  fs.linkSync(external, path.join(root, ACCESS_GRAPH_OUTPUT));
+  await assert.rejects(prepareContractDatabase(options, f.toolchain, async () => assert.fail("must reject before execution")), /not a bounded regular file/);
+  assert.equal(readFileSync(external, "utf8"), "unchanged");
+  assert.equal(readFileSync(path.join(f.root, "public.ts"), "utf8"), "export const current = true;\n");
+});
+
+test("independent candidate diagnostics retain the affected API and React consumer locations", async t => {
+  const f = await fixture(t);
+  const result = await validateContractCandidate(f.options("client"), f.toolchain, async () => assert.fail("unexpected generation"), async () => {
+    const value = verifiedEvaluation(sdl);
+    value.verification = { ...value.verification,
+      api: { status: "failed", diagnostics: [{ code: "VALIDATION_FAILED", file: "compute/http/graphql-api/schema/authorization.test.ts", message: "Actor denied" }] },
+      consumers: { status: "failed", diagnostics: [{ code: "TYPECHECK_FAILED", file: "client-app/src/hooks/useProjects.ts", line: 18, column: 12, message: "Field was removed" }] } };
+    return value;
+  });
+  assert.match(result.checks[1]!.detail!, /schema\/authorization\.test\.ts: Actor denied/);
+  assert.match(result.checks[4]!.detail!, /hooks\/useProjects\.ts:18:12: Field was removed/);
+});
+
+test("Codegen cannot change runtime database artifacts or unrecognized files in the generated directory", async t => {
+  for (const name of [RUNTIME_CONTRACT, "client-app/src/api/generated/extra.ts"]) {
+    const f = await fixture(t);
+    await assert.rejects(validateContractCandidate(f.options("codegen"), f.toolchain, async () => {
+      put(f.workspace.workingDirectory, name, "changed");
+      return { exitCode: 0, stdout: "", stderr: "" };
+    }, async () => { const value = verifiedEvaluation(sdl); value.codegen.status = "out-of-date"; return value; }), /generated database artifacts|outside its declared generated outputs/);
+  }
 });
 
 test("generators cannot change authored source or publish truncated evidence", async t => {
