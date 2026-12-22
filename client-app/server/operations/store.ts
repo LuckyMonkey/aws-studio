@@ -265,6 +265,28 @@ export class OperationStore {
       } catch { throw new OperationStoreError(503, "Operation event evidence is unreadable. Preserve the database and inspect its domain records."); }
     });
   }
+  /** Settle only a terminated teardown with a new, exact CloudFormation check.
+   * Preserve failed execution, CLI evidence, logs and the consumed approval. */
+  confirmFinishedTeardown(observed: OperationRecord, count: number, checkEvidence: () => boolean): boolean {
+    if (!observed.owner || this.alive(observed.owner) !== false || !Number.isSafeInteger(count) || count < 1) return false;
+    return this.transaction(() => {
+      const current = this.required(observed.view.id);
+      const { intent, view } = current;
+      if (canonical(current) !== canonical(observed) || view.kind !== "destroy" || intent.request.kind !== "destroy"
+        || view.execution !== "finished" || view.status !== "failed" || view.outcome !== "uncertain"
+        || !view.exitCode || view.cancelRequested || !view.endedAt || !intent.consumptionKey
+        || this.db.prepare("SELECT workspace FROM workspace_binding WHERE singleton=1").get()?.workspace !== intent.workspace
+        || this.db.prepare("SELECT operation_id FROM consumed_reviews WHERE review = ?").get(intent.consumptionKey)?.operation_id !== view.id
+        || this.db.prepare("SELECT 1 FROM recovery_holds WHERE operation_id = ?").get(view.id)) return false;
+      const locks = this.db.prepare("SELECT resource FROM resource_locks WHERE operation_id = ? ORDER BY resource").all(view.id);
+      if (!locks.length || canonical(locks.map(row => row.resource)) !== canonical([...intent.locks].sort()) || !checkEvidence()) return false;
+      this.write(view.id, { ...view, outcome: "confirmed", recovery: undefined,
+        summary: count === 1 ? "The reviewed stack was deleted." : `All ${count} reviewed stacks deleted.`,
+        completionDetail: `The command failed during verification. CloudFormation confirmed every reviewed stack ID was deleted at ${new Date(this.now()).toISOString()}. Retained resources and managed secrets are separate.` });
+      return true;
+    });
+  }
+
   /** Domain evidence does not prove the worker's descendants or local export stopped. */
   reconcileConfirmed(id: string, patch: { outcome: "confirmed" | "unverified"; summary: string; recovery?: string }): void {
     this.transaction(() => {

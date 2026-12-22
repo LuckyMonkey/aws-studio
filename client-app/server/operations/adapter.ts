@@ -20,7 +20,7 @@ import { failedTeardownHookOutcome, verifiedTeardownOutcome } from "./teardown-o
 
 export const RUNNER_KINDS = new Set(["deploy-plan", "deploy-apply", "deploy-discard", "destroy", "drift", "export", "framework-check"]);
 const PARAMETERS: Readonly<Record<string, readonly string[]>> = {
-  "deploy-plan": ["deployment", "profile", "region", "review", "createSecrets", "autoApply"],
+  "deploy-plan": ["deployment", "profile", "account", "region", "review", "createSecrets", "autoApply"],
   "deploy-apply": ["plan", "profile", "confirm", "currentSource"], "deploy-discard": ["plan", "profile"],
   destroy: ["deployment", "mode", "profile", "region", "confirm", "review", "retainFailed"],
   drift: ["deployment", "profile", "region"], export: ["deployment", "profile", "region"], "framework-check": [],
@@ -114,6 +114,10 @@ export async function executionSpec(root: string, state: string, intent: Operati
   try {
     const spec = await buildOperation(runtime.context, intent.request);
     if (spec.deployment !== intent.view.deployment || spec.planId !== intent.view.planId) throw new Error("The accepted destination changed.");
+    if (intent.request.kind === "deploy-plan" && intent.view.params.account !== undefined
+      && (intent.view.params.account !== spec.params.account || intent.view.params.region !== spec.params.region)) {
+      throw new Error("The selected AWS profile's destination changed. Review the plan again.");
+    }
     if (intent.request.kind === "deploy-discard" && intent.view.params.discardCloud !== undefined
       && intent.view.params.discardCloud !== spec.params.discardCloud) throw new Error("The accepted discard scope changed. Review the plan again.");
     return { spec, close: runtime.close };

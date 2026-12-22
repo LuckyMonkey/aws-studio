@@ -286,7 +286,7 @@ export function Activity(props: {
           <span className={cx("col-start-1 flex min-w-0 items-center gap-3", !!props.agent && "pl-3 vp-480:invisible")}>
             {!props.agent ? <strong className="flex-none">Activity</strong> : null}
             {agentViews ? null : mode === "agent" ? <span className="truncate text-caption text-graphite">{props.agentSummary ?? "Ask a question"}</span> : headline && headlineText ? (
-              <span className={cx("flex min-w-0 items-center gap-1.5 text-step-minus1", headline.status === "failed" && "text-refuse")}>
+              <span className={cx("flex min-w-0 items-center gap-1.5 text-step-minus1", statusTone(headline) === "refuse" && "text-refuse")}>
                 {headline.status === "running" ? <JobGlyph job={headline} /> : null}
                 <span className="truncate">
                   {headline.title}

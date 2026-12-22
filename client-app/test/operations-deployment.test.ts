@@ -8,8 +8,9 @@ import { test } from "node:test";
 import { OperationsClient } from "../server/operations/client";
 import { privateEndpoint } from "../server/operations/ipc";
 import { PlanStore } from "../server/deploy/plans";
+import { DeployService } from "../server/deploy/service";
 import { OperationStore } from "../server/operations/store";
-import { ACCOUNT, fakeAccount, frameworkStack, READ_VERB, REGION } from "../../packages/aws-studio/test/cdk/support/fake-aws-state";
+import { ACCOUNT, fakeAccount, frameworkStack, READ_VERB, REGION, type FakeAccount } from "../../packages/aws-studio/test/cdk/support/fake-aws-state";
 import type { JobView } from "../shared/operations";
 
 const repository = path.resolve(__dirname, "../..");
@@ -26,8 +27,7 @@ async function finish(client: OperationsClient, id: string): Promise<JobView> {
   throw new Error("Fixture deployment did not finish.");
 }
 
-test("independent deployment uses the real reviewed CLI, preserves approvals and consumes its review", { timeout: 180_000 }, async () => {
-  const account = fakeAccount({ allowWrites: true });
+function checkout(account: FakeAccount) {
   const root = path.join(account.directory, "checkout"), state = path.join(account.directory, "studio");
   mkdirSync(path.join(root, "cdk-app"), { recursive: true });
   mkdirSync(path.join(root, "framework-config"));
@@ -36,9 +36,71 @@ test("independent deployment uses the real reviewed CLI, preserves approvals and
   installFixtureRelease(root);
   writeFileSync(path.join(root, "cdk-app/cdk.json"), JSON.stringify({ context: {
     "framework:app": "runner-fixture", "framework:appId": appId,
-    "framework:targets": { prod: { mode: "prod", account: ACCOUNT, region: REGION } },
+    "framework:targets": { prod: { mode: "prod", account: ACCOUNT } },
   } }));
   writeFileSync(path.join(root, "framework.config.ts"), `import { defaults } from "./framework-config/defaults"; export default { defaults, http:{}, webSocket:{}, events:{}, services:{} };`);
+  return { root, state };
+}
+
+async function disposeRunner(client: OperationsClient, account: FakeAccount) {
+  try {
+    for (const job of await client.list()) if (job.status === "running") { await client.cancel(job.id); await finish(client, job.id); }
+    const coordinator = await client.ping(); process.kill(coordinator.pid, "SIGTERM");
+    for (let attempt = 0; attempt < 100; attempt++) { try { process.kill(coordinator.pid, 0); await new Promise(resolve => setTimeout(resolve, 25)); } catch { break; } }
+  } finally {
+    client.close();
+    await rm(privateEndpoint(client.root, client.state).directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    account.dispose();
+  }
+}
+
+test("detached runner consumes the implicit development teardown review and deletes only its fake StackId", { timeout: 90_000 }, async () => {
+  const name = "runner-fixture-dev";
+  const stack = frameworkStack(name, "NetworkStack", "dev");
+  stack.Tags!.push({ Key: "framework:app-id", Value: appId }, { Key: "framework:stage", Value: "dev" });
+  const other = frameworkStack(deployment, "NetworkStack", "prod");
+  const account = fakeAccount({ regions: { [REGION]: { stacks: [stack, other] } } });
+  const { root, state } = checkout(account);
+  const docker = path.join(account.directory, "docker.json");
+  writeFileSync(docker, JSON.stringify({ engine: "stopped", desktop: true, compose: "5.1.0" }));
+  const env = { ...account.env, FRAMEWORK_POLL_MS: "20", FRAMEWORK_DOCKER_CLI: path.join(__dirname, "support/fake-docker.mjs"),
+    FAKE_DOCKER_STATE: docker, FRAMEWORK_CDK_CLI: path.join(repository, "packages/aws-studio/test/cdk/support/fake-cdk.mjs") };
+  const service = new DeployService(root, () => {}, { env, stateDirectory: state });
+  const client = new OperationsClient(root, state, env);
+  const writes = () => account.calls().filter(call => !READ_VERB.test(call.key));
+  try {
+    const target = service.targets().find(item => item.name === name)!;
+    assert.deepEqual([target.origin, target.account, target.region], ["implicit", undefined, undefined]);
+    const review = await service.teardown("dev", name, "dev", undefined);
+    if (!review.ok) assert.fail(review.problem.message);
+    const { key, region, stacks } = review.value;
+    assert.ok(key);
+    assert.deepEqual([review.value.account, region, stacks.map(item => item.id)], [ACCOUNT, REGION, [stack.StackId]]);
+    assert.deepEqual(writes(), []);
+
+    account.write({ ...account.read(), allowWrites: true });
+    const request = { kind: "destroy" as const, params: { deployment: name, mode: "dev", profile: "dev", region, review: key, confirm: name },
+      requestKey: "implicit-dev-teardown" };
+    const started = await client.submit(request);
+    const done = await finish(client, started.id);
+    assert.equal(done.status, "succeeded", (await client.log(done.id)).lines.map(line => line.text).join("\n"));
+    assert.equal(done.outcome, "confirmed");
+    const receipt = JSON.parse(readFileSync(service.teardowns.path(key) + ".result.json", "utf8"));
+    assert.deepEqual([receipt.digest, receipt.completed], [review.value.digest, [stack.StackId]]);
+    assert.equal((await client.submit(request)).id, started.id, "a transport retry returns the accepted operation");
+    await assert.rejects(client.submit({ ...request, requestKey: "reuse-implicit-dev-teardown" }), /review already belongs to an accepted attempt/i);
+    assert.deepEqual(writes().map(({ key, options }) => [key, options.profile, options.region, options["stack-name"]]),
+      [["cloudformation delete-stack", "dev", REGION, stack.StackId]]);
+    assert.deepEqual(account.read().regions[REGION].stacks.map((item: typeof stack) => item.StackStatus), ["DELETE_COMPLETE", other.StackStatus]);
+  } finally {
+    await service.dispose();
+    await disposeRunner(client, account);
+  }
+});
+
+test("independent deployment uses the real reviewed CLI, preserves approvals and consumes its review", { timeout: 180_000 }, async () => {
+  const account = fakeAccount({ allowWrites: true });
+  const { root, state } = checkout(account);
   const stack = frameworkStack(deployment, "Current", "prod", { template: { Resources: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`Bucket${index}`, { Type: "AWS::S3::Bucket" }])) } });
   writeFileSync(path.join(root, "cdk-app/.env.prod"), "PRIVATE_SHORT_VALUE=6\n");
   const tags = { ...Object.fromEntries((stack.Tags ?? []).map(({ Key, Value }) => [Key, Value])), "framework:app-id": appId, "framework:stage": "prod" };
@@ -81,7 +143,10 @@ writeFileSync(directory+'/Current.template.json',${JSON.stringify(JSON.stringify
     {
       await assert.rejects(client.submit({ kind: "deploy-apply", params: { plan: applyPlan, profile: "dev", confirm: deployment, currentSource: true }, requestKey: "template-apply-refusal" }), /Production requires a reviewed change set/);
       assert.deepEqual(account.calls().filter(call => !READ_VERB.test(call.key)), [], "refusing a template apply is read-only");
-      const changeSet = await client.submit({ kind: "deploy-plan", params: { deployment, profile: "dev", review: "change-set" }, requestKey: "real-cli-change-set-request" });
+      const params = { deployment, profile: "dev", review: "change-set", account: ACCOUNT, region: REGION };
+      await assert.rejects(client.submit({ kind: "deploy-plan", params: { ...params, account: "111122223333" }, requestKey: "wrong-reviewed-account" }), /exact account, region, and mode/);
+      const changeSet = await client.submit({ kind: "deploy-plan", params, requestKey: "real-cli-change-set-request" });
+      assert.deepEqual([changeSet.params.account, changeSet.params.region], [ACCOUNT, REGION]);
       const prepared = await finish(client, changeSet.id);
       assert.equal(prepared.status, "succeeded", (await client.log(prepared.id)).lines.map(line => line.text).join("\n"));
       applyPlan = prepared.planId!;
@@ -125,10 +190,6 @@ writeFileSync(directory+'/Current.template.json',${JSON.stringify(JSON.stringify
     assert.equal(readFileSync(lock, "utf8"), externalOwner, "runner never reclaims another CLI owner's lock");
     assert.equal(account.calls().filter(call => !READ_VERB.test(call.key)).length, writes, "existing CLI lock prevents new external effects");
   } finally {
-    try {
-      for (const job of await client.list()) if (job.status === "running") { await client.cancel(job.id); await finish(client, job.id); }
-      const coordinator = await client.ping(); process.kill(coordinator.pid, "SIGTERM");
-      for (let attempt = 0; attempt < 100; attempt++) { try { process.kill(coordinator.pid, 0); await new Promise(resolve => setTimeout(resolve, 25)); } catch { break; } }
-    } finally { client.close(); await rm(privateEndpoint(root, state).directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); account.dispose(); }
+    await disposeRunner(client, account);
   }
 });

@@ -8,11 +8,11 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import express from "express";
-import type { AccountContext, AwsProfileInfo, DeployOverview, DiscoveryView, JobView, PlanView, StatusView, TeardownPlanView } from "../shared/deploy";
+import type { AccountContext, AwsProfileInfo, DeployOverview, DiscoveryView, JobView, OperationRequest, PlanView, StatusView, TeardownPlanView } from "../shared/deploy";
 import { composeProjectName } from "../server/deploy/local";
 import { deployRouter } from "../server/deploy/routes";
 import { DeployService } from "../server/deploy/service";
-import { DEV_DEPLOYMENT, PROD_DEPLOYMENT, fakeAccount, frameworkStack, READ_VERB, REGION, type FakeAccount } from "../../packages/aws-studio/test/cdk/support/fake-aws-state";
+import { ACCOUNT, APP_ID, DEV_DEPLOYMENT, PROD_DEPLOYMENT, fakeAccount, frameworkStack, READ_VERB, REGION, type FakeAccount, type FakeStack } from "../../packages/aws-studio/test/cdk/support/fake-aws-state";
 
 /**
  * Deploy & Run's routes end to end on a simulated machine: the real repository
@@ -25,6 +25,10 @@ const repository = path.resolve(__dirname, "..", "..");
 const FAKE_CDK = path.join(repository, "packages", "aws-studio", "test", "cdk", "support", "fake-cdk.mjs");
 const FAKE_DOCKER = path.join(__dirname, "support", "fake-docker.mjs");
 const SECRET_VALUE = "sentinel-openai-value-never-shown";
+const outputValues = {
+  UserPoolId: "us-east-1_fakepool", UserPoolClientId: "fakeclient", UserPoolDomainUrl: "https://my-aws-app-dev.auth.us-east-1.amazoncognito.com",
+  ReplayBucketName: "fake-replay-bucket", ReplayQueueUrl: "https://sqs.us-east-1.amazonaws.com/222233334444/fake-replay", ReplayQueueArn: "arn:aws:sqs:us-east-1:222233334444:fake-replay",
+};
 
 let account: FakeAccount;
 let root: string;
@@ -51,10 +55,7 @@ before(async () => {
   const applicationPort = (applicationServer.address() as AddressInfo).port;
   account = fakeAccount({
     allowWrites: true,
-    outputValues: {
-      UserPoolId: "us-east-1_fakepool", UserPoolClientId: "fakeclient", UserPoolDomainUrl: "https://my-aws-app-dev.auth.us-east-1.amazoncognito.com",
-      ReplayBucketName: "fake-replay-bucket", ReplayQueueUrl: "https://sqs.us-east-1.amazonaws.com/222233334444/fake-replay", ReplayQueueArn: "arn:aws:sqs:us-east-1:222233334444:fake-replay",
-    },
+    outputValues,
     regions: { [REGION]: { stacks: [frameworkStack("alex-dev", "CognitoStack", "dev")] } },
   });
   exportDirectory = path.join(account.directory, "export");
@@ -397,6 +398,89 @@ test("starting development needs Docker, starts the stack detached, then watches
   assert.equal(service.jobs.get(output!.id)?.status, "cancelled", "stopping runtime releases its log follower too");
   const after = (await get<DeployOverview>("/overview?force=1")).body;
   assert.deepEqual([after.local.startedBy, after.local.watch.running, after.local.client.running], ["none", false, false]);
+});
+
+test("implicit development can synthesize, review, deploy, delete the reviewed stacks and prepare to redeploy on one profile", async () => {
+  // Keep the suite's explicitly pinned development target and fake account independent.
+  const checkout = copyStudioTestProject("implicit-dev-lifecycle-");
+  const other = frameworkStack(PROD_DEPLOYMENT, "CognitoStack", "prod");
+  const simulated = fakeAccount({ outputValues, regions: { [REGION]: { stacks: [other] } } });
+  const exports = path.join(simulated.directory, "export");
+  mkdirSync(path.join(exports, "client-app"), { recursive: true });
+  writeFileSync(simulated.env.FRAMEWORK_INPUTS_FILE!, readFileSync(localEnvironment.FRAMEWORK_INPUTS_FILE!));
+  const engine = path.join(simulated.directory, "docker.json");
+  writeFileSync(engine, JSON.stringify({ engine: "stopped", desktop: true, compose: "5.1.0" }));
+  const implicit = new DeployService(checkout, () => {}, {
+    env: { ...simulated.env, FRAMEWORK_CDK_CLI: FAKE_CDK, FRAMEWORK_DOCKER_CLI: FAKE_DOCKER, FAKE_DOCKER_STATE: engine,
+      FRAMEWORK_EXPORT_DIRECTORY: exports, FRAMEWORK_POLL_MS: "20" },
+    stateDirectory: path.join(simulated.directory, "studio"),
+  });
+  const writes = () => simulated.calls().filter(call => !READ_VERB.test(call.key));
+  const run = async (request: OperationRequest) => {
+    const started = await implicit.perform(request);
+    const job = await implicit.jobs.wait(started.id);
+    assert.equal(job.status, "succeeded", implicit.jobs.log(job.id).lines.map(line => line.text).join("\n"));
+    return job;
+  };
+  const synthesize = async () => {
+    const before = writes().length;
+    const job = await run({ kind: "deploy-plan", params: { deployment: DEV_DEPLOYMENT, profile: "dev", review: "template" } });
+    const plan = implicit.plans.read(job.planId!)!;
+    assert.equal(writes().length, before, "synthesis and review are read-only");
+    assert.deepEqual([plan.profile, plan.identity.deployment, plan.identity.mode, plan.identity.account, plan.identity.region],
+      ["dev", DEV_DEPLOYMENT, "dev", ACCOUNT, REGION]);
+    assert.deepEqual([plan.status, plan.review, plan.confirmation.level, plan.result], ["ready", "template", "click", undefined]);
+    assert.equal(plan.synthesis?.current, true, plan.synthesis?.reason);
+    assert.ok(plan.stacks.length >= 3 && plan.stacks.every(item => !item.fingerprint.exists));
+    return plan;
+  };
+  try {
+    const target = implicit.targets().find(entry => entry.stage === "dev")!;
+    assert.deepEqual([target.name, target.origin, target.account, target.region], [DEV_DEPLOYMENT, "implicit", undefined, undefined]);
+    const plan = await synthesize();
+    simulated.write({ ...simulated.read(), allowWrites: true });
+    await run({ kind: "deploy-apply", params: { plan: plan.key, profile: "dev", currentSource: true } });
+    assert.equal(implicit.plans.read(plan.key)?.result?.verification.verified, true);
+    assert.match(readFileSync(path.join(exports, ".env"), "utf8"), new RegExp(`LOCAL_FRAMEWORK_DEPLOYMENT=${DEV_DEPLOYMENT}`));
+    const deployed = (simulated.read().regions[REGION].stacks as FakeStack[]).filter(item => item.StackName !== other.StackName);
+    assert.deepEqual(deployed.map(item => item.StackName).sort(), plan.stacks.map(item => item.name).sort());
+
+    const beforeReview = writes().length;
+    const review = await implicit.teardown("dev", DEV_DEPLOYMENT, "dev", REGION);
+    if (!review.ok) assert.fail(review.problem.message);
+    const { key, account, region, stacks } = review.value;
+    assert.ok(key);
+    assert.deepEqual([account, region, stacks.map(entry => entry.id).sort()], [ACCOUNT, REGION, deployed.map(entry => entry.StackId).sort()]);
+    assert.deepEqual(implicit.teardowns.read(key).scope, { root: checkout, profile: "dev", appId: APP_ID, stage: "dev" });
+    assert.equal(writes().length, beforeReview, "teardown review is read-only");
+
+    const params = { deployment: DEV_DEPLOYMENT, mode: "dev", profile: "dev", region, review: key, confirm: DEV_DEPLOYMENT };
+    const original = simulated.read();
+    const reviewedCalls = simulated.calls().length;
+    simulated.write({ ...original, identity: { ...original.identity, Account: "111122223333", Arn: "arn:aws:sts::111122223333:assumed-role/Dev/tester" } });
+    await assert.rejects(implicit.perform({ kind: "destroy", params }), { status: 409 });
+    assert.ok(simulated.calls().slice(reviewedCalls).some(call => call.key === "sts get-caller-identity"), "recheck the same profile after review");
+    assert.equal(writes().length, beforeReview);
+
+    simulated.write(original);
+    await run({ kind: "destroy", params });
+    const deletes = writes().slice(beforeReview).filter(call => call.key === "cloudformation delete-stack");
+    assert.deepEqual(deletes.map(({ options }) => [options.profile, options.region, options["stack-name"]]),
+      stacks.map(item => ["dev", REGION, item.id]));
+    const remaining = (simulated.read().regions[REGION].stacks as FakeStack[]).filter(item => item.StackStatus !== "DELETE_COMPLETE");
+    assert.deepEqual(remaining, [other]);
+    const discovery = await implicit.observer.discover("dev", undefined, true);
+    if (!discovery.ok) assert.fail(discovery.problem.message);
+    assert.equal(discovery.value.targets.find(item => item.name === DEV_DEPLOYMENT)?.status, "absent");
+    const fresh = await synthesize();
+    assert.notEqual(fresh.key, plan.key);
+    assert.deepEqual(fresh.stacks.map(item => item.name).sort(), plan.stacks.map(item => item.name).sort());
+    assert.deepEqual(implicit.targets().find(entry => entry.stage === "dev"), target);
+  } finally {
+    await implicit.dispose();
+    simulated.dispose();
+    await rm(checkout, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 test("deleting needs the typed name; the teardown plan reads only, and the deletion follows it", async () => {

@@ -6,14 +6,15 @@ import { isProcess, recoveredLocalFailure, statusLabel, statusTone } from "./act
 /** The latest job seen to finish while this page watched, for those not looking at the tray. */
 export function useFinishedJob(jobs: readonly JobView[]): JobView | undefined {
   const running = useRef<ReadonlySet<string> | undefined>(undefined);
-  const [finished, setFinished] = useState<JobView>();
+  const [finishedId, setFinishedId] = useState<string>();
   useEffect(() => {
     const previous = running.current;
     running.current = new Set(jobs.filter(job => job.status === "running").map(job => job.id));
     const ended = previous && jobs.find(job => previous.has(job.id) && job.status !== "running");
-    if (ended) setFinished(ended);
+    if (ended) setFinishedId(ended.id);
   }, [jobs]);
-  return finished;
+  // A subsequent AWS observation can verify a finished command's outcome.
+  return jobs.find(job => job.id === finishedId);
 }
 
 const MARK = { accept: "✓", refuse: "✕", caution: "!", quiet: "–" } as const;

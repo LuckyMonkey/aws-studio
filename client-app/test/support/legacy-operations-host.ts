@@ -8,7 +8,8 @@ import { processIdentity } from "aws-studio/source/identity";
 import { closeIpcAuthentication, ipcAuthentication, privateEndpoint, secureSocket } from "../../server/operations/ipc";
 import { OperationStore } from "../../server/operations/store";
 
-const [root, state, mode] = process.argv.slice(2) as [string, string, string];
+const [root, state, mode, runtime] = process.argv.slice(2) as [string, string, string, string?];
+const localRuntime = runtime === "2" ? 2 : mode === "unsupported" ? 999 : mode.startsWith("runtime-") ? 1 : undefined;
 process.umask(0o077);
 mkdirSync(state, { recursive: true });
 const endpoint = privateEndpoint(root, state);
@@ -47,7 +48,7 @@ const server = createServer((request, response) => {
       stopped = { id: "fixture-local-stop", kind: "local-stop", title: "Stopped existing runtime", params: {}, status: "succeeded", startedAt: new Date().toISOString(), lastSeq: 0 };
       runtimeJobs.splice(0, runtimeJobs.length, stopped);
     }
-    const payload = request.url === "/ping" ? { version: OPERATIONS_VERSION, pid: process.pid, root: mode === "foreign" ? root + "-foreign" : root, state, ...(mode === "unsupported" ? { localRuntime: 999 } : mode.startsWith("runtime-") ? { localRuntime: 1 } : {}) }
+    const payload = request.url === "/ping" ? { version: OPERATIONS_VERSION, pid: process.pid, root: mode === "foreign" ? root + "-foreign" : root, state, localRuntime }
       : request.url === "/operations" ? [...store.list(), ...runtimeJobs] : stopped ?? { error: "No such operations endpoint." };
     const status = request.url === "/ping" || request.url === "/operations" || stopped ? 200 : 404;
     const encoded = auth.encodeResponse(JSON.stringify(payload));

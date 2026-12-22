@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { domainOutcome, executionSpec, prepareIntent, reconcileOutcome, validateRequest } from "../server/operations/adapter";
 import { Tools } from "../server/deploy/process";
+import { AwsObserver } from "../server/deploy/observe";
 import { processIdentity } from "aws-studio/source/identity";
 import { OperationStore } from "../server/operations/store";
 import { runWorker } from "../server/operations/worker";
@@ -73,6 +74,27 @@ test("detached development workers repeat the local-off gate after acceptance an
       await assert.rejects(() => accepted.spec.steps[0]!.run!({ job: "worker", signal: new AbortController().signal, log() {}, setSummary() {}, setPlanId() {} }), /Stop local runtime/);
     } finally { accepted.close(); }
     assert.equal(scriptReads.some(script => script === "export:cdk-outputs"), false, "no export command is resolved while local runtime is active");
+  } finally { f.close(); }
+});
+
+test("change-set preparation cannot follow a profile to another region after admission", async context => {
+  const f = fixture("console.log('unused')");
+  const account = "123456789012";
+  let region = "us-east-1";
+  writeFileSync(path.join(f.root, "cdk-app/cdk.json"), JSON.stringify({ context: {
+    "framework:app": "fixture", "framework:appId": "00000000-0000-4000-8000-000000000001",
+    "framework:targets": { prod: { account } },
+  } }));
+  context.mock.method(AwsObserver.prototype, "profiles", async () => [{ name: "team" }]);
+  context.mock.method(AwsObserver.prototype, "identity", async () => ({ ok: true, value: { context: { profile: "team", account, region } } }));
+  try {
+    const intent = await prepareIntent(f.root, f.state, { kind: "deploy-plan", params: { deployment: "fixture-prod", profile: "team", review: "change-set" } });
+    assert.deepEqual([intent.view.params.account, intent.view.params.region], [account, region]);
+    region = "us-west-2";
+    await assert.rejects(executionSpec(f.root, f.state, intent, () => {}), /destination changed/);
+    region = "us-east-1";
+    const accepted = await executionSpec(f.root, f.state, intent, () => {});
+    accepted.close();
   } finally { f.close(); }
 });
 

@@ -91,8 +91,8 @@ export class AwsObserver {
     return this.read(`discover|${profile}|${region ?? ""}`, 20_000, force, ["discover", "--profile", profile, ...(region ? ["--region", region] : []), "--json"], profile);
   }
 
-  identity(profile: string, force = false): Promise<Observation<{ context: AccountContext }>> {
-    return this.read(`identity|${profile}|`, 30_000, force, ["identity", "--profile", profile, "--json"], profile);
+  identity(profile: string, force = false, region?: string): Promise<Observation<{ context: AccountContext }>> {
+    return this.read(`identity|${profile}|${region ?? ""}`, 30_000, force, ["identity", "--profile", profile, ...(region ? ["--region", region] : []), "--json"], profile);
   }
 
   status(profile: string, deployment: string, region: string | undefined, force = false): Promise<Observation<StatusView>> {

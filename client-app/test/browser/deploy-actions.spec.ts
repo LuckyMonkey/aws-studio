@@ -477,6 +477,23 @@ test(`an open deletion review reacts when local runtime starts and returns keybo
   if (typed) {
     await expect(remove).toBeEnabled();
     await expect(remove).toBeFocused();
+    // Exercise a second status event after focus has already returned.
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    studio.reply("GET", "/api/deploy/teardown", async route => {
+      await waiting;
+      await route.fulfill({ json: { ok: true, value: deletion } });
+    });
+    await studio.emit("deploy-changed", { profile: "browser", deployment: "browser-dev" });
+    try { await expect(remove).toBeDisabled(); } finally { release(); }
+    await expect(remove).toBeEnabled();
+    await expect(remove).toBeFocused();
+    studio.reply("GET", "/api/deploy/teardown", route => route.fulfill({ json: {
+      ok: true, value: { ...deletion, key: "replacement-review" },
+    } }));
+    await studio.emit("deploy-changed", { profile: "browser", deployment: "browser-dev" });
+    await expect(confirmation).toHaveValue("");
+    await expect(remove).toBeDisabled();
   } else {
     await expect(remove).toBeDisabled();
     await expect(confirmation).toBeFocused();
@@ -485,9 +502,96 @@ test(`an open deletion review reacts when local runtime starts and returns keybo
   await assertAccessible(page);
 });
 
+test("production template review prepares change sets only on explicit request", async ({ page, studio, deployment }) => {
+  const prod = prepared({ key: "template-production", planId: "template-production-id",
+    identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" } });
+  deployment.save(prod);
+  await studio.goto("/deploy");
+  await page.getByRole("group", { name: "Source environment", exact: true }).getByRole("button", { name: "Production", exact: true }).click();
+  await page.getByRole("button", { name: "Review plan", exact: true }).click();
+  const review = page.getByRole("dialog", { name: /^Review deployment for browser-prod\b/ });
+  await expect(review).toContainText("writes CloudFormation change sets to AWS. It does not deploy.");
+  await expect(review.getByRole("button", { name: "Deploy production" })).toHaveCount(0);
+  const prepare = review.getByRole("button", { name: "Prepare change sets", exact: true });
+  await expect(prepare).toBeEnabled();
+  expect(deployment.submitted).toEqual([]);
+  await prepare.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => deployment.submitted.length).toBe(1);
+  expect(deployment.submitted[0]?.kind).toBe("deploy-plan");
+  expect(deployment.submitted[0]?.params).toEqual({ deployment: "browser-prod", profile: "browser",
+    account: prod.identity.account, region: prod.identity.region, review: "change-set" });
+  await expect(review).toHaveCount(0);
+});
+
+for (const current of [true, false]) test(`production secret review ${current ? "pins writes to the observed destination" : "only synthesizes templates when stale"}`, async ({ page, studio, deployment }) => {
+  const plan = prepared({ key: "production-secrets", review: "change-set", status: "needs-secrets", synthesis: { current },
+    identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" },
+    secrets: [{ name: "fixture-secret", variable: "FIXTURE_SECRET", action: "create" }] });
+  deployment.save(plan);
+  await studio.goto("/deploy");
+  await page.getByRole("group", { name: "Source environment", exact: true }).getByRole("button", { name: "Production", exact: true }).click();
+  await page.getByRole("button", { name: "Review plan", exact: true }).click();
+  const review = page.getByRole("dialog", { name: /^Review deployment for browser-prod\b/ });
+  const create = review.getByRole("button", { name: "Create secrets and plan again" });
+  if (current) {
+    await expect(review).toContainText("Creating secrets writes to AWS");
+    await create.click();
+  } else {
+    await expect(create).toBeDisabled();
+    await expect(review).toContainText("The new plan compares templates only.");
+    await review.getByRole("button", { name: "Synthesize again" }).click();
+  }
+  await expect(page.getByRole("button", { name: "Activity: collapse panel", exact: true })).toBeVisible();
+  expect(deployment.submitted.map(request => request.kind)).toEqual(["deploy-discard"]);
+  expect(deployment.submitted[0]?.params).toEqual({ plan: plan.key, profile: plan.profile });
+  await deployment.finish(plan);
+  await expect.poll(() => deployment.submitted.map(request => request.kind)).toEqual(["deploy-discard", "deploy-plan"]);
+  expect(deployment.submitted[1]?.params).toEqual({ deployment: plan.identity.deployment, profile: plan.profile,
+    ...(current ? { account: plan.identity.account, region: plan.identity.region, review: "change-set", createSecrets: true } : { review: "template" }) });
+});
+
+test("a failed plan refresh disables secret creation on the cached review", async ({ page, studio, deployment }) => {
+  const plan = prepared({ review: "change-set", status: "needs-secrets",
+    secrets: [{ name: "fixture-secret", variable: "FIXTURE_SECRET", action: "create" }] });
+  deployment.save(plan);
+  await studio.goto("/deploy");
+  await page.getByRole("button", { name: "Review plan", exact: true }).click();
+  const review = page.getByRole("dialog", { name: /^Review deployment for browser-dev\b/ });
+  const create = review.getByRole("button", { name: "Create secrets and plan again" });
+  await expect(create).toBeEnabled();
+  studio.reply("GET", `/api/deploy/plans/${plan.key}`, route => route.fulfill({ status: 409, json: { error: "Plan unavailable" } }));
+  await studio.emit("deploy-changed", { deployment: "browser-dev", profile: "browser" });
+  await expect(review.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect(create).toBeDisabled();
+  expect(deployment.submitted).toEqual([]);
+});
+
+test("a region switch during discard cancels the pending secret write", async ({ page, studio, deployment }) => {
+  let region = "us-east-1";
+  studio.reply("GET", "/api/deploy/status", (route, url) => {
+    const value = discoveryFor(url);
+    return route.fulfill({ json: { ok: true, value: { ...value, deployment: url.searchParams.get("deployment"),
+      context: { ...value.context, region } } } });
+  });
+  const plan = prepared({ review: "change-set", status: "needs-secrets",
+    secrets: [{ name: "fixture-secret", variable: "FIXTURE_SECRET", action: "create" }] });
+  deployment.save(plan);
+  await studio.goto("/deploy");
+  await page.getByRole("button", { name: "Review plan", exact: true }).click();
+  await page.getByRole("button", { name: "Create secrets and plan again" }).click();
+  await expect(page.getByRole("button", { name: "Activity: collapse panel", exact: true })).toBeVisible();
+  region = "us-west-2";
+  await studio.emit("deploy-stacks", { deployment: "browser-dev", profile: "browser" });
+  await expect(page.locator('[data-slot="deployment-context"]')).toContainText(region);
+  await deployment.finish(plan);
+  await expect(page.getByRole("button", { name: "Synthesize", exact: true })).toBeEnabled();
+  expect(deployment.submitted.map(request => request.kind)).toEqual(["deploy-discard"]);
+});
+
 test("development runtime does not block an independent production deployment review", async ({ page, studio, deployment }) => {
   studio.reply("GET", "/api/deploy/local", route => route.fulfill({ json: localRuntimeView("ready") }));
-  const prod = prepared({ key: "prepared-production", planId: "prepared-production-id", identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" },
+  const prod = prepared({ key: "prepared-production", planId: "prepared-production-id", review: "change-set", identity: { ...deploymentPlan().identity, deployment: "browser-prod", mode: "prod" },
     databaseConsequences: ["The database writer requests scheduling during the maintenance window."] });
   deployment.save(prod);
   await studio.goto("/deploy");
