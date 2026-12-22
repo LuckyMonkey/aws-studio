@@ -60,6 +60,23 @@ upstream content leaves the accepted input visible, so a broken connection can b
 directly. Before a check, **Hashes match** means the recorded input and output match
 current files. After a check, the rail follows proof and independent check results.
 A predecessor needing review leaves dependent stages **Waiting for upstream**.
+
+After saving `contract.prisma` or an Access Graph rule, choose **Update contract**
+in GraphQL. Studio runs the project's generators and checkout checks locally, without
+Codex or a Coding task. It rebuilds Prisma, Access Graph, client access and GraphQL
+outputs, checks API behavior, React Query, consumer types and persisted operations,
+then records only the input and output hashes that changed. A failed check leaves
+published outputs available for diagnosis and the previous ledger intact.
+
+For a new model with no API binding, **Keep private and update** can also add
+its name to the starter's exact private-model assertion. **Review test change**
+shows the current and proposed lists. Customized tests may need a manual edit.
+Choose this action only if the listed models should stay private. To expose a
+model or change an operation, supply the API, selection and cache decisions in
+the guided flow below or implement them directly. Existing React hooks are
+typechecked against the resulting operations. Neither action grants access,
+authors new hooks, renews approvals or applies migrations.
+
 Stale generated output may show **Regeneration needed**. Use **Regenerate GraphQL**
 to run the generator against saved schema and operations. On success Studio records
 the Codegen input and output hashes. Saved review approvals are separate. The Prisma hash uses
@@ -250,7 +267,7 @@ integration checks. Use `npm run contract:check` to verify the resulting chain. 
 generated GraphQL unchanged, but still requires model, API and client proof renewal.
 
 For a saved Prisma edit, choose **Continue contract update** in Database to open
-GraphQL and start a check. **Propagate with agent** opens Coding at the earliest
+GraphQL and start a check. For authored behavior changes, **Propagate with agent** opens Coding at the earliest
 stage needing work. Describe the behavior and evidence for all affected fields.
 API decisions cover exposure, ownership, validation and writes. Client decisions
 cover selections and caching. State which fields must remain private. Only the

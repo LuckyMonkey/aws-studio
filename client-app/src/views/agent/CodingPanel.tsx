@@ -22,6 +22,7 @@ import { CodingHostPanel } from "./CodingHostPanel";
 import { CodingTaskActivity } from "./CodingTaskActivity";
 import { AgentModelControls } from "./AgentModelControls";
 import type { ContractCodingContext, ContractDecision } from "../../../shared/contract-propagation";
+import { contractDiffValue } from "../../graphql-chain";
 import { refreshContractRun, withContractInstructions } from "../../graphql-chain-agent-request";
 import { graphqlChainApi } from "../../graphql-chain-api";
 import { ContractDecisionFields, type ContractReviewDecisions } from "../graphql/GraphQLChainReview";
@@ -66,6 +67,12 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
   const { provider, setProvider, model, setModel, includeContext, setIncludeContext } = selection;
   const [draft, setDraft] = useState(""), [composeOpen, setComposeOpen] = useState(false);
   const [guided, setGuided] = useState<ContractCodingContext>();
+  // The saved diff stays fixed during typing, even for a large contract.
+  const savedChanges = useMemo(() => guided?.affected.map((diff, index) => <li key={index} className="wrap-anywhere">
+    <code>{diff.path}</code> · {diff.change}
+    {diff.before !== null ? <div className="whitespace-pre-wrap text-graphite">Reviewed · {contractDiffValue(diff, diff.before)}</div> : null}
+    {diff.after !== null ? <div className="whitespace-pre-wrap">Current · {contractDiffValue(diff, diff.after)}</div> : null}
+  </li>), [guided]);
   const [instructions, setInstructions] = useState<ContractReviewDecisions>({});
   const [updatedDraft, setUpdatedDraft] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<string>();
@@ -263,9 +270,7 @@ export function CodingPanel({ visible, selection, prepared, onPreparedHandled, i
             {updatedDraft ? <Notice tone="neutral" role="status">Saved source checked. Review the updated changes and your retained instructions before starting again.</Notice> : null}
             {guided.affected.length ? <details className="min-w-0 text-caption" open={updatedDraft || guided.affected.length <= 3}>
               <summary className="cursor-pointer font-medium">Inspect saved changes · {guided.affected.length}</summary>
-              <ul aria-label="Saved contract changes" className="mb-0 max-h-32 overflow-y-auto pl-5">
-                {guided.affected.map((diff, index) => <li key={index} className="wrap-anywhere"><code>{diff.path}</code> · {diff.change}</li>)}
-              </ul>
+              <ul aria-label="Saved contract changes" tabIndex={0} className="mb-0 grid max-h-32 gap-2 overflow-y-auto pl-5">{savedChanges}</ul>
             </details> : null}
             <p className="m-0 text-caption text-graphite">Describe your decisions for all affected fields and what supports them. Include any fields that must stay private. These instructions go to the selected agent.</p>
             <ContractDecisionFields guided required={guided.stage === "api" ? ["api", "client"] : ["client"]} disabled={busy} decisions={instructions}

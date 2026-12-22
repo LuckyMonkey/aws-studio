@@ -398,8 +398,9 @@ test("unavailable task history keeps its retry in the chain header without movin
   const retry = band.getByRole("button", { name: "Retry task history", exact: true });
   await expect(retry).toBeVisible();
   await expect(band.getByText("Task history is unavailable.", { exact: true })).toBeVisible();
-  const [check, draft] = await Promise.all(["Check again", "Draft full contract task"].map(name => actions.getByRole("button", { name, exact: true }).boundingBox()));
-  expect(draft!.x - check!.x - check!.width).toBeCloseTo(8, 0);
+  const [check, update, draft] = await Promise.all(["Check again", "Update contract", "Draft full contract task"].map(name => actions.getByRole("button", { name, exact: true }).boundingBox()));
+  expect(update!.x - check!.x - check!.width).toBeCloseTo(8, 0);
+  expect(draft!.x - update!.x - update!.width).toBeCloseTo(8, 0);
   // The failure is not narrated on the page: nothing is inserted above the plate to push the chain down.
   await expect(page.getByText(failure)).toHaveCount(0);
   await expect(page.getByText("Couldn’t restore contract task history.")).toHaveCount(0);

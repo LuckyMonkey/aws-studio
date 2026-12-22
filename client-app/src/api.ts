@@ -41,6 +41,6 @@ export const api = {
   codingReviewBatch: (planId: string, requestKey: string) => call<CodingTask>("/edits/batch/coding-review", { planId, requestKey }),
   resourceDetails: (id: string, mode: Mode, signal?: AbortSignal) => call<ResourceDetails>(`/resources/details?id=${encodeURIComponent(id)}&mode=${mode}`, undefined, signal),
   refreshCdkLinks: () => call<{ edges: number; files: number }>("/cdk-links/refresh", {}),
-  command: (name: string, confirmed = false) => call<CommandResult>(`/commands/${encodeURIComponent(name)}`, { confirmed, requestKey: crypto.randomUUID() }),
+  command: (name: string, confirmed = false, privateModels?: string) => call<CommandResult>(`/commands/${encodeURIComponent(name)}`, { confirmed, requestKey: crypto.randomUUID(), privateModels }),
   webSocketDefaults: () => call<WebSocketDefaults>("/websockets/defaults"),
 };

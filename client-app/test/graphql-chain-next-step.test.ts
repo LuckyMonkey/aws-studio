@@ -43,13 +43,32 @@ test("amber marks only what the developer can act on, always as a triangle", () 
   assert.deepEqual([review.label, review.shape, review.tone], ["Review required", "attention", "caution"]);
 });
 
-test("everything out of sync first asks for a check, then offers propagation", () => {
+test("a changed Prisma source leads with the offline update and a checked change offers propagation", () => {
   const before = chainNextStep(input(unchecked(changedDatabase)));
-  assert.equal(before.action, "check");
+  assert.equal(before.action, "update");
   assert.match(before.message, /database contract changed/i);
   const after = chainNextStep(input(needsApi(), { propagate: true }));
   assert.equal(after.action, "propagate");
   assert.match(after.message, /^Project changed/);
+});
+
+test("recoverable database diagnostics offer generation while an in-flight agent retains priority", () => {
+  const chain = needsApi();
+  const diagnostic = (code: string, message = ""): GraphQLChain => ({
+    ...chain, verification: { ...chain.verification, database: { status: "unavailable", diagnostics: [{ code, message }] } },
+  });
+  for (const code of ["GENERATED_DATABASE_STALE", "GENERATED_DATABASE_TYPES_STALE", "GENERATED_ACCESS_GRAPH_STALE", "GENERATED_ROLE_POLICIES_STALE", "GENERATED_CLIENT_ACCESS_STALE", "GENERATED_CONTRACT_UNAVAILABLE"]) {
+    assert.equal(chainNextStep(input(diagnostic(code), { propagate: true })).action, "update", code);
+  }
+  for (const message of ["Generated access settings are missing.", "The generated Access Graph artifact is missing."]) {
+    assert.equal(chainNextStep(input(diagnostic("VALIDATION_UNAVAILABLE", message))).action, "update");
+  }
+  assert.notEqual(chainNextStep(input(diagnostic("VALIDATION_UNAVAILABLE", "Installation incomplete."))).action, "update");
+  const failed: GraphQLChain = { ...chain, inspection: { status: "failed", diagnostics: [{ code: "GENERATED_CONTRACT_UNAVAILABLE", message: "" }] } };
+  assert.equal(chainNextStep(input(failed)).action, "update");
+  for (const task of [run("running"), run("recovery_required"), run("awaiting_review")]) {
+    assert.equal(chainNextStep(input(failed, { task })).exclusive, true);
+  }
 });
 
 test("an untouched chain never says that something changed", () => {
@@ -71,7 +90,7 @@ test("only the changed stage is named when later files drift", () => {
 
 test("regeneration is not recommended while an earlier stage needs work", () => {
   const drifted = { ...changedDatabase, generated: { fingerprint: { status: "available", value: "f".repeat(64) } } };
-  assert.equal(chainNextStep(input(unchecked(drifted), { codegen: "regenerate" })).action, "check");
+  assert.equal(chainNextStep(input(unchecked(drifted), { codegen: "regenerate" })).action, "update");
   assert.equal(chainNextStep(input(needsApi(), { codegen: "regenerate", propagate: true })).action, "propagate");
 });
 
@@ -165,5 +184,5 @@ test("unreadable task history is reported without recommending a run that cannot
   const step = chainNextStep(input(needsApi(), { propagate: true, taskHistoryUnavailable: true, task: run("running") }));
   assert.match(step.message, /Task history is unavailable/);
   assert.equal(step.action, undefined);
-  assert.equal(chainNextStep(input(unchecked(changedDatabase), { taskHistoryUnavailable: true })).action, "check");
+  assert.equal(chainNextStep(input(unchecked(changedDatabase), { taskHistoryUnavailable: true })).action, "update");
 });

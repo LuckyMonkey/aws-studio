@@ -16,6 +16,9 @@ export function readGraphQLChain(value: unknown): GraphQLChain {
 export const graphqlChainApi = {
   load: async (signal?: AbortSignal, freshness: "cached" | "fresh" | "refresh" = "cached") =>
     readGraphQLChain(await call<unknown>(`/graphql/chain${freshness === "cached" ? "" : `?check=${freshness}`}`, undefined, signal)),
+  privateModels: (signal: AbortSignal) => call<{
+    digest: string; models: string[]; previousList: string; nextList: string; file: string;
+  } | null>("/graphql/chain/private-models", undefined, signal),
   migrationCoverage: async (signal?: AbortSignal) => {
     const value = await call<DatabaseMigrationCoverage>("/database/history/coverage", undefined, signal);
     if (!value || !["recorded", "needed", "review", "unavailable"].includes(value.status) || typeof value.message !== "string") throw new Error("Migration plan evidence is unavailable. Refresh migration history.");

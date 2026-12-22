@@ -109,6 +109,7 @@ test("an obsolete host cannot receive bypassed advancing or Apply requests for r
 test("native contract callbacks reject legacy releases even when authenticated IPC bypasses the client", () => {
   const options = nativeAgentOptions({ version: 1 } as AgentRuntimeRelease), task = contractTaskFixture(), workspace = {} as AgentWorkspace;
   assert.throws(() => options.contractOrigin!("/unused", task.contract!.context), /legacy agent host|restart the agent host/);
+  assert.throws(() => options.prepareContractDatabase!({ workspace, signal: new AbortController().signal, onOutput: () => {} }), /legacy agent host|restart the agent host/);
   assert.throws(() => options.contractIdentity!(workspace, "client"), /legacy agent host|restart the agent host/);
   assert.throws(() => options.contractRefreshContext!("/unused", "client", [], task.contract!.context), /legacy agent host|restart the agent host/);
   assert.throws(() => options.validateContract!({ workspace, stage: "client", signal: new AbortController().signal, onOutput: () => {} }), /legacy agent host|restart the agent host/);

@@ -3,6 +3,7 @@ import { sendJson } from "../http";
 import { EditError } from "aws-studio/source/io";
 import type { GraphQLChainService } from "./service";
 import { GraphQLChainReviews, readChainAcceptRequest, readChainReviewRequest } from "./review";
+import { PRIVATE_MODEL_TEST, privateModelPlan } from "./private-models";
 import { studioProtocolProblem } from "../../shared/protocol";
 
 export function graphqlChainRouter(service: GraphQLChainService): Router {
@@ -16,6 +17,12 @@ export function graphqlChainRouter(service: GraphQLChainService): Router {
     const check = request.query.check;
     if (Object.keys(request.query).some(key => key !== "check") || check !== undefined && check !== "fresh" && check !== "refresh") throw new EditError(400, "Choose a normal read, check=fresh, or check=refresh.");
     return service.read(check === "fresh", check === "refresh");
+  }));
+  router.get("/private-models", (_request, response) => sendJson(response, () => {
+    const plan = privateModelPlan(service.root);
+    if (!plan) return null;
+    const { digest, models, previousList, nextList } = plan;
+    return { digest, models, previousList, nextList, file: PRIVATE_MODEL_TEST };
   }));
   router.post("/review", (request, response) => sendJson(response, () => reviews.review(readChainReviewRequest(request.body))));
   router.post("/accept", (request, response) => sendJson(response, () => reviews.accept(readChainAcceptRequest(request.body))));

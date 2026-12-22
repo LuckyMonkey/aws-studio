@@ -89,6 +89,62 @@ test("a sequential run checks API, deterministic Codegen and client in one candi
   assert.equal(readSourceManifest(f.root).digest, before, "sequential execution neither applies source nor records saved reviews");
 });
 
+test("guided propagation prepares a private database once before provider work and still checks every stage", async t => {
+  const order: string[] = [], policy = "packages/api-contract/src/generated/access-policy.ts";
+  const f = fixture(t, {
+    contractOrigin: async (_root, _context, _signal, _progress, generateDatabase) => {
+      order.push("origin"); assert.ok(generateDatabase); await generateDatabase();
+    },
+    prepareContractDatabase: async ({ workspace }) => {
+      order.push("generate");
+      put(workspace.workingDirectory, policy, "export const permissions = ['view'];\n");
+    },
+    runProvider: async input => {
+      const api = input.prompt.includes("Own only the Repository and API");
+      order.push(api ? "api" : "client");
+      assert.match(readFileSync(path.join(input.cwd, policy), "utf8"), /permissions/);
+      assert.match(input.prompt, api ? /schema\/authorization\.test\.ts.*schema\/client-access\.test\.ts/ : /TanStack Query.*operations\.test\.ts.*useQuery.*useMutation/);
+      writeFileSync(contractDecisionReportPath(input.scratchDir!), '{"status":"resolved"}');
+      return { status: "completed" };
+    },
+  });
+  const task = f.submit("api", true, "sequential");
+  const ready = await settled(f.service, task.id);
+  assert.equal(ready.status, "awaiting_review", ready.summary);
+  assert.deepEqual(order, ["origin", "generate", "api", "client"]);
+  assert.deepEqual(f.validations, ["api", "codegen", "client"]);
+  assert.deepEqual(f.service.proposal(task.id).changes.map(file => file.path), [policy]);
+  assert.equal(existsSync(path.join(f.root, policy)), false);
+});
+
+test("failed private preparation retains admission, starts no model and retries only on explicit Resume", async t => {
+  let attempts = 0;
+  const f = fixture(t, {
+    contractOrigin: async (_root, _context, _signal, _progress, generateDatabase) => { await generateDatabase!(); },
+    prepareContractDatabase: async () => { if (++attempts === 1) throw new Error("db:generate failed"); },
+  });
+  const task = f.submit("api", true, "stage");
+  const failed = await settled(f.service, task.id);
+  assert.equal(failed.status, "failed"); assert.match(failed.summary!, /db:generate failed/);
+  assert.equal(f.service.store.get(task.id)!.contractOriginPending, true);
+  assert.equal(attempts, 1); assert.equal(f.turns.length, 0); assert.deepEqual(f.validations, []);
+  f.service.resume(task.id);
+  const ready = await settled(f.service, task.id);
+  assert.equal(ready.status, "awaiting_review", ready.summary);
+  assert.equal(attempts, 2); assert.equal(f.turns.length, 1); assert.deepEqual(f.validations, ["api"]);
+});
+
+test("client-only and unguided turns have no pre-provider database generator", async t => {
+  const f = fixture(t, {
+    contractOrigin: async (_root, _context, _signal, _progress, generateDatabase) => { assert.equal(generateDatabase, undefined); },
+    prepareContractDatabase: async () => assert.fail("no generator for this turn"),
+  });
+  for (const task of [f.submit("client", true, "sequential"), f.submit("api")]) {
+    const result = await settled(f.service, task.id);
+    assert.equal(result.status, "awaiting_review", result.summary);
+  }
+});
+
 test("a no-diff stage run finalizes only the requested saved-source approval", async t => {
   const completed: ContractStage[][] = [];
   const f = fixture(t, { finalizeContract: async (_workspace, proposal, stages) => { assert.equal(proposal.changes.length, 0); completed.push([...stages]); } });
@@ -567,6 +623,47 @@ test("explicit new decisions can repair a failed owning stage without advancing 
   assert.equal(checkpoint.contract?.stage, "api");
   assert.equal(checkpoint.contract?.checkpoints[0]?.status, "passed");
   assert.equal(f.turns.length, 2); assert.equal(f.imports(), 0);
+});
+
+test("refresh rebuilds ignored database output before deciding whether to replay the API agent", async t => {
+  const output = "packages/database/src/generated/contract.json";
+  let generations = 0;
+  const f = fixture(t, {
+    copyDependencies: true,
+    contractOrigin: async (_root, _context, _signal, _progress, generate) => { await generate!(); },
+    contractRefreshContext: async (_root, stage, decisions, previous, _signal, generate) => {
+      await generate!();
+      return { ...previous, stage, decisions };
+    },
+    prepareContractDatabase: async ({ workspace }) => {
+      assert.equal(readFileSync(path.join(workspace.workingDirectory, output), "utf8"), "stale");
+      put(workspace.workingDirectory, output, "generated");
+      generations++;
+    },
+    contractIdentity: async (workspace, stage) => stage === "api" && readFileSync(path.join(workspace.workingDirectory, output), "utf8") !== "generated"
+      ? "0".repeat(64) : stageIdentity(workspace, stage),
+  });
+  put(f.root, output, "stale");
+  const task = f.submit("api", true, "sequential"), ready = await settled(f.service, task.id);
+  assert.equal(ready.contract?.status, "ready", ready.summary);
+  f.service.refresh(task.id, ready.proposalDigest!);
+  const refreshed = await settled(f.service, task.id);
+  assert.equal(refreshed.status, "awaiting_review", refreshed.summary);
+  assert.equal(refreshed.contract?.status, "ready");
+  assert.notEqual(refreshed.proposalDigest, ready.proposalDigest);
+  assert.equal(generations, 2);
+  assert.equal(f.turns.length, 2, "refresh needs no provider when regenerated API inputs match");
+  assert.deepEqual(f.validations, ["api", "codegen", "client", "client"]);
+
+  put(f.root, backend, "export const owner = 'changed';\n");
+  f.service.refresh(task.id, refreshed.proposalDigest!);
+  const changed = await settled(f.service, task.id);
+  assert.equal(changed.status, "awaiting_review", changed.summary);
+  assert.equal(generations, 3);
+  assert.equal(f.turns.length, 4, "a genuinely changed API still requires fresh provider work");
+  assert.deepEqual(f.validations.slice(-3), ["api", "codegen", "client"]);
+  assert.equal(readFileSync(path.join(f.root, output), "utf8"), "stale");
+  assert.equal(f.imports(), 0);
 });
 
 test("refresh rewinds to a changed API predecessor and preserves retained client work and decisions", async t => {

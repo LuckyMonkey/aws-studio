@@ -1,19 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
 import { studioContractControl } from "./contract-control";
 import { withCapturedFramework } from "../graphql-chain/captured-framework";
+import { ACCESS_POLICY_FILE, GRAPHQL_GENERATED_FILES } from "../graphql-chain/codegen-files";
 import { sandboxedChainEvaluation } from "../graphql-chain/sandbox";
 import { createRequire } from "node:module";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { projectCliEntry } from "../project-cli";
 import { projectRuntime } from "../project-runtime";
-import { DATABASE_RUNTIME_OUTPUTS } from "aws-studio/contract-chain/runtime-artifacts";
+import { ACCESS_GRAPH_OUTPUT, CLIENT_ACCESS_OUTPUT, DATABASE_RUNTIME_OUTPUTS } from "aws-studio/contract-chain/runtime-artifacts";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { ChainEvaluationError, chainPublicationVersion, chainReporterBundle, chainWorkerBundle, evaluateGraphQLChain, RUNTIME_CONTRACT, RUNTIME_CONTRACT_TYPES, runtimeContractHash, type EvaluationOptions } from "aws-studio/contract-chain/evaluation";
+import { ChainEvaluationError, chainPublicationVersion, chainReporterBundle, chainWorkerBundle, evaluateGraphQLChain, runtimeContractHash, type EvaluationOptions } from "aws-studio/contract-chain/evaluation";
 import { canonicalPrisma, fingerprint, normalizeSdl, parseReviewRecord, sdlFingerprint, sdlSurface } from "aws-studio/contract-chain/core";
 import { chainInputIdentity, GraphQLChainInspector, recordContents, type ChainServiceDependencies } from "aws-studio/contract-chain/inspector";
 import { dependencyContentIdentity, dependencyMetadata, dependencyMetadataAsync, withDependencyObservationScope } from "aws-studio/contract-chain/dependencies";
-import type { CheckEvidence } from "aws-studio/contract-chain/graphql-chain";
+import type { CheckEvidence, Diagnostic } from "aws-studio/contract-chain/graphql-chain";
 import { ALL_AFFECTED_CONTRACT_CHANGES, buildContractCodingContext, type ContractCodingContext, type ContractDecision, type ContractStage } from "../../shared/contract-propagation";
 import type { ChainEvaluation } from "aws-studio/contract-chain/worker";
 import type { CodingValidation } from "../../shared/agent-runtime";
@@ -67,6 +68,9 @@ export interface ContractValidationOptions {
   /** Process-local evidence owned by the native host for sequential checkpoints. */
   readonly evaluationCache?: Map<string, CandidateEvaluation>;
 }
+export type ContractGenerationOptions = Pick<ContractValidationOptions, "workspace" | "signal" | "onExecution" | "onOutput">;
+type GeneratorRunner = (options: ValidationOptions) => Promise<ValidationResult>;
+type DatabasePreparation = { readonly generateDatabase?: () => Promise<void> };
 interface CandidateEvaluation {
   readonly identity: string;
   readonly source: string;
@@ -117,17 +121,24 @@ async function workerBytes(toolchain?: ContractToolchain): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 function runtimeIdentity(root: string): string { try { return runtimeContractHash(root); } catch { return "missing"; } }
+const staleDatabaseCodes = new Set(["GENERATED_DATABASE_STALE", "GENERATED_DATABASE_TYPES_STALE", "GENERATED_ACCESS_GRAPH_STALE", "GENERATED_ROLE_POLICIES_STALE", "GENERATED_CLIENT_ACCESS_STALE"]);
 function missingRuntimeArtifacts(root: string): boolean {
-  let missing = false;
-  for (const relative of DATABASE_RUNTIME_OUTPUTS) {
-    let current = root;
-    for (const segment of relative.split("/")) {
-      current = path.join(current, segment);
-      try { if (lstatSync(current).isSymbolicLink()) throw new Error("Linked database artifacts cannot be regenerated automatically. Repair their fixed source paths first."); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") { missing = true; break; } throw error; }
-    }
-  }
-  return missing;
+  // Check every target, even when an earlier file is absent. Never follow a
+  // linked output into another workspace during an otherwise valid repair.
+  return DATABASE_RUNTIME_OUTPUTS.map(name => fixedContractBytes(root, name, true)?.length).some(size => !size);
+}
+function needsDatabaseGeneration(root: string, evaluation: ChainEvaluation | undefined): boolean {
+  if (!evaluation) return false;
+  const check = evaluation.verification.database;
+  if (check.status === "failed") return !!evaluation.contract && check.diagnostics.some(item => staleDatabaseCodes.has(item.code));
+  if (check.status !== "unavailable" || check.diagnostics.length !== 1) return false;
+  const diagnostic = check.diagnostics[0]!;
+  if (diagnostic.code === "GENERATED_CONTRACT_UNAVAILABLE") return missingRuntimeArtifacts(root);
+  // Missing access outputs are optional at capture time. The fixed database
+  // phase reports their absence only after compiling the authored contract.
+  if (!evaluation.contract || diagnostic.code !== "VALIDATION_UNAVAILABLE") return false;
+  return diagnostic.message.startsWith("Generated access settings are missing.") && fixedContractBytes(root, CLIENT_ACCESS_OUTPUT, true) === null
+    || diagnostic.message.startsWith("The generated Access Graph artifact is missing.") && fixedContractBytes(root, ACCESS_GRAPH_OUTPUT, true) === null;
 }
 /** The pinned verifier reports a missing generated document map as DOCUMENT_EVIDENCE
  * after loading authored documents. Only that specific missing-file diagnostic permits
@@ -179,10 +190,10 @@ export function projectContractInspection(
 }
 
 /** Same source/review identity as saved-source inspection, recomputed by the host. */
-export async function assertContractOrigin(root: string, context: ContractCodingContext, toolchain?: ContractToolchain, dependencies: Pick<ChainServiceDependencies, "evaluate" | "portableIdentity" | "onProgress"> = {}, signal?: AbortSignal): Promise<void> {
+export async function assertContractOrigin(root: string, context: ContractCodingContext, toolchain?: ContractToolchain, { generateDatabase, ...dependencies }: Pick<ChainServiceDependencies, "evaluate" | "portableIdentity" | "onProgress"> & DatabasePreparation = {}, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   dependencies.onProgress?.("starting");
-  await withDependencyObservationScope(root, signal, async () => {
+  const generate = await withDependencyObservationScope(root, signal, async () => {
     await assertContractControlAsync(toolchain, signal);
     const nodeVersion = dependencies.portableIdentity ? undefined : projectRuntime(root).version;
     const inspector = new GraphQLChainInspector(root, { ...projectContractInspection(toolchain, dependencies, nodeVersion), signal, expectedRevision: context.sourceRevision });
@@ -196,22 +207,27 @@ export async function assertContractOrigin(root: string, context: ContractCoding
       if (expected.predecessors.some(predecessor => predecessor.status !== "verified")) throw new Error("Required contract predecessors are not verified. Resume the earliest invalid stage before starting downstream work.");
       for (const key of ["inputs", "affected", "predecessors", "reviewScopes"] as const) if (JSON.stringify(expected[key]) !== JSON.stringify(context[key])) throw new Error("The originating contract context no longer matches current source and predecessor evidence. Check again before starting propagation.");
       if (fingerprint([await stableSourceIdentity(root, toolchain, signal, nodeVersion), recordContents(root)]) !== context.sourceRevision) throw new Error("Saved contract inputs changed while starting propagation. Check again.");
+      return generateDatabase && context.stage === "api" && needsDatabaseGeneration(root, observation.proofInput?.evaluation);
     } finally { await inspector.dispose(); }
   }, { freshContent: true });
+  // No generator may start from caller-supplied diagnostics, or before the
+  // final physical dependency scan has admitted the saved-source observation.
+  signal?.throwIfAborted();
+  if (generate) await generateDatabase?.();
 }
 
 /** Refresh the existing task's contextual evidence after a guarded three-way merge.
  * The host chooses the effective stage from candidate checkpoint identities;
  * an intentionally unstamped saved-source predecessor is not candidate failure.
  */
-export async function refreshContractContext(root: string, stage: ContractStage, previousDecisions: readonly ContractDecision[], toolchain?: ContractToolchain, previousContext?: ContractCodingContext, dependencies: Pick<ChainServiceDependencies, "evaluate" | "portableIdentity"> = {}, signal?: AbortSignal): Promise<ContractCodingContext> {
+export async function refreshContractContext(root: string, stage: ContractStage, previousDecisions: readonly ContractDecision[], toolchain?: ContractToolchain, previousContext?: ContractCodingContext, { generateDatabase, ...dependencies }: Pick<ChainServiceDependencies, "evaluate" | "portableIdentity"> & DatabasePreparation = {}, signal?: AbortSignal): Promise<ContractCodingContext> {
   signal?.throwIfAborted();
-  return withDependencyObservationScope(root, signal, async () => {
+  const { context, generate } = await withDependencyObservationScope(root, signal, async () => {
     await assertContractControlAsync(toolchain, signal);
     const nodeVersion = dependencies.portableIdentity ? undefined : projectRuntime(root).version;
     const inspector = new GraphQLChainInspector(root, { ...projectContractInspection(toolchain, dependencies, nodeVersion), signal });
     try {
-      const chain = await inspector.load(true);
+      const { chain, proofInput } = await inspector.inspect(true);
       signal?.throwIfAborted();
       const affected = buildContractCodingContext(chain, stage).affected;
       const byTarget = (contextDiffs: ContractCodingContext["affected"], target: string) => JSON.stringify(contextDiffs.filter(diff => diff.path === target));
@@ -221,9 +237,12 @@ export async function refreshContractContext(root: string, stage: ContractStage,
         ? { ...decision, status: "unresolved" as const } : decision);
       const context = buildContractCodingContext(chain, stage, decisions);
       if (fingerprint([await stableSourceIdentity(root, toolchain, signal, nodeVersion), recordContents(root)]) !== context.sourceRevision) throw new Error("Saved contract inputs changed while refreshing propagation context. Refresh the candidate again.");
-      return context;
+      return { context, generate: generateDatabase && stage === "api" && needsDatabaseGeneration(root, proofInput?.evaluation) };
     } finally { await inspector.dispose(); }
   }, { freshContent: true });
+  signal?.throwIfAborted();
+  if (generate) await generateDatabase?.();
+  return context;
 }
 
 /** Conservative stage identity preserves API checkpoints across client-only edits. */
@@ -247,12 +266,61 @@ export async function assertContractDependencies(workspace: AgentWorkspace, sign
   if (workspace.dependencyDigest !== undefined && await dependencyContentIdentity(workspace.workingDirectory, signal) !== workspace.dependencyDigest) throw new AgentWorkspaceError(409, "The task changed installed dependency code. Restore or provision dependencies from the reviewed lockfile before contract validation.");
 }
 
+function describeDiagnostic({ code, file, line, column, message }: Diagnostic): string {
+  const location = file ? ` ${file}${line ? `:${line}${column ? `:${column}` : ""}` : ""}` : "";
+  return `${code}${location}: ${message}`;
+}
 function check(name: string, value: CheckEvidence, digest: string): CodingValidation {
-  return { command: name, candidateDigest: digest, status: value.status === "passed" ? "passed" : value.status === "unavailable" ? "unavailable" : "failed", ...(value.status !== "passed" ? { detail: value.diagnostics.map(item => `${item.code}: ${item.message}`).join("\n").slice(0, 4000) } : {}) };
+  return { command: name, candidateDigest: digest, status: value.status === "passed" ? "passed" : value.status === "unavailable" ? "unavailable" : "failed", ...(value.status !== "passed" ? { detail: value.diagnostics.map(describeDiagnostic).join("\n").slice(0, 4000) } : {}) };
+}
+
+/** Fixed host commands only. The caller supplies the private workspace, never a project script. */
+async function runGenerator(options: ContractGenerationOptions, run: GeneratorRunner, command: "db:generate" | "codegen"): Promise<void> {
+  const { workspace, signal } = options, root = workspace.workingDirectory;
+  signal.throwIfAborted();
+  const runtime = projectRuntime(root);
+  const scratchDir = path.join(workspace.directory, "contract-checks", randomUUID());
+  await mkdir(scratchDir, { recursive: true, mode: 0o700 });
+  const args = command === "db:generate" ? [projectCliEntry(root), command]
+    : [path.join(path.dirname(createRequire(path.join(root, "package.json")).resolve("@graphql-codegen/cli/package.json")), "cjs/bin.js"), "--config", "codegen.ts"];
+  signal.throwIfAborted();
+  const result = await run({ provider: "codex", cwd: root, scratchDir, command: { file: runtime.node, args }, toolchain: runtime, signal, onExecution: options.onExecution,
+    onEvent: async event => { for (const key of ["stdout", "stderr"]) if (typeof event.data[key] === "string") options.onOutput(String(event.data[key])); }, timeoutMs: 300_000, outputBytesCap: 32_768 });
+  signal.throwIfAborted();
+  if (result.exitCode !== 0 || result.outputTruncated) throw new Error(`The fixed private ${command} generator failed or returned incomplete output. Inspect its diagnostic and retry. Saved source was not changed.`);
+}
+
+async function generateDatabaseArtifacts(options: ContractGenerationOptions, run: GeneratorRunner): Promise<void> {
+  const root = options.workspace.workingDirectory;
+  const before = readSourceManifest(root);
+  missingRuntimeArtifacts(root);
+  fixedContractBytes(root, ACCESS_POLICY_FILE, true);
+  await runGenerator(options, run, "db:generate");
+  const after = readSourceManifest(root);
+  for (const name of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) {
+    if (name !== ACCESS_POLICY_FILE && JSON.stringify(before.files[name]) !== JSON.stringify(after.files[name])) throw new Error(`Private database generation changed authored source (${name}). Review the generator before continuing.`);
+  }
+}
+
+/** Prepare the private API turn, without issuing proof or running a second discovery check. */
+export async function prepareContractDatabase(options: ContractGenerationOptions, toolchain?: ContractToolchain, run: GeneratorRunner = runValidation): Promise<void> {
+  const { workspace, signal } = options, root = workspace.workingDirectory;
+  signal.throwIfAborted();
+  if (realpathSync(root) === realpathSync(workspace.repositoryRoot)) throw new Error("Database preparation requires a private candidate.");
+  await assertContractControlAsync(toolchain, signal);
+  await withDependencyObservationScope(root, signal, async () => {
+    assertWorkspaceBaseline(workspace);
+    await assertContractDependencies(workspace, signal);
+    await generateDatabaseArtifacts(options, run);
+    if (missingRuntimeArtifacts(root) || !fixedContractBytes(root, ACCESS_POLICY_FILE, true)?.length) throw new Error("Private db:generate did not emit all Prisma and Access Graph artifacts. Check the project's installed framework and database configuration.");
+    await assertContractDependencies(workspace, signal);
+  });
+  signal.throwIfAborted();
+  assertWorkspaceBaseline(workspace);
 }
 
 /** Only fixed offline generators execute here, inside the existing native sandbox. */
-export async function validateContractCandidate(options: ContractValidationOptions, toolchain?: ContractToolchain, run: (options: ValidationOptions) => Promise<ValidationResult> = runValidation, evaluateInput: (root: string, options: EvaluationOptions) => Promise<ChainEvaluation> = evaluateGraphQLChain, identityInput?: (root: string, policy?: ProofPolicy, signal?: AbortSignal) => Promise<PortableProofIdentity>): Promise<ContractValidationResult> {
+export async function validateContractCandidate(options: ContractValidationOptions, toolchain?: ContractToolchain, run: GeneratorRunner = runValidation, evaluateInput: (root: string, options: EvaluationOptions) => Promise<ChainEvaluation> = evaluateGraphQLChain, identityInput?: (root: string, policy?: ProofPolicy, signal?: AbortSignal) => Promise<PortableProofIdentity>): Promise<ContractValidationResult> {
   let repair: ContractDocumentRepairRequired | undefined;
   let checkedCandidate: CandidateEvaluation | undefined;
   const result = await withDependencyObservationScope(options.workspace.workingDirectory, options.signal, async () => {
@@ -261,14 +329,6 @@ export async function validateContractCandidate(options: ContractValidationOptio
   await assertContractControlAsync(toolchain, signal);
   assertWorkspaceBaseline(workspace); await assertContractDependencies(workspace, signal);
   const runtime = projectRuntime(root);
-  const directory = path.join(workspace.directory, "contract-checks", randomUUID()); await mkdir(directory, { recursive: true, mode: 0o700 });
-  const execute = async (file: string, args: string[], cwd = root) => {
-    signal.throwIfAborted();
-    const result = await run({ provider: "codex", cwd, scratchDir: directory, command: { file: runtime.node, args: [file, ...args] }, toolchain: runtime, signal, onExecution: options.onExecution,
-      onEvent: async event => { for (const key of ["stdout", "stderr"]) if (typeof event.data[key] === "string") options.onOutput(String(event.data[key])); }, timeoutMs: 300_000, outputBytesCap: 32_768 });
-    signal.throwIfAborted();
-    if (result.exitCode !== 0 || result.outputTruncated) throw new Error("The fixed private generator failed or returned incomplete output. Inspect its diagnostic and retry; saved source was not changed.");
-  };
   let evaluatedDigest: string | undefined, evaluatedIdentity: string | undefined, evaluatedDependencies: string | undefined, evaluatedPublication: string | undefined;
   const evaluate = async (reuseChecks = true, allowGenerationPlan = false) => {
     signal.throwIfAborted();
@@ -291,25 +351,19 @@ export async function validateContractCandidate(options: ContractValidationOptio
   let evaluation: ChainEvaluation | undefined, missingArtifacts = false;
   try { evaluation = await evaluate(true, stage === "codegen"); }
   catch (error) { if (error instanceof ChainEvaluationError && error.code === "GENERATED_CONTRACT_UNAVAILABLE" && missingRuntimeArtifacts(root)) missingArtifacts = true; else throw error; }
-  const databaseStale = !!evaluation?.contract && evaluation.verification.database.status === "failed" && evaluation.verification.database.diagnostics.some(item => ["GENERATED_DATABASE_STALE", "GENERATED_DATABASE_TYPES_STALE", "GENERATED_ACCESS_GRAPH_STALE", "GENERATED_ROLE_POLICIES_STALE", "GENERATED_CLIENT_ACCESS_STALE"].includes(item.code));
-  if (missingArtifacts || databaseStale) {
-    const before = readSourceManifest(root);
-    await execute(projectCliEntry(root), ["db:generate"]);
-    const after = readSourceManifest(root);
-    for (const name of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) {
-      if (name !== "packages/api-contract/src/generated/access-policy.ts" && JSON.stringify(before.files[name]) !== JSON.stringify(after.files[name])) throw new Error("Private database generation changed authored source. Review the generator before continuing.");
-    }
+  if (missingArtifacts || needsDatabaseGeneration(root, evaluation)) {
+    await generateDatabaseArtifacts(options, run);
     evaluation = await evaluate(false);
   }
   const knownDocumentFailure = () => !!evaluation && (evaluation.documents.length > 0 || evaluation.documentDiagnostics.some(item => item.code === "DOCUMENT_SYNTAX"));
   const recoverMap = (stage === "codegen" || stage === "client") && missingGeneratedMap(root, evaluation);
   if ((stage === "codegen" || stage === "client") && evaluation && (evaluation.codegen.status === "out-of-date" || recoverMap) && !knownDocumentFailure()) {
     if ((!recoverMap && evaluation.documentDiagnostics.length) || !evaluation.sdl) throw new Error("GraphQL document evidence or executable schema is unavailable. Resolve the reported source/configuration diagnostics before Codegen.");
-    const local = createRequire(path.join(root, "package.json")), codegen = path.join(path.dirname(local.resolve("@graphql-codegen/cli/package.json")), "cjs/bin.js");
-    const before = readSourceManifest(root);
-    await execute(codegen, ["--config", "codegen.ts"]);
+    const before = readSourceManifest(root), database = runtimeContractHash(root);
+    await runGenerator(options, run, "codegen");
     const after = readSourceManifest(root);
-    for (const name of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) if (!name.startsWith("client-app/src/api/generated/") && JSON.stringify(before.files[name]) !== JSON.stringify(after.files[name])) throw new Error("Codegen changed a file outside its declared generated outputs. The candidate was retained for inspection.");
+    if (runtimeContractHash(root) !== database) throw new Error("Codegen changed generated database artifacts. The candidate was retained for inspection.");
+    for (const name of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) if (!GRAPHQL_GENERATED_FILES.includes(name) && JSON.stringify(before.files[name]) !== JSON.stringify(after.files[name])) throw new Error(`Codegen changed a file outside its declared generated outputs (${name}). The candidate was retained for inspection.`);
     evaluation = await evaluate(false); // One independent feedback pass; never retry generation automatically.
   }
   if (!evaluation) throw new Error("Independent contract validation is unavailable.");
@@ -319,7 +373,7 @@ export async function validateContractCandidate(options: ContractValidationOptio
   try { if (evaluation.sdl) { normalizeSdl(evaluation.sdl); executableSchemaValid = evaluation.schemaDiagnostics.length === 0; } } catch { /* Invalid executable SDL cannot establish API evidence. */ }
   let apiCheck = check("contract: repository/API behavioral, type and executable-schema checks", evaluation.verification.api, digest);
   if (!executableSchemaValid) apiCheck = { ...apiCheck, status: apiCheck.status === "unavailable" || evaluation.sdl === null ? "unavailable" : "failed",
-    detail: [apiCheck.detail, "The current executable GraphQL schema must be available, valid and free of schema diagnostics.", ...evaluation.schemaDiagnostics.map(item => `${item.code}: ${item.message}`)].filter(Boolean).join("\n").slice(0, 4000) };
+    detail: [apiCheck.detail, "The current executable GraphQL schema must be available, valid and free of schema diagnostics.", ...evaluation.schemaDiagnostics.map(describeDiagnostic)].filter(Boolean).join("\n").slice(0, 4000) };
   const checks = [check("contract: database artifacts", evaluation.verification.database, digest), apiCheck];
   let codegenCheck: CodingValidation | undefined;
   if (stage !== "api") {
@@ -327,8 +381,8 @@ export async function validateContractCandidate(options: ContractValidationOptio
     try { schemaMatches = !!evaluation.sdl && !!evaluation.generatedSdl && normalizeSdl(evaluation.sdl) === normalizeSdl(evaluation.generatedSdl); } catch { /* Invalid SDL cannot pass. */ }
     codegenCheck = { command: "contract: executable SDL, authored documents and complete Codegen outputs", candidateDigest: digest, status: evaluation.codegen.status === "current" && evaluation.documentSet === "matches" && !evaluation.documents.length && !evaluation.documentDiagnostics.length && schemaMatches ? "passed" : knownDocumentFailure() ? "failed" : evaluation.codegen.status === "unknown" ? "unavailable" : "failed", detail: [
       ...evaluation.documents.map(item => `${item.file}${item.line ? `:${item.line}` : ""} (${item.document}): ${item.message}`),
-      ...evaluation.documentDiagnostics.map(item => `${item.code}${item.file ? ` ${item.file}${item.line ? `:${item.line}` : ""}` : ""}: ${item.message}`),
-      ...evaluation.codegen.diagnostics.map(item => item.message),
+      ...evaluation.documentDiagnostics.map(describeDiagnostic),
+      ...evaluation.codegen.diagnostics.map(describeDiagnostic),
     ].join("\n").slice(0, 4000) };
     checks.push(codegenCheck);
   }

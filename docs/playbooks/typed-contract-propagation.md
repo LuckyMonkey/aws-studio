@@ -13,6 +13,13 @@ explicitly bind them to reads and writes for enforcement. The boilerplate Projec
 reference continues to use its owner-scoped repository and resolver checks below.
 Do not replace that boundary or invent policy directives merely to satisfy a check.
 
+For generation and checkout verification alone, the developer can use
+**GraphQL → Update contract**. When keeping a new model private, preserve the
+exact access-test inventory and verify that no GraphQL type exposes the model.
+For policy changes, check allowed and denied access and field visibility. Verify
+existing React Query consumers against the generated documents. A passing update
+records hashes only. App behavior and review decisions still follow this playbook.
+
 ## 1. Resolve the requested behavior
 
 Identify the model and change from the request and working-tree diff. The storage
