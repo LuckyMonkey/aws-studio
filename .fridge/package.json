@@ -1,0 +1,27 @@
+{
+  "name": "fridge-studio-host",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "npm@11.19.1",
+  "engines": {
+    "node": ">=24.22.2 <25",
+    "npm": ">=11.19.1 <12"
+  },
+  "dependencies": {
+    "aws-studio": "file:aws-studio-1.0.0.tgz",
+    "@repo/framework-generated": "file:repo-framework-generated-1.0.0.tgz",
+    "aws-cdk-lib": "2.274.0",
+    "constructs": "10.6.0"
+  },
+  "overrides": {
+    "@hono/node-server": "1.19.15",
+    "@prisma/cli-engine": "0.6.2",
+    "@prisma/orm-postgres": "8.0.0-rc.14",
+    "deepmerge-ts": "8.0.2",
+    "hono": "4.13.13",
+    "lodash": "4.18.1",
+    "valibot": "1.4.2",
+    "vite": "8.2.4",
+    "zod@^4.0.0": "4.6.7"
+  }
+}
