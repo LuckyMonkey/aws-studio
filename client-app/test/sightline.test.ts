@@ -24,10 +24,6 @@ import type { SightlineRecord } from "../src/sightline/types";
 const paths = [
   "/",
   "/database",
-  "/database/history",
-  "/database/status",
-  "/database/sql",
-  "/database/retention",
   "/deploy",
   "/cognito",
   "/cognito/user-pools",
@@ -438,25 +434,6 @@ function fixture() {
         revision: "schema-revision",
         file: snapshot.schema.file,
       },
-      databaseHistory: {
-        availability: "available",
-        selectedId: "001",
-        selected: {
-          id: "001",
-          name: "Add notes",
-          from: null,
-          to: "notes",
-          integrity: "valid",
-        },
-      },
-      databaseTarget: {
-        availability: "available",
-        targetId: "local",
-        inspecting: false,
-        reviewing: false,
-        applying: false,
-      },
-      databaseSql: { targetId: "local", busy: false, reviewOpen: false },
       deploy: {
         availability: "available",
         target: { name: "example-dev", mode: "dev", region: "us-east-1" },

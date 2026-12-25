@@ -79,70 +79,12 @@ export function databaseMigrationCoverage(history: DatabaseHistory, saved: Pick<
   const damagedPackages = history.issues.some(issue =>
     ["hashMismatch", "providedInvariantsMismatch", "packageUnloadable", "invalidRef"].includes(issue.code)
       && /(?:^|\/)migrations\/app(?:\/|$)/.test(issue.path ?? ""));
-  if (damagedPackages) return { ...identity, status: "review", message: "App migration history contains integrity problems. Review the affected packages in History." };
-  if (!targets.length) return { ...identity, status: "needed", message: "No app migration targets the saved storage contract. Review an offline migration plan in History. New empty databases can be initialized separately." };
+  if (damagedPackages) return { ...identity, status: "review", message: "App migration history contains integrity problems. Review the affected packages." };
+  if (!targets.length) return { ...identity, status: "needed", message: "No app migration targets the saved storage contract. Review an offline migration plan in the project. New empty databases can be initialized separately." };
   const snapshotAvailable = (hash: string) => history.snapshots.some(snapshot => snapshot.hash === hash && snapshot.available && !snapshot.issues.length);
   if (targets.some(migration => migration.integrity !== "verified" || migration.source === null || migration.issues.length || migration.pendingPlaceholders
     || !snapshotAvailable(migration.to) || migration.from !== null && !snapshotAvailable(migration.from))) {
-    return { ...identity, status: "review", message: "The saved storage target has a migration package requiring review. Check its integrity, semantic snapshots and data-transform placeholders in History." };
+    return { ...identity, status: "review", message: "The saved storage target has a migration package requiring review. Check its integrity, semantic snapshots and data-transform placeholders." };
   }
   return { ...identity, status: "recorded", message: "App migration history includes a checked package and snapshots for saved storage. Database application and migration-source behavior remain separate checks." };
-}
-
-export type DatabaseContractReference = "saved" | "empty" | string;
-
-export interface DatabaseSemanticChange {
-  kind: "added" | "removed" | "changed";
-  plane: "storage" | "domain" | "execution";
-  path: string[];
-  entity: string;
-  explanation?: string;
-  before?: unknown;
-  after?: unknown;
-}
-
-export interface DatabaseSchemaComparison {
-  from: string;
-  to: string;
-  historyRevision: string;
-  sourceHash: string;
-  draftSourceHash?: string;
-  fromStorageHash: string | null;
-  toStorageHash: string | null;
-  storageChanged: boolean;
-  executionChanged: boolean;
-  domainChanged: boolean;
-  changes: DatabaseSemanticChange[];
-  limitations: string[];
-  observedAt: string;
-}
-
-export interface DatabaseMigrationArtifact {
-  path: string;
-  contents: string;
-  hash: string;
-}
-
-export interface DatabaseMigrationReview {
-  id: string;
-  sourceHash: string;
-  historyRevision: string;
-  from: string | null;
-  to: string;
-  noOp: boolean;
-  summary: string;
-  operations: DatabaseMigrationOperation[];
-  artifacts: DatabaseMigrationArtifact[];
-  pendingPlaceholders: boolean;
-  warnings: string[];
-  createdAt: string;
-  expiresAt: string;
-  effects: { source: "unchanged"; migrations: "review-only"; database: "not-contacted" };
-}
-
-export interface DatabaseMigrationInstallResult {
-  status: "installed" | "no-op" | "restored" | "unconfirmed";
-  written: string[];
-  message: string;
-  effects: { source: "unchanged"; database: "not-contacted" };
 }

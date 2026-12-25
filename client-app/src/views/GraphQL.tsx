@@ -55,11 +55,10 @@ export function GraphQL() {
   const section: GraphQLSection = pathname.endsWith("/explorer") ? "explorer" : pathname.endsWith("/client") ? "client" : "schema";
   return <GraphQLWorkspace repositoryRoot={snapshot.repositoryRoot} snapshotRevision={snapshot.revision} section={section} initialDocumentId={search.document}
     updateProgress={live.contractUpdate} contractUpdate={search.contractUpdate} onContractUpdateStarted={() => { void navigate({ to: `/graphql/${section}`, replace: true, search: previous => ({ ...previous, contractUpdate: undefined }) }); }}
-    onOpenMigrationHistory={() => { void navigate({ to: "/database/history" }); }}
     onSectionChange={(next, document) => { void navigate({ to: `/graphql/${next}`, search: previous => ({ ...previous, document }) }); }} />;
 }
 
-export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, initialDocumentId, onSectionChange, updateProgress, contractUpdate, onContractUpdateStarted, onOpenMigrationHistory }: { readonly repositoryRoot: string; readonly snapshotRevision: string; readonly section?: GraphQLSection; readonly initialDocumentId?: string; readonly onSectionChange?: (section: GraphQLSection, documentId?: string) => void; readonly updateProgress?: ContractUpdateProgress; readonly contractUpdate?: string; readonly onContractUpdateStarted?: () => void; readonly onOpenMigrationHistory?: () => void }) {
+export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, initialDocumentId, onSectionChange, updateProgress, contractUpdate, onContractUpdateStarted }: { readonly repositoryRoot: string; readonly snapshotRevision: string; readonly section?: GraphQLSection; readonly initialDocumentId?: string; readonly onSectionChange?: (section: GraphQLSection, documentId?: string) => void; readonly updateProgress?: ContractUpdateProgress; readonly contractUpdate?: string; readonly onContractUpdateStarted?: () => void }) {
   const coding = useCodingTasks(true, repositoryRoot, { details: false });
   const [localSection, setLocalSection] = useState<GraphQLSection>("schema");
   const activeSection = section ?? localSection;
@@ -137,9 +136,6 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
   });
   const migration = coverageCurrent ? migrationCoverage.data : undefined;
   const migrationNeedsReview = migration?.status === "needed" || migration?.status === "review";
-  const migrationLink = (label: string) => <a href="/database/history" className={buttonClasses({ variant: "quiet" })} onClick={event => {
-    if (onOpenMigrationHistory && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); onOpenMigrationHistory(); }
-  }}>{label}</a>;
   // A network read pauses actions without erasing current evidence. Known source
   // changes and explicit checks hide superseded observations until that read ends.
   const checkingEvidence = readOutdated || chain.data?.inspection?.status === "checking";
@@ -371,7 +367,6 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
               title="Regenerate Prisma, Access Graph and GraphQL, run offline project checks and record passing hashes. No approval or migration."
               onClick={() => void runUpdate()}>{updating ? "Updating contract…" : showInventory ? "Keep private and update" : "Update contract"}</Button> : null}
             {offerDraft ? <Button type="button" {...lead("draft")} {...(readingHashes ? { className: "invisible" } : {})} disabled={actionDisabled("full")} onClick={() => draftContractTask("full")}><PenLine size={14} aria-hidden />{graphQLCodingDrafts.full.label}</Button> : null}
-            {migrationNeedsReview ? migrationLink(migration?.status === "needed" ? "Plan migration" : "Review migrations") : null}
             {canPrepare && !suggested.exclusive ? <Button type="button" {...lead("propagate")} disabled={pending !== "idle" || regenerating || taskHistoryUnavailable} onClick={preparePropagation}>Propagate with agent</Button> : null}
             {baselineAvailable ? <Button type="button" {...lead("baseline")} disabled={pending !== "idle" || regenerating} onClick={() => void acknowledge({ kind: "baseline" })}><ClipboardCheck size={14} aria-hidden />{acknowledgeLabel({ kind: "baseline" })}</Button> : null}
             {step.action === "codegen" ? <Button ref={codegenButton} type="button" {...lead("codegen")} disabled={regenerating || actionDisabled("codegen")} aria-busy={regenerating} onClick={() => void runCodegenAction("header")}>{codegenLabel}</Button> : null}
@@ -398,9 +393,8 @@ export function GraphQLWorkspace({ repositoryRoot, snapshotRevision, section, in
             {!chain.error && link && selectedStage ? <GraphQLChainDetails link={link} standing={standing} baselinePending={baselineAvailable} offeredAbove={step.action === "review" ? "review" : step.action === "codegen" && codegenWork?.from !== "card" ? "codegen" : undefined} hashesMatch={ledgerStatus(link.id, chain.data?.nodes)?.shape === "passed"} verification={chain.data?.verification} proof={chain.data?.proof} proofCurrent={savedSourceCurrent} retained={!readOutdated} onAcknowledge={scope => { void acknowledge(scope); }} pending={pending === "idle" && (checking || regenerating) ? "checking" : pending} onDraft={draftContractTask} onRegenerate={() => void runCodegenAction("card")} codegenLabel={codegenLabel} regenerating={regenerating} actionDisabled={actionDisabled(selectedStage)} /> : null}
             {coverageCurrent && (migration || migrationCoverage.isError) ? <Notice tone={migrationNeedsReview ? "warning" : "neutral"} role="region" aria-label="Storage migration plan" className="grid gap-1">
               <strong className="text-label font-semibold">Storage migration plan · {migration?.status === "recorded" ? "Package recorded" : migration?.status === "needed" ? "Plan needed" : migration?.status === "review" ? "Review required" : "Evidence unavailable"}</strong>
-              <p className={documentSupportClasses}>{migration?.message ?? "Migration history could not be read. Open History & migrations to inspect or retry."}</p>
+              <p className={documentSupportClasses}>{migration?.message ?? "Migration history could not be read. Check the project migration files and retry."}</p>
               <p className={documentSupportClasses}>Run <code>npm run verify</code> in the application for full project verification, including migration-based tests when present.</p>
-              {!migrationNeedsReview && migration?.status !== "recorded" ? <div>{migrationLink("History & migrations")}</div> : null}
             </Notice> : null}
             <GraphQLContractWorkflow stage={nextStage} baseline={baselineAvailable} guided={canPrepare} task={contractTask} taskCurrent={!coding.listError} sourceCurrent={!!chain.data && !chain.error && savedSourceCurrent} checking={regenerating || (nextStage !== null && actionDisabled(nextStage))} onStart={draftContractTask} onRegenerate={() => void runCodegenAction("card")} codegenLabel={codegenLabel} onOpen={task => openCodingTask(repositoryRoot, task)} openLabel={suggested.label} />
             {chain.data?.history ? <GraphQLChainHistory history={chain.data.history} /> : null}

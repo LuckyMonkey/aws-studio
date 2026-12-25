@@ -268,6 +268,10 @@ test("local database projection never exposes Compose credentials and reports YA
     assert.equal(projection.services[0]?.image, "postgres:16");
     assert.deepEqual(projection.services[0]?.volumes, ["postgres_data"]);
     assert.ok(!JSON.stringify(projection).includes("never-show-this-value"));
+    writeFileSync(path.join(fixture, "docker-compose.override.yml"), "services:\n  postgres:\n    volumes: !reset []\n    tmpfs: [/var/lib/postgresql/data]\n");
+    const temporary = readLocalDatabases(fixture).services[0]!;
+    assert.equal(temporary.temporary, true);
+    assert.deepEqual(temporary.volumes, []);
     writeFileSync(path.join(fixture, "docker-compose.yml"), 'services: [invalid\n POSTGRES_PASSWORD: never-show-this-value');
     const failed = readLocalDatabases(fixture);
     assert.equal(failed.services.length, 0);

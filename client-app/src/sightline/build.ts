@@ -203,7 +203,7 @@ function issues(
     });
   }
   if (
-    (inputs.pathname === "/database" || inputs.pathname.startsWith("/database/")) &&
+    (inputs.pathname === "/database") &&
     inputs.snapshot.databaseProblems.length
   ) {
     omit(

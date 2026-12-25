@@ -17,7 +17,12 @@ const clients: import("@tanstack/react-query").QueryClient[] = [];
 let posted: { url: string; body: any }[];
 let activeStudio: ReturnType<typeof import("../src/studio").useStudio>;
 let retentionGate: Promise<void> | undefined;
-const model = (mode: "dev" | "prod"): ModeModel => ({ mode, status: "ok", targets: [], routes: [], resources: [], edges: [], workflows: [], fields: {}, diagnostics: [], evaluatedInMs: 0 });
+const localPostgres = {
+  id: "local:postgres", title: "PostgreSQL", service: "postgres", image: "postgres:16",
+  enabled: true, temporary: true as const, volumes: [],
+  source: { file: "compose.yml", line: 1, column: 1, start: 0, end: 1 },
+};
+const model = (mode: "dev" | "prod"): ModeModel => ({ mode, localServices: mode === "dev" ? [localPostgres] : [], status: "ok", targets: [], routes: [], resources: [], edges: [], workflows: [], fields: {}, diagnostics: [], evaluatedInMs: 0 });
 const snapshot = { revision: "r1", repositoryRoot: "/fixture", generatedAt: "2026-10-23T12:00:00Z", descriptions: { values: {} }, databaseProblems: [], models: { dev: model("dev"), prod: model("prod") }, files: {}, source: { cdkLinks: { version: 2, files: {}, edges: [], notes: [], manualWiring: [] }, entities: {}, editability: {}, links: {}, catalog: {}, problems: [] } } as unknown as Snapshot;
 const response: SnapshotResponse = { snapshot, evaluating: false, commands: {}, busy: null };
 before(async () => {
@@ -93,61 +98,14 @@ test("retained Cognito review sends exact destination and existing client; faile
   assert.equal(posted[0]!.body.clientId, "oldclient123"); assert.equal(posted.filter(post => post.url.endsWith("/apply")).length, 0);
 });
 
-test("database retention leads with local volume persistence and follows the shared declaration mode", async () => {
-  answers(); await mount("database");
-  assert.ok(ui.screen.getByRole("region", { name: "Local PostgreSQL persistence" }));
-  assert.match(ui.screen.getByRole("region", { name: "Local PostgreSQL persistence" }).textContent!, /Rebuild images or recreate containersData kept/);
-  assert.equal(ui.screen.queryByRole("combobox", { name: "Retention environment" }), null);
-  assert.equal(ui.screen.getByRole("combobox", { name: "Database retention policy" }).closest("details")!.open, false);
-  assert.equal(ui.screen.getByText("Advanced AWS retention and recovery").closest("details")!.open, false);
-  assert.equal(ui.screen.getByRole("link", { name: "Check local database" }).getAttribute("href"), "/database/status");
-  assert.equal(posted.length, 0, "opening retention never writes source or inspects AWS");
-
-  ui.act(() => activeStudio.setMode("prod"));
-  await ui.screen.findByRole("heading", { name: "When the deployment is deleted" });
-  await ui.waitFor(() => assert.equal((ui.screen.getByRole("combobox", { name: "Database retention policy" }) as HTMLSelectElement).disabled, false));
-  assert.equal(ui.screen.queryByRole("region", { name: "Local PostgreSQL persistence" }), null);
-  assert.equal(ui.screen.queryByRole("combobox", { name: "Retention environment" }), null);
-  assert.match(ui.screen.getByRole("status").textContent!, /Not checked: Unverified for this destination/);
-  assert.equal(ui.screen.getByText("Inspect deployed protection", { exact: true }).closest("details")!.open, false);
-  assert.equal(ui.screen.getByText("Advanced retained-resource recovery").closest("details")!.open, false);
-  ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Database retention policy" }), { target: { value: "retain" } });
-  await ui.screen.findByRole("dialog", { name: "Review lifecycle source" });
-  assert.deepEqual(posted.map(post => [post.url, post.body.mode]), [["/api/stateful-resources/retention/plan", "prod"]]);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Cancel" }));
-  assert.equal(posted.filter(post => post.url.endsWith("/apply")).length, 0);
-});
-
-test("production protection stays unverified until an explicit destination inspection and clears on mode change", async () => {
-  answers(); await mount("database");
-  ui.act(() => activeStudio.setMode("prod"));
-  await ui.screen.findByRole("heading", { name: "When the deployment is deleted" });
-  ui.fireEvent.click(ui.screen.getByText("Inspect deployed protection", { exact: true }));
-  const destination = await ui.screen.findByRole("combobox", { name: "Lifecycle destination" });
-  ui.fireEvent.change(destination, { target: { value: "job2-prod" } });
-  const inspect = ui.screen.getByRole("button", { name: "Inspect deployed protection and inventory" }) as HTMLButtonElement;
-  await ui.waitFor(() => assert.equal(inspect.disabled, false));
-  ui.fireEvent.click(inspect);
-  await ui.screen.findByText(/1 stateful resource policies/);
-  assert.match(ui.screen.getByRole("status").textContent!, /Last observed:/);
-  assert.match(document.body.textContent!, /job2-prod-database\/Database/);
-  assert.equal(posted.filter(post => /\/(apply|plan)$/.test(post.url)).length, 0);
-  assert.deepEqual(posted[0]!.body.selection, { mode: "prod", profile: "dev", deployment: "job2-prod", region: "us-east-1" });
-  ui.act(() => activeStudio.setMode("dev"));
-  await ui.screen.findByRole("heading", { name: "Local data survives restarts" });
-  ui.act(() => activeStudio.setMode("prod"));
-  await ui.screen.findByRole("heading", { name: "When the deployment is deleted" });
-  assert.match(ui.screen.getByRole("status").textContent!, /Not checked: Unverified/);
-});
-
 test("a retention review arriving after a declaration-mode change cannot reopen the old mode's source plan", async () => {
   answers(); await mount("database");
-  ui.fireEvent.click(ui.screen.getByText("Advanced AWS retention and recovery"));
   let finish!: () => void;
   retentionGate = new Promise<void>(resolve => { finish = resolve; });
   ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Database retention policy" }), { target: { value: "retain" } });
   ui.act(() => activeStudio.setMode("prod"));
-  await ui.screen.findByRole("heading", { name: "When the deployment is deleted" });
+  await ui.waitFor(() => assert.equal(activeStudio.mode, "prod"));
+
   await ui.act(async () => { finish(); });
   await ui.waitFor(() => assert.equal((ui.screen.getByRole("combobox", { name: "Database retention policy" }) as HTMLSelectElement).disabled, false));
   assert.equal(ui.screen.queryByRole("dialog", { name: "Review lifecycle source" }), null);

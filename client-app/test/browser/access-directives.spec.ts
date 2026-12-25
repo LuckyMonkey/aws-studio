@@ -34,7 +34,7 @@ function serve(studio: StudioFixture, initial = contract) {
 
 async function openSchema(page: Page, studio: StudioFixture, width: number) {
   await page.setViewportSize({ width, height: 1000 });
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toBeVisible();
   return editor;

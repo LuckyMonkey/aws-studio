@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { projectComposeSources } from "aws-studio/compose-services";
+import { parseCompose, projectComposeSources } from "aws-studio/compose-services";
 import { isMap, isScalar, parseDocument } from "yaml";
 import type { LocalDatabase } from "../shared/database";
 import type { ModeModel } from "../shared/model";
@@ -24,11 +24,15 @@ export function readLocalDatabases(root: string): { services: readonly LocalData
     const start = key.range[0];
     const lineStart = text.lastIndexOf("\n", start - 1) + 1;
     const image = typeof service.image === "string" && /^[\w./:@-]+$/.test(service.image) ? service.image : "Image configured in Compose";
-    const volumes = (Array.isArray(service.volumes) ? service.volumes : []).flatMap((entry) => {
+    const overrideFile = path.join(root, "docker-compose.override.yml");
+    const override = existsSync(overrideFile) ? parseCompose(readFileSync(overrideFile, "utf8")).services?.postgres : undefined;
+    const tmpfs = override?.tmpfs ?? service.tmpfs;
+    const temporary = [tmpfs].flat().some(entry => typeof entry === "string" && entry.split(":")[0] === "/var/lib/postgresql/data");
+    const volumes = temporary ? [] : (Array.isArray(service.volumes) ? service.volumes : []).flatMap((entry) => {
       const source = typeof entry === "string" ? entry.split(":")[0] : entry && typeof entry === "object" ? entry.source : undefined;
       return typeof source === "string" && /^[\w-]+$/.test(source) ? [source] : [];
     });
-    return { services: [{ id: "local:postgres", title: "Local PostgreSQL", service: "postgres", image, volumes, enabled: true,
+    return { services: [{ id: "local:postgres", title: "Local PostgreSQL", service: "postgres", image, volumes, ...(temporary ? { temporary: true as const } : {}), enabled: true,
       source: { file: declaration.file, line: text.slice(0, start).split("\n").length, column: start - lineStart + 1, start, end: key.range[1] } }], problems: [] };
   } catch {
     // YAML errors can contain source excerpts, including secrets; expose only the file name.

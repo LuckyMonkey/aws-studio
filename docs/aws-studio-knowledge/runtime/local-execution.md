@@ -97,7 +97,7 @@ output handles or working directories.
 
 Docker images own dependencies and generated database artifacts. The development and
 database migration images copy `packages/aws-studio/database/` before they run app
-database tooling. `docker-compose.yml` plus generated service projection and override conventions define Watch delivery; never mount the whole checkout over image dependencies. Preserve `postgres_data`. `LocalImageJanitor` in [images.ts](../../../packages/aws-studio/local/invocation/src/images.ts) keeps current/in-use images and removes only superseded labeled project images, unforced. Legacy images without a project label are preserved because ownership cannot be established. New runner build paths must preserve names/labels.
+database tooling. `docker-compose.yml` plus generated service projection and override conventions define Watch delivery; never mount the whole checkout over image dependencies. Postgres uses tmpfs. Stopping it clears rows. Preserve detached legacy volumes. Run development Create hooks manually to seed new rows. `LocalImageJanitor` in [images.ts](../../../packages/aws-studio/local/invocation/src/images.ts) keeps current/in-use images and removes only superseded labeled project images, unforced. Legacy images without a project label are preserved because ownership cannot be established. New runner build paths must preserve names/labels.
 
 Studio can start Docker Desktop when its `docker desktop` plugin is available.
 That launcher starts an independent application, uses the CLI's 120-second timeout,
@@ -139,7 +139,7 @@ in saved Activity journals. Preparation proves complete metadata emptiness and a
 marker/ledger state, captures the additive native plan, then rechecks inside Prisma's
 locked writer transaction before initializing. Unknown populated databases are never
 adopted, reset or signed. Bounded prerequisite logs supply fixed, sanitized remedies
-for missing signatures and contract/schema mismatches. PostgreSQL and its volume stay
+for missing signatures and contract/schema mismatches. PostgreSQL and its running data stay
 available for inspection and separately reviewed migration application. Readiness inventories the native resolved Compose configuration (including
 generated includes and overrides), requires every default enabled service and successful
 one-shot prerequisite completion, then checks watch, client and client HTTP readiness.
@@ -163,8 +163,7 @@ from `framework:app`; export generates `COMPOSE_PROJECT_NAME` from it for native
 Compose commands. Shell and authored env names cannot override a named app. Container working-directory
 and config-file labels must match this checkout; volume project/logical-name labels must
 match the selected project. Another checkout's project is refused without cleanup or
-volume removal. Stop before changing the project name; selecting a different name selects
-a different local volume. Retained-cluster login and missing-database failures have fixed
+volume removal. Save needed data before stopping PostgreSQL. Older projects may still use a volume per Compose project. Retained-cluster login and missing-database failures have fixed
 diagnostics; startup never repairs roles or recreates a database inside an existing cluster.
 Export freshness compares application-compute start times. Retained PostgreSQL and pgAdmin
 containers may predate a new export without blocking fresh compute or reconnection;
@@ -177,7 +176,7 @@ refreshes an older idle host before reading runtime state or admitting a runtime
 so newly loaded UI cannot consume stale lifecycle or start/reconnect semantics. The
 handoff verifies the host's process identity and refuses active or uncertain operations;
 support processes close gracefully and reconnect under the replacement host. Containers,
-database volumes and journals are preserved. A missing lifecycle verdict keeps startup
+legacy volumes and journals are preserved. Temporary rows are lost if Postgres stops. A missing lifecycle verdict keeps startup
 disabled and displays **Checking…**, never **Stopped**.
 `GET /api/deploy/local` observes this checkout's Compose project, managed watch/client,
 exported destination and captured run binding; it performs no AWS reads. Existing containers
@@ -296,4 +295,4 @@ require local runtime fully off. Studio repeats this guard at acceptance and imm
 before the command, including detached workers, with shared local/export locks. Source
 editing and ordinary template synthesis/review stay available. Production infrastructure
 keeps its separate scope. Stop resumes paused containers only to stop them gracefully,
-and preserves containers and volumes. Activity owns operation progress and logs.
+and preserves containers and legacy volumes. Stopping Postgres clears tmpfs. Activity owns operation progress and logs.

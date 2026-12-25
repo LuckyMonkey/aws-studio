@@ -109,10 +109,8 @@ for (const width of [1440, 390]) test.describe(`document styles at ${width}px`, 
       { path: "/domains", heading: "DNS / Domains" },
       { path: "/graphql/schema", heading: "Contract chain" },
       { path: "/cognito/user-pools", heading: "User Pools" },
-      { path: "/database/history", heading: "Migrations" },
       { path: "/websockets", heading: "Local" },
     ];
-    studio.reply("GET", "/api/database/history", route => route.fulfill({ json: { revision: "rhythm-history", sourceHash: workbench().revision, observedAt: NOW, migrations: [], snapshots: [], heads: [], refs: [], issues: [] } }));
     for (const { path, heading } of pages) {
       await studio.goto(path);
       await expect(page.getByRole("heading", { name: heading, exact: typeof heading === "string" }).first()).toBeVisible();

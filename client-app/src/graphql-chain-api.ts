@@ -20,7 +20,7 @@ export const graphqlChainApi = {
     digest: string; models: string[]; previousList: string; nextList: string; file: string;
   } | null>("/graphql/chain/private-models", undefined, signal),
   migrationCoverage: async (signal?: AbortSignal) => {
-    const value = await call<DatabaseMigrationCoverage>("/database/history/coverage", undefined, signal);
+    const value = await call<DatabaseMigrationCoverage>("/graphql/migration-coverage", undefined, signal);
     if (!value || !["recorded", "needed", "review", "unavailable"].includes(value.status) || typeof value.message !== "string") throw new Error("Migration plan evidence is unavailable. Refresh migration history.");
     return value;
   },

@@ -1,5 +1,5 @@
-import type { DatabaseDiagnostic, DatabaseValidation, EmittedContractEvidence } from "aws-studio/contract-chain/declared-schema-model";
-export type { DatabaseDiagnostic, DatabaseValidation, EmittedContractEvidence };
+import type { DatabaseDiagnostic, DatabaseValidation } from "aws-studio/contract-chain/declared-schema-model";
+export type { DatabaseDiagnostic, DatabaseValidation };
 import type { AccessModules } from "aws-studio/database/access-graph";
 import type { ChainDiff } from "aws-studio/contract-chain/graphql-chain";
 import type { ContractStage } from "./contract-propagation";
@@ -9,18 +9,7 @@ export function fieldReaderCondition(model: string, fields: readonly string[]): 
   return [...fields].sort().map(field => `${model}.${field} == auth.id`).join(" or ");
 }
 
-/** Offsets are UTF-16 editor positions. All ranges refer to the exact sourceHash. */
-export interface DatabaseTarget {
-  readonly id: "local:postgres" | "production";
-  readonly label: string;
-  readonly available: boolean;
-  readonly detail: string;
-  /** Hash of resolved private identity, never a connection string or credential. */
-  readonly identity: string;
-  readonly handoffs?: readonly { readonly deployment: string; readonly account?: string; readonly region?: string; readonly command: string; readonly detail: string }[];
-}
-
-export interface DatabaseWorkbench {
+export interface DatabaseWorkbenchSource {
   readonly file: string;
   readonly source: string;
   /** The compiled access policy module (Access Graph guards, permissions, commands), from the last generation. */
@@ -37,17 +26,8 @@ export interface DatabaseWorkbench {
     readonly languageServer: boolean;
     readonly notes: readonly string[];
   };
-  readonly targets: readonly DatabaseTarget[];
-  /**
-   * The GraphQL API's authorization record, when the repository has one: each
-   * swept root operation and the contract.prisma rules it consulted, derived by
-   * its executable tests. Evidence for "used by", never an authority.
-   */
-  readonly authorization?: { readonly operations: Readonly<Record<string, readonly string[]>> };
-  readonly emitted?: EmittedContractEvidence;
 }
 
-export type DatabaseWorkbenchSource = Omit<DatabaseWorkbench, "targets" | "authorization" | "emitted">;
 
 export interface DatabaseSourceReview {
   readonly reviewId: string;
@@ -88,22 +68,4 @@ export interface DatabaseContractImpact {
   readonly storageChanged?: boolean;
   readonly stages: readonly ContractStage[];
   readonly earliestStage: ContractStage | null;
-}
-
-export interface DatabaseObservation {
-  readonly id: string;
-  readonly targetId: DatabaseTarget["id"];
-  readonly targetIdentity: string;
-  readonly observedAt: string;
-  readonly savedRevision: string;
-  readonly historyRevision: string;
-  readonly baseline: { readonly label: string; readonly storageHash?: string };
-  readonly status: "observed" | "unreachable" | "unsupported" | "stale";
-  readonly marker: { readonly status: "matches" | "differs" | "missing" | "unknown"; readonly storageHash?: string; readonly updatedAt?: string };
-  readonly physical: { readonly status: "matches" | "differs" | "unknown"; readonly issues: readonly string[]; readonly warnings: readonly string[] };
-  readonly historicalPhysical?: { readonly storageHash: string; readonly status: "matches" | "differs" | "unknown"; readonly issues: readonly string[]; readonly warnings: readonly string[] };
-  readonly migrationState: { readonly status: "current" | "pending" | "divergent" | "unknown"; readonly message: string };
-  readonly ledger: readonly { readonly migrationHash: string; readonly name: string; readonly from: string | null; readonly to: string; readonly appliedAt: string }[];
-  readonly message: string;
-  readonly limits: readonly string[];
 }

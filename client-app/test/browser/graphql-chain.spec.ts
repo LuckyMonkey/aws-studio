@@ -177,12 +177,10 @@ for (const width of [1440, 390]) test(`verified contract and missing storage mig
   const source = { ...saved, validation: { ...saved.validation, sourceHash: saved.revision, storageHash: "storage-target" } };
   let recorded = false, chainReads = 0;
   studio.reply("GET", "/api/graphql/chain", route => { chainReads++; return route.fulfill({ json: chain }); });
-  studio.reply("GET", "/api/database/history/coverage", route => route.fulfill({ json: recorded
+  studio.reply("GET", "/api/graphql/migration-coverage", route => route.fulfill({ json: recorded
     ? { status: "recorded", message: "App migration history includes a checked package and snapshots for saved storage." }
     : { status: "needed", message: "No app migration targets the saved storage contract." } }));
   studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: source }));
-  studio.reply("GET", "/api/database/history", route => route.fulfill({ json: { revision: "history", sourceHash: source.revision, observedAt: "2026-12-19T00:00:00Z", migrations: [], snapshots: [], heads: [], refs: [], issues: [] } }));
-  studio.reply("GET", "/api/database/application/operations", route => route.fulfill({ json: [] }));
   await studio.goto("/graphql/schema");
   const layers = page.getByRole("region", { name: "Contract chain layers", exact: true });
   const migration = page.getByRole("region", { name: "Storage migration plan" });
@@ -191,15 +189,10 @@ for (const width of [1440, 390]) test(`verified contract and missing storage mig
   await expect(migration).toContainText("npm run verify");
   const before = chainReads;
   await expect.poll(() => chainReads).toBeGreaterThan(before);
-  expect(studio.requests.filter(request => request.path === "/api/database/history/coverage")).toHaveLength(1);
+  expect(studio.requests.filter(request => request.path === "/api/graphql/migration-coverage")).toHaveLength(1);
   await assertAccessible(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const plan = page.getByRole("link", { name: "Plan migration", exact: true });
-  await expect(plan).toHaveAttribute("href", "/database/history");
-  await plan.focus(); await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/database\/history$/);
-  await expect(page.getByText(/No app migration targets the saved storage contract/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Plan migration", exact: true })).toBeEnabled();
   expect(studio.requests.filter(request => request.method === "POST" && /^\/api\/database\/(history|application)/.test(request.path))).toHaveLength(0);
   recorded = true;
   await page.goto("/graphql/schema");

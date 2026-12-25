@@ -1,7 +1,7 @@
 import type { DockerStatusView } from "../../../shared/machine";
 import type { DockerView } from "../../../shared/deploy";
 import type { SnapshotResponse, BatchPlanResponse } from "../../../shared/api";
-import type { DatabaseWorkbench, DatabaseWorkbenchSource } from "../../../shared/database-workbench";
+import type { DatabaseWorkbenchSource } from "../../../shared/database-workbench";
 import type { DeclaredSchema } from "../../../shared/database";
 import type { DeployOverview, DiscoveryView, PlanView } from "../../../shared/deploy";
 import type { IdentitySource } from "../../../shared/identity";
@@ -53,14 +53,13 @@ export function discoveryFor(url: URL): DiscoveryView {
 export function identity(mode: "dev" | "prod"): IdentitySource {
   return { mode, file: `cdk-app/.env.${mode}`, hash: `identity-${mode}`, exists: true, inputs: {}, signInProviders: [], providers: [], declaredProviders: [], identityPools: "not-declared", problems: [] };
 }
-export function workbench(): DatabaseWorkbench {
-  return { file: schema.file, source: 'model Note {\n  id String @id\n  title String\n}\n', revision: "db-browser", configRevision: "browser-config", targets: [],
+export function workbench(): DatabaseWorkbenchSource {
+  return { file: schema.file, source: 'model Note {\n  id String @id\n  title String\n}\n', revision: "db-browser", configRevision: "browser-config",
     validation: { sourceHash: "browser-schema", valid: true, diagnostics: [], schema, validatedAt: NOW },
     capabilities: { dialect: "PostgreSQL", semanticValidation: true, formatting: true, languageServer: false, notes: [] } };
 }
 export function workbenchSource(value = workbench()): DatabaseWorkbenchSource {
-  const { targets, authorization, emitted, ...source } = value;
-  return source;
+  return value;
 }
 export function batchPlan(): BatchPlanResponse {
   return { planId: "fixture-plan", summaries: ["Change fixture memory"], changes: [], preflight: { dev: { mode: "dev", ok: true, diagnostics: [] }, prod: { mode: "prod", ok: true, diagnostics: [] } }, ok: true, impact: [] };
