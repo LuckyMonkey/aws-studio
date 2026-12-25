@@ -38,7 +38,7 @@ export interface WorkspaceFragments {
   };
   database?: {
     availability: Availability;
-    tab: "schema" | "history" | "database" | "sql" | "retention";
+    tab: "schema";
     editorMode: "split" | "source" | "diagram";
     selection?: Selection;
     dirty: boolean;
@@ -53,40 +53,6 @@ export interface WorkspaceFragments {
     revision?: string;
     file?: string;
   };
-  databaseHistory?: {
-    availability: Availability;
-    selectedId?: string;
-    selected?: {
-      id: string;
-      name: string;
-      from: string | null;
-      to: string;
-      integrity: string;
-    };
-    busy?: string;
-  };
-  databaseTarget?: {
-    availability: Availability;
-    targetId?: string;
-    target?: { id: string; label: string; available: boolean };
-    inspecting: boolean;
-    reviewing: boolean;
-    applying: boolean;
-    observation?: {
-      status: string;
-      observedAt: string;
-      marker: string;
-      physical: string;
-      migrationState: string;
-    };
-  };
-  databaseCloud?: {
-    deployment: string;
-    targetId: string;
-    busy?: string;
-    reviewOpen: boolean;
-  };
-  databaseSql?: { targetId: string; busy: boolean; reviewOpen: boolean };
   deploy?: {
     availability: Availability;
     target?: { name: string; mode: Mode; region?: string };
@@ -169,7 +135,7 @@ export const sightlineWorkspacePaths = {
   "/plugins/$plugin/$page": "plugins",
 } as const satisfies Record<string, WorkspaceKind>;
 export function workspaceFor(pathname: string): WorkspaceKind {
-  if (pathname === "/database" || pathname.startsWith("/database/"))
+  if (pathname === "/database")
     return "database";
   if (pathname === "/cognito" || pathname.startsWith("/cognito/"))
     return "cognito";
@@ -272,11 +238,7 @@ const contributors = {
     };
   },
   database: ({ fragments: f, omitted }: ContributorInput) => {
-    const d = f.database,
-      h = f.databaseHistory,
-      t = f.databaseTarget,
-      sql = f.databaseSql,
-      cloud = f.databaseCloud;
+    const d = f.database;
     privacy(omitted, "workspace.database.source-sql-results-errors");
     return {
       kind: "database" as const,
@@ -306,65 +268,6 @@ const contributors = {
             diagramRetained: d.diagramRetained,
           }
         : { availability: "not-loaded" },
-      migration: h
-        ? {
-            availability: h.availability,
-            selectedId: h.selectedId ?? null,
-            selected: h.selected
-              ? {
-                  id: h.selected.id,
-                  name: h.selected.name,
-                  from: h.selected.from ?? null,
-                  to: h.selected.to,
-                  integrity: h.selected.integrity,
-                }
-              : null,
-            busy: h.busy ?? null,
-          }
-        : { availability: "not-loaded" },
-      target:
-        d?.tab === "sql"
-          ? sql
-            ? {
-                availability: "available",
-                id: sql.targetId,
-                busy: sql.busy,
-                reviewOpen: sql.reviewOpen,
-              }
-            : { availability: "not-loaded" }
-          : t
-            ? {
-                availability: t.availability,
-                id: t.targetId ?? null,
-                selected: t.target
-                  ? {
-                      id: t.target.id,
-                      label: t.target.label,
-                      available: t.target.available,
-                    }
-                  : null,
-                inspecting: t.inspecting,
-                reviewing: t.reviewing,
-                applying: t.applying,
-                observed: t.observation
-                  ? {
-                      status: t.observation.status,
-                      observedAt: t.observation.observedAt,
-                      marker: t.observation.marker,
-                      physical: t.observation.physical,
-                      migrationState: t.observation.migrationState,
-                    }
-                  : { availability: "not-loaded" },
-                cloud: cloud
-                  ? {
-                      deployment: cloud.deployment,
-                      targetId: cloud.targetId,
-                      busy: cloud.busy ?? null,
-                      reviewOpen: cloud.reviewOpen,
-                    }
-                  : { availability: "not-applicable" },
-              }
-            : { availability: "not-loaded" },
     };
   },
   deploy: ({ fragments, omitted }: ContributorInput) => {

@@ -80,6 +80,7 @@ export function ManagedDatabaseInspector({
               {postgres ? (
                 <>
                   {" · "}<code>{postgres.image}</code>
+                  {postgres.temporary ? " · Temporary storage" : null}
                   {postgres.volumes.map((volume) => <span key={volume}> · volume <code>{volume}</code></span>)}
                 </>
               ) : " · Not configured"}

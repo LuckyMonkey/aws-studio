@@ -13,9 +13,6 @@ source:
   - client-app/server/operations/adapter.ts
   - packages/aws-studio/cli/deploy.ts
   - packages/aws-studio/cli/destroy.ts
-  - client-app/server/database-application.ts
-  - client-app/server/database-cloud.ts
-  - client-app/server/database-sql.ts
   - client-app/server/identity/operations.ts
   - client-app/server/frontend-release.ts
 related:
@@ -154,11 +151,10 @@ job registry and do not inherit an infrastructure plan's approval.
 | Deploy coordination | `.cache/deploy/<deployment>.lock` and physical-reference locks | Checkout-local exclusion only; unknown locks require inspection before manual recovery |
 | Independent operations | `.cache/framework-studio/operations/operations.sqlite` and WAL by default | Durable accepted intents, consumed reviews, resource claims, worker identity and numbered redacted logs; lost execution is never replayed |
 | Legacy Studio jobs | `.cache/framework-studio/jobs/` by default | Existing records and Studio-owned local development/dependency/remedy jobs; old records remain readable and running legacy records restore as interrupted |
-| Database and SQL outcomes | `.cache/framework-studio/database-operations/` and `sql-operations/` by default | Redacted durable outcomes; reviews live in memory, unknown COMMIT outcomes are never automatically retried |
 | Cognito operations | `.cache/framework-studio/cognito-operations/` by default | Redacted outcomes and pool lock; acknowledgement, follow-up observation and successful authentication are distinct |
 | Frontend release | `.cache/framework-studio/frontend-releases/<id>/` | Staged files, hashes, previous local output and confirmed effects; prior output is not a deployed rollback |
 | Retained resource evidence | `.framework/retained-resources/<account>/<region>/<deployment>.json` | Historical physical identity/dependencies across removed source/stacks; requires live corroboration, not a global ownership registry |
-| Local application data | Compose project's `postgres_data` volume | Independent of AWS retention; preserve project/volume identity during rebuilds |
+| Local application data | PostgreSQL tmpfs | Lost on database stop or recreation. Seed manually with Stack Hooks. |
 
 `FRAMEWORK_STUDIO_STATE_DIRECTORY` isolates supported Studio job/operation stores
 for testing; infrastructure CLI and retained-resource evidence have their own

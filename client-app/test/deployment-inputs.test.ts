@@ -7,7 +7,7 @@ import { parseEnv } from "node:util";
 import { test } from "node:test";
 import { createDeploymentInput, initializeDeploymentInputs, withDeploymentInputs as projectDeploymentInputs } from "../server/deployment-inputs";
 import { projectInputMetadata } from "../server/evaluator/input-metadata";
-import { CDK_ENVIRONMENT_ID, isUndeclaredEnvironmentInput, LOCAL_TEST_PASSWORD_DEFAULT } from "../shared/deployment-inputs";
+import { CDK_ENVIRONMENT_ID, isUndeclaredEnvironmentInput, LOCAL_TEST_PASSWORD } from "../shared/deployment-inputs";
 import { InfrastructureService } from "../server/infrastructure";
 import { sourcePublicationEpoch, withSourceRead } from "aws-studio/source/source-gate";
 import { assertWindowsPrivatePath } from "aws-studio/cli/windows-security";
@@ -52,16 +52,19 @@ test("starter setup generates a unique private test-account password and preserv
   try {
     const cdk = path.join(root, "cdk-app");
     mkdirSync(cdk);
-    const marker = "# studio:generate-local-test-password\n";
+    const marker = "LOCAL_TEST_USER_PASSWORD=\n# studio:generate-local-test-password\n";
     for (const mode of ["dev", "prod"]) writeFileSync(path.join(cdk, `.env.${mode}.template`), marker);
     const prepare = () => {
       assert.equal(createDeploymentInput(root, "dev").created, true);
-      return parseEnv(readFileSync(path.join(cdk, ".env.dev"), "utf8"))[LOCAL_TEST_PASSWORD_DEFAULT];
+      return parseEnv(readFileSync(path.join(cdk, ".env.dev"), "utf8"))[LOCAL_TEST_PASSWORD];
     };
     const first = prepare();
+    const generated = readFileSync(path.join(cdk, ".env.dev"), "utf8");
+    assert.equal(generated.match(/^LOCAL_TEST_USER_PASSWORD=/gm)?.length, 1);
+    assert.ok(!generated.includes("LOCAL_TEST_USER_PASSWORD_DEFAULT"));
     assert.match(first!, /^Aa1![A-Za-z0-9_-]{32}$/);
     assert.equal(createDeploymentInput(root, "dev").created, false);
-    assert.equal(parseEnv(readFileSync(path.join(cdk, ".env.dev"), "utf8"))[LOCAL_TEST_PASSWORD_DEFAULT], first);
+    assert.equal(parseEnv(readFileSync(path.join(cdk, ".env.dev"), "utf8"))[LOCAL_TEST_PASSWORD], first);
     rmSync(path.join(cdk, ".env.dev"));
     assert.ok(prepare() !== first);
     assert.equal(createDeploymentInput(root, "prod").created, true);

@@ -398,7 +398,7 @@ test("approved contract evidence stays separate from missing storage migration p
   const coverage = await ui.screen.findByRole("region", { name: "Storage migration plan" });
   assert.ok(ui.within(coverage).getByText(/Plan needed/));
   assert.ok(ui.within(coverage).getByText(/full project verification/));
-  assert.equal(ui.screen.getByRole("link", { name: "Plan migration" }).getAttribute("href"), "/database/history");
+  assert.equal(ui.screen.queryByRole("link", { name: "Plan migration" }), null);
   assert.equal(ui.screen.getAllByRole("button", { name: /: Approved$/ }).length, 3);
   assert.equal(accepts.length, 0);
 });

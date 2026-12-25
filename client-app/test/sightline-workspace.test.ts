@@ -18,9 +18,9 @@ test("Sightline readers remain idle without a visible consumer and release their
   const owner = Symbol("workspace");
   let reads = 0,
     notifications = 0;
-  store.publish("databaseSql", owner, () => {
+  store.publish("websockets", owner, () => {
     reads++;
-    return { targetId: "local:postgres", busy: false, reviewOpen: false };
+    return { availability: "available" };
   });
   assert.equal(reads, 0);
   assert.deepEqual(store.getSnapshot(), {});
@@ -28,10 +28,8 @@ test("Sightline readers remain idle without a visible consumer and release their
   assert.equal(reads, 1);
   assert.equal(notifications, 1);
   const first = store.getSnapshot();
-  store.publish("databaseSql", owner, () => ({
-    targetId: "local:postgres",
-    busy: false,
-    reviewOpen: false,
+  store.publish("websockets", owner, () => ({
+    availability: "available",
   }));
   assert.equal(
     notifications,
@@ -39,24 +37,22 @@ test("Sightline readers remain idle without a visible consumer and release their
     "equal fragments retain object identity and do not rerender the consumer",
   );
   assert.equal(store.getSnapshot(), first);
-  store.publish("databaseSql", owner, () => ({
-    targetId: "production",
-    busy: false,
-    reviewOpen: false,
+  store.publish("websockets", owner, () => ({
+    availability: "loading",
   }));
   assert.equal(notifications, 2);
   close();
   assert.deepEqual(store.getSnapshot(), {});
-  store.publish("databaseSql", owner, () => {
+  store.publish("websockets", owner, () => {
     reads++;
-    return { targetId: "production", busy: true, reviewOpen: false };
+    return { availability: "loading" };
   });
   assert.equal(
     reads,
     1,
     "closed Sightline neither subscribes to owners nor evaluates readers",
   );
-  store.remove("databaseSql", owner);
+  store.remove("websockets", owner);
 });
 
 test("Sightline cleanup is identity guarded and child fragments have independent lifetimes", () => {
@@ -131,65 +127,6 @@ test("every actual Studio workspace route has an exhaustive Sightline contributo
     assert.equal(workspaceFor(`/cognito/${subsection}`), "cognito");
   for (const subsection of ["schema", "explorer", "client"])
     assert.equal(workspaceFor(`/graphql/${subsection}`), "graphql");
-});
-
-test("Database target follows the active tab while hidden selections remain identifiable", () => {
-  const fragments: WorkspaceFragments = {
-    database: {
-      availability: "available",
-      tab: "sql",
-      editorMode: "split",
-      dirty: true,
-      conflicted: false,
-      validation: {
-        availability: "not-loaded",
-        current: false,
-        diagnostics: [],
-      },
-      diagramRetained: false,
-    },
-    databaseSql: { targetId: "local:postgres", busy: false, reviewOpen: false },
-    databaseTarget: {
-      availability: "available",
-      targetId: "production",
-      inspecting: false,
-      reviewing: false,
-      applying: false,
-    },
-    databaseHistory: { availability: "available", selectedId: "migration:one" },
-  };
-  const sql = buildWorkspace(
-    "database",
-    fragments,
-    snapshot().snapshot,
-    "dev",
-    [],
-  );
-  assert.equal(sql.kind, "database");
-  if (sql.kind !== "database") return;
-  assert.equal("id" in sql.target && sql.target.id, "local:postgres");
-  assert.equal(
-    "selectedId" in sql.migration && sql.migration.selectedId,
-    "migration:one",
-  );
-  assert.equal(
-    "diagnostics" in sql.validation && sql.validation.diagnostics,
-    null,
-  );
-  fragments.database!.tab = "database";
-  const database = buildWorkspace(
-    "database",
-    fragments,
-    snapshot().snapshot,
-    "dev",
-    [],
-  );
-  assert.equal(
-    database.kind === "database" &&
-      "id" in database.target &&
-      database.target.id,
-    "production",
-  );
 });
 
 test("workspace projection retains availability, applies pending domain metadata, and omits unlisted values", () => {

@@ -45,7 +45,6 @@ source:
   - client-app/src/database-session.ts
   - client-app/server/database-workbench.ts
   - client-app/server/database-history.ts
-  - client-app/server/database-application.ts
   - client-app/server/agent-runtime/integration.ts
   - client-app/server/agent-runtime/structured-proposal.ts
   - packages/aws-studio/scripts/source/source-gate.ts
@@ -136,8 +135,8 @@ values of 500 characters each. Declared defaults and source values must fit the 
 Secrets never acquire enum metadata. Explicit developer-owned deployment and local builders
 expose the same editor and editable requirements. Deployment declarations also expose availability
 and public defaults. A local test-account reader that exports `localTestAccountInputs` supports
-development availability for both credentials and a public email default. Its password default
-is independently editable in the private development input file. Studio can generate it when a
+development availability for both credentials and a public email default. The only password lives
+in the private development input file. Studio generates its initial value when a
 starter opts in through its development template. Raw Compose readers keep their own availability
 and defaults.
 The source writer preserves the reader, variable name, group and retained comments. It updates
@@ -181,25 +180,7 @@ compatible language server or safe rename.
 [database-workbench.ts](../../../client-app/server/database-workbench.ts) reviews,
 revalidates and hash-guards writes only to `packages/database/prisma/contract.prisma`.
 Source success is reported separately from snapshot-refresh failure. It neither generates
-artifacts nor applies storage. `DatabaseHistoryService` in
-[database-history.ts](../../../client-app/server/database-history.ts) runs pinned
-Prisma emission/planning in a disposable copy, exposes actual artifact bytes, then installs
-only reviewed new files after source/config/history checks, including the bounded imported
-configuration helpers used by source validation and copied into offline planning. Existing migration packages
-remain immutable; history browsing never executes them. `DatabaseApplicationService` in
-[database-application.ts](../../../client-app/server/database-application.ts) owns
-the separate local target review, typed approval, input/path revalidation and canonical
-runner. Empty local initialization has its own metadata-only emptiness check, SQL review and
-typed authorization; populated unknown storage remains blocked. Redacted database operation
-records survive restart and never replay writes. Database effects and follow-up inspection
-failures remain separate. `DatabaseCloudService` and the versioned VPC task add production
-inspection/application: read-only metadata preparation pins a named destination and stack-owned
-task revision and full launch/log descriptor, showing actual public-IP/subnet/security-group placement (database stays private/IAM), then typed billed inspection returns SQL/source for a separately typed write
-approval. Old write-only tasks fail before launch. Full marker/ledger and strict historical
-storage checks run under the canonical runner's transaction lock before DDL. Durable task ARN,
-request token and CloudWatch evidence survive restart without automatic write retries. Local and production empty initialization share a full-native-operation/SQL-parameter review and under-transaction empty metadata proof; production requires its distinct typed Initialize approval. Populated/partial unknown storage is never adopted or reset. See the
-[Database workbench guide](../../framework-studio/database-workbench.md) for precise actions,
-evidence and capability limits.
+artifacts nor applies storage. GraphQL uses [readDatabaseHistory](../../../client-app/server/database-history.ts) for read-only migration coverage. See the [Database workbench guide](../../framework-studio/database-workbench.md).
 
 `InspectorDraft` in [draft.ts](../../../client-app/src/draft.ts) owns baseline/latest snapshots, staged entries, validation, review and navigation protection. While dirty, the visible graph stays on the baseline. A different snapshot revision marks conflict; it does not auto-merge. Invalid/conflicting drafts cannot apply. An explicit Review against latest source preserves ordinary typed entries and requests a fresh proposal; protected resource/input forms require their own reload. `StudioProvider` in [studio.tsx](../../../client-app/src/studio.tsx) connects this lifecycle across routes and browser exit. Drafts remain in memory; interrupted source writes have a separate durable journal.
 
@@ -478,17 +459,7 @@ Temporary source bytes are private until the original permissions are restored.
 
 The single-edit API and resource editor follow the same expected-contents write guard during recovery.
 
-`DatabaseSqlService` in
-[database-sql.ts](../../../client-app/server/database-sql.ts) owns a separate
-fixed source authority under `packages/database/sql/`. A `.sql` file contains versioned
-metadata and one parameterized statement. Hash-guarded review/save does not contact
-storage. A separate expiring, single-use execution review binds saved bytes, positional
-values and private loopback target identity; production is refused rather than bypassing
-its IAM/TLS task. Inspection is a PostgreSQL read-only transaction; writes require
-acknowledged COMMIT and once-only intent uses a database-side ledger in that transaction.
-Redacted fsynced history records uncertain outcomes without replay. The service reuses
-private target resolution, the database operation lock and the installed PostgreSQL
-driver, never a second connection configuration or startup runner. `DataRetention.tsx`
+`DataRetention.tsx`
 reuses the protected environment-input service for mode-specific
 `RETAIN_STATEFUL_RESOURCES`; saving it is distinct from deploying protection, teardown
 and actual recovery.

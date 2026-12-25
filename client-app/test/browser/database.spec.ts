@@ -53,7 +53,7 @@ function recordSchemaFrames() {
   const samples: SchemaFrame[] = [];
   Object.assign(window, { __schemaFrames: samples });
   const sample = () => {
-    if (location.pathname === "/database/schema") {
+    if (location.pathname === "/database") {
       const editor = document.querySelector<HTMLElement>('[data-prisma-editor]');
       const numbers = Array.from(editor?.querySelectorAll(".cm-lineNumbers .cm-gutterElement") ?? []);
       const first = numbers.find(element => element.textContent === "1");
@@ -82,19 +82,24 @@ for (const width of [1440, 375]) {
   test(`schema gutters align on first paint and cached returns skip loading at ${width}px`, async ({ page, studio }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(recordSchemaFrames);
-    await studio.goto("/database/schema");
+    await studio.goto("/database");
     const editor = page.getByRole("textbox", { name: "Prisma schema source" });
     await expect(editor).toContainText("model Note");
     await studio.settle();
     const initial = await schemaFrames(page, true);
+    const spacing = await page.locator('[data-ui="workbench-split"]').evaluate(panel => {
+      const frame = panel.closest('[data-ui~="database-workbench"]')!.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      return [bounds.top - frame.top, bounds.left - frame.left, frame.right - bounds.right];
+    });
+    expect(spacing).toEqual([16, 16, 16]);
     expect(initial.some(frame => frame.gutterGap !== undefined)).toBe(true);
     for (const frame of initial.filter(frame => frame.gutterGap !== undefined)) {
       expect(Math.abs(frame.gutterGap! - frame.lineHeight!)).toBeLessThan(0.5);
     }
 
     const navigation = page.getByRole("navigation", { name: "Database workspace" });
-    await navigation.getByRole("link", { name: "Data retention", exact: true }).click();
-    await navigation.getByRole("link", { name: "Schema", exact: true }).click();
+    await expect(navigation).toHaveCount(0);
     await expect(editor).toBeVisible();
     await page.getByRole("navigation", { name: "Views", exact: true }).getByRole("link", { name: "GraphQL", exact: true }).click();
     await expect(page).toHaveURL(/\/graphql\/schema$/);
@@ -119,7 +124,7 @@ for (const width of [1440, 375]) {
 }
 
 test("opening Schema defers diagram, Access inventory and target evidence until requested", async ({ page, studio }) => {
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   await studio.settle();
@@ -141,7 +146,7 @@ test("opening Schema defers diagram, Access inventory and target evidence until 
 });
 
 test("a direct Schema reload starts the source read while the snapshot is pending", async ({ page, studio }) => {
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   let release!: () => void;
@@ -167,14 +172,14 @@ test("direct Schema load rechecks speculative source that predates the snapshot"
     ...saved, source: saved.source.replace("model Note", "model OlderNote"), revision: "older-source",
     validation: { ...saved.validation, sourceHash: "older-source" },
   } : saved }));
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   expect(reads).toBe(2);
 });
 
 test("focus refreshes reuse one request and leaving Schema cancels the pending read", async ({ page, studio }) => {
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   await studio.settle();
@@ -208,7 +213,7 @@ test("focus refreshes reuse one request and leaving Schema cancels the pending r
 });
 
 test("a source publication queues one fresh read behind an in-flight refresh", async ({ page, studio }) => {
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   await studio.settle();
@@ -250,7 +255,7 @@ test("a source publication queues one fresh read behind an in-flight refresh", a
 });
 
 test("a failed cached-source refresh preserves the editor and retry protects a modified draft", async ({ page, studio }) => {
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   const editor = page.getByRole("textbox", { name: "Prisma schema source" });
   await expect(editor).toContainText("model Note");
   const views = page.getByRole("navigation", { name: "Views", exact: true });
@@ -290,12 +295,6 @@ test("database keyboard layout resizing and modal focus preserve the same editor
   await expect(editor).toBeVisible();
   await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
   await expect(page.getByRole("button", { name: "Select table Note" })).toBeVisible();
-  const help = page.getByRole("button", { name: "How this works", exact: true });
-  await help.click();
-  const dialog = page.getByRole("dialog", { name: "How this works" });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(help).toBeFocused();
   await expect(editor).toContainText("model Note");
 });
 
@@ -431,66 +430,3 @@ for (const width of [1440, 375]) {
     expect(await paneGeometry(page)).toEqual(initial);
   });
 }
-
-test("database route navigation preserves the Prisma draft and supports direct links and browser history", async ({ page, studio }) => {
-  const saved = navigableWorkbench();
-  studio.reply("GET", "/api/database/history", route => route.fulfill({ json: { revision: "route-history", sourceHash: saved.revision, observedAt: "2026-10-29T12:00:00Z", migrations: [], snapshots: [], heads: [], refs: [], issues: [] } }));
-  studio.reply("GET", "/api/database/application/operations", route => route.fulfill({ json: [] }));
-  studio.reply("GET", "/api/database/sql", route => route.fulfill({ json: { directory: "packages/database/sql", commands: [], history: [], targets: [], issues: [] } }));
-  await studio.goto("/database");
-  const editor = page.getByRole("textbox", { name: "Prisma schema source" });
-  const original = await editor.elementHandle();
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.insertText("// Unsaved route draft\n");
-  const navigation = page.getByRole("navigation", { name: "Database workspace" });
-  for (const [name, path] of [["History & migrations", "history"], ["Database status", "status"], ["Saved SQL", "sql"], ["Data retention", "retention"]]) {
-    await navigation.getByRole("link", { name, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp("/database/" + path + "$"));
-    await expect(navigation.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
-    expect(await original!.evaluate(element => element.isConnected)).toBe(true);
-  }
-  await page.goBack();
-  await expect(page).toHaveURL(/\/database\/sql$/);
-  await page.goForward();
-  await expect(page).toHaveURL(/\/database\/retention$/);
-  await navigation.getByRole("link", { name: "Schema", exact: true }).click();
-  await expect(editor).toContainText("Unsaved route draft");
-  await expect(page.getByText("Modified draft", { exact: true })).toBeVisible();
-  expect(await original!.evaluate(element => element === document.querySelector('[aria-label="Prisma schema source"]'))).toBe(true);
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect(editor).not.toContainText("Unsaved route draft");
-  await navigation.getByRole("link", { name: "History & migrations", exact: true }).click();
-  await page.getByRole("button", { name: "Plan migration", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Plan a forward migration" })).toBeVisible();
-  await page.goBack();
-  await expect(page).toHaveURL(/\/database\/schema$/);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.goForward();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  studio.reply("POST", "/api/database/sql/review", route => route.fulfill({ json: {
-    id: "route-query-review", path: "packages/database/sql/inspection/inspect_database.sql", before: null,
-    after: 'SELECT current_database() AS database, current_schema() AS schema, current_user AS "user";',
-    command: { name: "inspect_database", kind: "inspection", intent: "repeatable", description: "Inspect the current database", parameters: [], sql: 'SELECT current_database() AS database, current_schema() AS schema, current_user AS "user";' },
-    expiresAt: "2099-01-01T00:00:00Z",
-  } }));
-  await navigation.getByRole("link", { name: "Saved SQL", exact: true }).click();
-  await page.getByRole("button", { name: "Create query", exact: true }).click();
-  await page.getByRole("button", { name: "Review SQL source", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Review saved SQL source" })).toBeVisible();
-  await page.goBack();
-  await expect(page).toHaveURL(/\/database\/history$/);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.goForward();
-  await expect(page).toHaveURL(/\/database\/sql$/);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  for (const path of ["history", "status", "sql", "retention"]) {
-    await page.goto("/database/" + path);
-    await page.reload();
-    await expect(navigation.locator('[aria-current="page"]')).toHaveAttribute("href", "/database/" + path);
-  }
-  await page.goto("/database#status");
-  await expect(page).toHaveURL(/\/database\/status$/);
-  expect(studio.requests.filter(request => /\/(save|install|execute|apply|inspect)$/.test(request.path))).toEqual([]);
-});

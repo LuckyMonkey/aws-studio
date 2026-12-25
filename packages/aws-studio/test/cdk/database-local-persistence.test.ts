@@ -79,3 +79,36 @@ test("campaign-owned PostgreSQL retains rows across stop/start and complete surr
     }
   }
 });
+
+test("temporary PostgreSQL has no anonymous volume and loses rows on restart", {
+  skip: process.env.FRAMEWORK_TMPFS_TEST !== "1", timeout: 90_000,
+}, async () => {
+  const name = "studio-tmpfs-" + randomUUID();
+  const docker = (...args: string[]) => spawnSync("docker", args, { encoding: "utf8", timeout: 20_000 });
+  function run(...args: string[]) {
+    const result = docker(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  const id = run("run", "--detach", "--name", name, "--network", "none",
+    "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_PASSWORD=fixture", "postgres:16");
+  try {
+    const sql = (query: string) => run("exec", id, "psql", "-U", "postgres", "-Atc", query);
+    async function ready() {
+      for (let i = 0; i < 60; i++) {
+        if (docker("exec", id, "pg_isready", "-h", "127.0.0.1", "-U", "postgres").status === 0) return;
+        await setTimeout(250);
+      }
+      throw new Error("Temporary PostgreSQL failed to start");
+    }
+    await ready();
+    assert.equal(run("inspect", "--format", "{{range .Mounts}}{{.Type}}{{end}}", id).includes("volume"), false);
+    sql("CREATE TABLE ephemeral(id int); INSERT INTO ephemeral VALUES (1)");
+    assert.equal(sql("SELECT count(*) FROM ephemeral"), "1");
+    run("restart", id);
+    await ready();
+    assert.equal(sql("SELECT to_regclass('public.ephemeral') IS NULL"), "t");
+  } finally {
+    run("rm", "-f", id);
+  }
+});

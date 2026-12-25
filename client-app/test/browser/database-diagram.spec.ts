@@ -81,7 +81,7 @@ for (const width of [1440, 390]) {
     const saved = accessWorkbench();
     studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: saved }));
     await page.setViewportSize({ width, height: 1000 });
-    await studio.goto("/database/schema");
+    await studio.goto("/database");
     await page.getByRole("button", { name: width < 800 ? "Focus diagram" : "Split source and diagram", exact: true }).click();
     const connectors = page.locator('[data-ui="schema-connector"]');
     await expect(connectors).toHaveCount(3);
@@ -232,7 +232,7 @@ test("100% fits every table on load, resize and reset, including schemas below t
   studio.reply("GET", "/api/database/workbench/source", route => route.fulfill({ json: {
     ...saved, validation: { ...saved.validation, schema: { ...schema, tables, relations: [] } },
   } }));
-  await studio.goto("/database/schema");
+  await studio.goto("/database");
   await page.getByRole("button", { name: "Split source and diagram", exact: true }).click();
   const reset = page.getByRole("button", { name: "Reset schema view to 100%", exact: true });
   const allVisible = async () => {

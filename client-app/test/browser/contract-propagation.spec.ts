@@ -34,7 +34,7 @@ for (const width of [1440, 390]) {
       saved = { ...saved, source: review.after, revision: "saved-note-slug" };
       return route.fulfill({ json: { saved: true, source: saved.source, revision: saved.revision, file: saved.file, refresh: "complete", message: "Authored schema saved.", contractImpact: { revision: saved.revision, beforeRevision, models: ["Note"], diffs, semantics: "changed", storageChanged: true, stages: ["api", "codegen", "client"], earliestStage: "api" } } });
     });
-    await studio.goto("/database/schema");
+    await studio.goto("/database");
     const editor = page.getByRole("textbox", { name: "Prisma schema source" });
     await editor.click(); await page.keyboard.press("ControlOrMeta+End"); await page.keyboard.press("ArrowUp"); await page.keyboard.press("Home");
     await page.keyboard.insertText("  slug String?\n");
@@ -44,7 +44,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Save schema", exact: true }).click();
     const impact = page.getByRole("region", { name: "Saved contract impact" });
     await expect(impact).toContainText("Next: Repository and API");
-    await expect(impact.getByRole("link", { name: "Plan migration", exact: true })).toHaveAttribute("href", "/database/history");
+    await expect(impact.getByRole("link", { name: "Plan migration" })).toHaveCount(0);
     await expect(impact).toContainText("Database application is a separate operation.");
     await impact.getByText("Inspect affected fields · 1", { exact: true }).click();
     await expect(impact).toContainText("Note.slug");

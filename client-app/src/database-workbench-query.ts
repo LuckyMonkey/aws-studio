@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useRef } from "react";
-import type { DatabaseWorkbench, DatabaseWorkbenchSource } from "../shared/database-workbench";
+import type { DatabaseWorkbenchSource } from "../shared/database-workbench";
 import { ApiError, call } from "./http";
 
 const workbenchPath = "/database/workbench";
@@ -19,15 +19,6 @@ function incompatibleWorkbench() {
 
 async function loadSource(signal: AbortSignal) {
   return checkSource(await call<DatabaseWorkbenchSource>(`${workbenchPath}/source`, undefined, signal));
-}
-
-async function loadEvidence(signal: AbortSignal) {
-  await Promise.resolve();
-  signal.throwIfAborted();
-  const workbench = await call<DatabaseWorkbench>(workbenchPath, undefined, signal);
-  checkSource(workbench);
-  if (!Array.isArray(workbench.targets)) throw incompatibleWorkbench();
-  return workbench;
 }
 
 const initialReads = new WeakMap<QueryClient, { controller: AbortController; result: Promise<DatabaseWorkbenchSource> }>();
@@ -67,8 +58,7 @@ async function readSource(client: QueryClient, signal: AbortSignal, snapshotSour
   }
 }
 
-export function useDatabaseWorkbench(repositoryRoot: string, { statusActive, snapshotRevision, snapshotSourceHash, reconnectRevision }: {
-  readonly statusActive: boolean;
+export function useDatabaseWorkbench(repositoryRoot: string, { snapshotRevision, snapshotSourceHash, reconnectRevision }: {
   readonly snapshotRevision: string;
   readonly snapshotSourceHash: string;
   readonly reconnectRevision?: number;
@@ -81,29 +71,9 @@ export function useDatabaseWorkbench(repositoryRoot: string, { statusActive, sna
     queryFn: ({ signal }) => readSource(client, signal, snapshotSourceHash),
     ...readOptions,
   });
-  const sourceRevision = statusActive ? source.data?.revision : undefined;
-  const configRevision = statusActive ? source.data?.configRevision : undefined;
-  const evidenceKey = ["database-workbench-evidence", repositoryRoot, sourceRevision, configRevision] as const;
-  const evidence = useQuery({
-    queryKey: evidenceKey,
-    queryFn: ({ signal }) => loadEvidence(signal),
-    enabled: sourceRevision !== undefined,
-    // Each accepted Status read also checks history, including when source and target identities match.
-    structuralSharing: false,
-    ...readOptions,
-  });
-  const evidenceMatches = evidence.data?.revision === sourceRevision && evidence.data?.configRevision === configRevision;
   const refreshSource = source.refetch;
-  const refreshEvidence = evidence.refetch;
-  const hasActiveEvidence = sourceRevision !== undefined;
-  const refetch = useCallback(() => Promise.all([
-    refreshSource({ cancelRefetch: false }),
-    hasActiveEvidence ? refreshEvidence({ cancelRefetch: false }) : undefined,
-  ]), [refreshSource, refreshEvidence, hasActiveEvidence]);
-  const refreshAfterChange = useCallback(() => Promise.all([
-    refreshSource({ cancelRefetch: true }),
-    hasActiveEvidence ? refreshEvidence({ cancelRefetch: true }) : undefined,
-  ]), [refreshSource, refreshEvidence, hasActiveEvidence]);
+  const refetch = useCallback(() => refreshSource({ cancelRefetch: false }), [refreshSource]);
+  const refreshAfterChange = useCallback(() => refreshSource({ cancelRefetch: true }), [refreshSource]);
 
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") void refetch(); };
@@ -117,10 +87,9 @@ export function useDatabaseWorkbench(repositoryRoot: string, { statusActive, sna
     };
   }, [refetch]);
 
-  const fetching = source.isFetching || (hasActiveEvidence && evidence.isFetching);
+  const fetching = source.isFetching;
   const refreshForRevision = useEffectEvent(async (cancelled: () => boolean) => {
-    const needsFollowUp = client.isFetching({ queryKey: sourceKey, exact: true }) > 0 ||
-      client.isFetching({ queryKey: evidenceKey, exact: true }) > 0;
+    const needsFollowUp = client.isFetching({ queryKey: sourceKey, exact: true }) > 0;
     await refetch();
     if (needsFollowUp && !cancelled()) void refetch();
   });
@@ -135,17 +104,9 @@ export function useDatabaseWorkbench(repositoryRoot: string, { statusActive, sna
     return () => { cancelled = true; };
   }, [repositoryRoot, snapshotRevision, reconnectRevision]);
 
-  // If Status observed a change between the two reads, wait for the source
-  // refresh to select a new evidence key before exposing target actions.
-  useEffect(() => {
-    if (evidence.data && !evidenceMatches) void refreshSource({ cancelRefetch: false });
-  }, [evidence.data, evidenceMatches, refreshSource]);
-
   return {
     data: source.data,
-    evidence: evidenceMatches ? evidence.data : undefined,
     error: source.error,
-    evidenceError: evidence.error,
     isFetching: fetching,
     refetch,
     refreshAfterChange,

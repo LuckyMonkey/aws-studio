@@ -114,7 +114,7 @@ test("the repository projects framework-managed groups by reader, held only wher
     if (owner === "database") assert.ok(entries.every((entry) => entry.default === undefined));
     if (owner === "local" && mode === "dev") {
       assert.equal(entries.find(entry => entry.fromEnv === "LOCAL_TEST_USER_EMAIL")?.default, "testuser@example.com");
-      assert.equal(entries.find(entry => entry.fromEnv === "LOCAL_TEST_USER_PASSWORD")?.inputChoices?.privateFallback, true);
+      assert.equal(entries.find(entry => entry.fromEnv === "LOCAL_TEST_USER_PASSWORD")?.inputChoices?.sensitive, true);
     }
     }
   }

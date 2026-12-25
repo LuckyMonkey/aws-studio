@@ -134,10 +134,10 @@ replacement, or uncertain replacement blocks ordinary deployment.
 
 ## Database reconnection
 
-Development PostgreSQL uses the existing Compose named volume. Stop/start and
-container recreation with the same project/volume preserve records. This policy
-file does not delete or recreate volumes. A changed project, missing volume,
-schema mismatch or connection failure must be diagnosed separately.
+Development PostgreSQL uses tmpfs. Save any needed data before stopping it.
+Run local Create hooks manually after restarting. Older projects pinned to
+volume-backed Compose can still reconnect to their existing volume. Retention
+policy changes do not modify either kind of local storage.
 
 The AWS reference adapter supports the actual standalone encrypted, private,
 IAM-enabled RDS PostgreSQL writer. It reuses its original VPC, subnet tiers,

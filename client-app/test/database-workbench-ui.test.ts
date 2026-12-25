@@ -6,7 +6,7 @@ import { createElement as h } from "react";
 import type { EditorView } from "@codemirror/view";
 import type { SnapshotResponse } from "../shared/api";
 import type { ModeModel, Snapshot } from "../shared/model";
-import type { DatabaseSaveResult, DatabaseSourceReview, DatabaseValidation, DatabaseWorkbench } from "../shared/database-workbench";
+import type { DatabaseSaveResult, DatabaseSourceReview, DatabaseValidation, DatabaseWorkbenchSource } from "../shared/database-workbench";
 import { parseDeclaredSchema } from "../server/database";
 import { parse } from "@prisma/orm-framework/psl-parser/syntax";
 import { STUDIO_PROTOCOL_VERSION } from "../shared/protocol";
@@ -72,19 +72,15 @@ let router: typeof import("@tanstack/react-router");
 let query: typeof import("@tanstack/react-query");
 let studio: typeof import("../src/studio");
 let database: typeof import("../src/views/Database");
-let history: typeof import("../src/views/DatabaseHistory");
-let cloud: typeof import("../src/views/DatabaseCloud");
 let dom: { window: Window & typeof globalThis };
-let persisted: DatabaseWorkbench;
+let persisted: DatabaseWorkbenchSource;
 let sourceReviews: DatabaseSourceReview[];
 let saves: string[];
 let saveGate: Promise<void> | undefined;
 let refreshUnavailable: boolean;
 let contractImpact: DatabaseSaveResult["contractImpact"];
 let fullscreenElement: Element | null = null;
-let activeStudio: ReturnType<typeof import("../src/studio").useStudio>;
 const clients: import("@tanstack/react-query").QueryClient[] = [];
-const cloudPlacement = { binding: "fixture-launch-and-logs", launch: { cluster: "arn:aws:ecs:us-east-1:123456789012:cluster/production", containerName: "Main", launchType: "FARGATE", platformVersion: "LATEST", subnets: ["subnet-public"], securityGroups: ["sg-task"], assignPublicIp: true }, logs: { group: "database-logs", streamPrefix: "task" } };
 
 function validate(text: string): DatabaseValidation {
   const parsed = parse(text, "contract.prisma");
@@ -93,11 +89,8 @@ function validate(text: string): DatabaseValidation {
     diagnostics: parsed.diagnostics.map(item => ({ from: file.offsetAt(item.range.start), to: file.offsetAt(item.range.end), severity: "error" as const, code: item.code, message: item.message })),
     schema: parsed.diagnostics.length ? undefined : parseDeclaredSchema(text), storageHash: text, executionHash: text, validatedAt: "2026-10-22T12:00:00Z" };
 }
-function workbench(text = source, revision = "source-revision"): DatabaseWorkbench {
-  return { source: text, revision, configRevision: "config", file: "packages/database/prisma/contract.prisma", validation: { ...validate(text), sourceHash: revision }, capabilities: { dialect: "Prisma 8", semanticValidation: true, formatting: true, languageServer: false, notes: ["Completion is curated syntax assistance; semantic validation uses pinned Prisma."] }, targets: [
-    { id: "local:postgres", label: "Development PostgreSQL", available: true, identity: "local-identity", detail: "Read only; does not start Compose." },
-    { id: "production", label: "Production RDS", available: false, identity: "production-identity", detail: "Private IAM and TLS access required." },
-  ] };
+function workbench(text = source, revision = "source-revision"): DatabaseWorkbenchSource {
+  return { source: text, revision, configRevision: "config", file: "packages/database/prisma/contract.prisma", validation: { ...validate(text), sourceHash: revision }, capabilities: { dialect: "Prisma 8", semanticValidation: true, formatting: true, languageServer: false, notes: ["Completion is curated syntax assistance; semantic validation uses pinned Prisma."] } };
 }
 function snapshot(): Snapshot {
   const mode = (mode: "dev" | "prod"): ModeModel => ({ mode, status: "ok", targets: [], routes: [], resources: [], edges: [], workflows: [], fields: {}, diagnostics: [], evaluatedInMs: 0 });
@@ -128,8 +121,7 @@ before(async () => {
   };
   ui = withUiWaits(require("@testing-library/react")); router = require("@tanstack/react-router"); query = require("@tanstack/react-query");
   ui.configure({ getElementError: message => new Error(message ?? "Element not found") });
-  studio = await import("../src/studio"); database = await import("../src/views/Database"); history = await import("../src/views/DatabaseHistory");
-  cloud = await import("../src/views/DatabaseCloud");
+  studio = await import("../src/studio"); database = await import("../src/views/Database");
 });
 beforeEach(() => {
   fullscreenElement = null;
@@ -147,15 +139,11 @@ beforeEach(() => {
     persisted = workbench(reviewed.after, "saved-revision");
     return { saved: true, source: persisted.source, revision: persisted.revision, file: persisted.file, refresh: refreshUnavailable ? "unavailable" as const : "complete" as const, message: refreshUnavailable ? "Source saved; graph refresh unavailable. Refresh separately." : "Source saved.", ...(contractImpact ? { contractImpact } : {}) };
   });
-  mock.method(history.historyApi, "load", async () => ({ revision: "history", sourceHash: persisted.revision, migrations: [], snapshots: [], heads: [], refs: [], issues: [], observedAt: "2026-10-22T12:00:00Z" }));
   mock.method(globalThis, "fetch", async (input: unknown) => {
     if (String(input) === "/api/database/workbench/source") {
-      const { targets: _targets, authorization: _authorization, emitted: _emitted, ...source } = persisted;
-      return Response.json(source);
+      return Response.json(persisted);
     }
-    if (String(input) === "/api/database/workbench") return Response.json(persisted);
     if (String(input).startsWith("/api/deploy/local")) return Response.json({ project: "fixture", docker: { engine: "running" }, services: [], watch: { running: false }, client: { running: false }, exported: { client: false }, startedBy: "none", restartNeeded: [] });
-    if (String(input) === "/api/database/application/operations") return Response.json([]);
     // The access popup reads the GraphQL mapping after it opens.
     if (String(input).startsWith("/api/graphql/workspace")) return Response.json({ revision: "fixture", schema: { status: "missing", types: [], diagnostics: [] }, client: { status: "missing", documents: [], features: [], diagnostics: [] } });
     throw new Error(`Unexpected workbench request: ${String(input)}`);
@@ -167,12 +155,12 @@ after(() => dom.window.close());
 async function mount(associations: { dev?: string; prod?: string } = { dev: "dev", prod: "production-connection" }) {
   const response: SnapshotResponse = { snapshot: snapshot(), evaluating: false, commands: {}, busy: null };
   dom.window.localStorage.setItem(`aws-studio:mode-profiles:v1:${response.snapshot.repositoryRoot}`, JSON.stringify(associations));
-  function Workbench() { activeStudio = studio.useStudio(); return h("div", null, h(router.Link, { to: "/other" }, "Open other view"), h(router.Outlet)); }
+  function Workbench() { return h("div", null, h(router.Link, { to: "/other" }, "Open other view"), h(router.Outlet)); }
   function Root() { return h(studio.StudioProvider, { response, selected: undefined, select: () => {}, children: h(Workbench) }); }
   const root = router.createRootRoute({ component: Root });
   const databaseRoute = router.createRoute({ getParentRoute: () => root, path: "/database", component: database.Database });
   const application = router.createRouter({ history: router.createMemoryHistory({ initialEntries: ["/database"] }), routeTree: root.addChildren([
-    databaseRoute.addChildren(["history", "status", "sql", "retention"].map(path => router.createRoute({ getParentRoute: () => databaseRoute, path, component: () => null }))),
+    databaseRoute,
     router.createRoute({ getParentRoute: () => root, path: "/other", component: () => h("p", null, "Other view reached") }),
     router.createRoute({ getParentRoute: () => root, path: "/graphql/schema", component: () => h("p", null, "Contract workflow reached") }),
   ]) });
@@ -196,12 +184,6 @@ async function openAccessFor(symbol: string) {
   return ui.screen.findByRole("dialog", { name: `Access for ${symbol}` });
 }
 async function validateDraft() { ui.fireEvent.click(ui.screen.getByRole("button", { name: "Validate draft" })); await ui.waitFor(() => assert.ok(!ui.screen.queryByText("Validating…"))); }
-async function openStatus(mode: "dev" | "prod" = "dev") {
-  ui.act(() => activeStudio.setMode(mode));
-  ui.fireEvent.click(ui.screen.getByRole("link", { name: "Database status" }));
-  await ui.screen.findByRole("heading", { name: mode === "prod" ? "Production database" : "Local database" });
-}
-
 test("diagram fields navigate to source and cursor navigation highlights their logical and physical identities", async () => {
   await mount();
   await splitSchema();
@@ -270,7 +252,7 @@ test("a saved logical Prisma change offers only contract continuation with the s
   assert.equal(saves.length, 1);
 });
 
-test("after a storage change the migration planning route is explicit and offline", async () => {
+test("storage changes explain offline planning without a migration route", async () => {
   contractImpact = { revision: "saved-revision", beforeRevision: "source-revision", models: ["Entry"], diffs: [{ surface: "prisma", subject: "Entry", path: "Entry.title", change: "changed", before: "String", after: "String?" }], semantics: "changed", storageChanged: true, stages: ["api", "codegen", "client"], earliestStage: "api" };
   const application = await mount();
   replaceText("title String", "title String?"); await validateDraft();
@@ -280,11 +262,8 @@ test("after a storage change the migration planning route is explicit and offlin
   const impact = await ui.screen.findByRole("region", { name: "Saved contract impact" });
   assert.ok(ui.within(impact).getByText(/Storage changed.*Database application is a separate operation/));
   assert.ok(ui.within(impact).getByRole("link", { name: "Continue contract update" }));
-  ui.fireEvent.click(ui.within(impact).getByRole("link", { name: "Plan migration" }));
-  await ui.waitFor(() => assert.equal(application.state.location.pathname, "/database/history"));
-  await ui.screen.findByText(/No app migration targets the saved storage contract/);
-  assert.equal((ui.screen.getByRole("button", { name: "Plan migration" }) as HTMLButtonElement).disabled, false);
-  assert.equal(ui.screen.queryByRole("dialog"), null, "visiting history does not automatically plan or apply anything");
+  assert.equal(ui.within(impact).queryByRole("link", { name: "Plan migration" }), null);
+  assert.equal(application.state.location.pathname, "/database");
   assert.equal(saves.length, 1);
 });
 
@@ -401,34 +380,13 @@ test("route navigation and browser exit protect an unsaved schema and allow expl
   assert.equal(saves.length, 0);
 });
 
-test("schema draft, cursor and undo survive database routes, browser back and declaration modes", async () => {
+test("Database opens directly on the schema without secondary navigation", async () => {
   const application = await mount();
-  const view = editor(), content = view.contentDOM;
-  replaceText("title String", "title String?"); await validateDraft();
-  const anchor = view.state.doc.toString().indexOf("title String?");
-  ui.act(() => view.dispatch({ selection: { anchor } }));
-  const selection = view.state.selection.main;
-  ui.fireEvent.click(ui.screen.getByRole("link", { name: "History & migrations" }));
-  await ui.waitFor(() => assert.equal(application.state.location.pathname, "/database/history"));
-  await ui.screen.findByRole("heading", { name: "Migrations" });
-  assert.equal(ui.screen.queryByRole("dialog", { name: "Leave your schema draft?" }), null);
-  ui.act(() => activeStudio.setMode("prod"));
-  assert.equal(activeStudio.mode, "prod");
-  await openStatus("prod");
-  assert.equal(application.state.location.pathname, "/database/status");
-  await ui.act(async () => { application.history.back(); });
-  await ui.waitFor(() => assert.equal(application.state.location.pathname, "/database/history"));
-  await ui.act(async () => { application.history.back(); });
-  await ui.waitFor(() => assert.equal(application.state.location.pathname, "/database"));
-  await ui.screen.findByRole("textbox", { name: "Prisma schema source" });
-  assert.equal(editor(), view);
-  assert.equal(editor().contentDOM, content);
-  assert.deepEqual(view.state.selection.main, selection);
-  assert.match(view.state.doc.toString(), /title String\?/);
-  assert.equal(activeStudio.mode, "prod");
-  ui.act(() => require("@codemirror/commands").undo(view));
-  assert.equal(view.state.doc.toString(), source);
-  assert.equal(saves.length, 0);
+  assert.equal(application.state.location.pathname, "/database");
+  assert.equal(ui.screen.queryByRole("navigation", { name: "Database workspace" }), null);
+  assert.equal(document.querySelector('[data-ui*="workbench-navigation"]'), null);
+  assert.equal(document.querySelector('a[href^="/database/"]'), null);
+  assert.ok(editor());
 });
 
 test("external save conflict preserves editor identity and offers an explicit latest-source review", async () => {
@@ -443,30 +401,6 @@ test("external save conflict preserves editor identity and offers an explicit la
   await ui.screen.findByRole("dialog", { name: "Review source changes" });
   assert.equal(sourceReviews[0]?.expectedRevision, "external-revision");
   assert.match(ui.screen.getByLabelText("Saved source").textContent!, /VarChar\(200\)/);
-  assert.equal(saves.length, 0);
-});
-
-test("workbench help opens a modal and dismissing it returns focus without changing the draft", async () => {
-  await mount(); replaceText("title String", "title String?");
-  const view = editor();
-  const trigger = ui.screen.getByRole("button", { name: "How this works" });
-  assert.equal(trigger.getAttribute("aria-haspopup"), "dialog");
-  assert.equal(ui.screen.queryByRole("dialog", { name: "How this works" }), null);
-  trigger.focus();
-  ui.fireEvent.click(trigger);
-  const help = await ui.screen.findByRole("dialog", { name: "How this works" });
-  assert.equal((help as HTMLDialogElement).open, true);
-  assert.match(help.textContent!, /Saving only writes/);
-  ui.fireEvent(help, new dom.window.Event("cancel", { cancelable: true }));
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog", { name: "How this works" }), null));
-  assert.equal(document.activeElement, trigger);
-  ui.fireEvent.click(trigger);
-  await ui.screen.findByRole("dialog", { name: "How this works" });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Got it" }));
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog", { name: "How this works" }), null));
-  assert.equal(document.activeElement, trigger);
-  assert.equal(editor(), view);
-  assert.match(view.state.doc.toString(), /title String\?/);
   assert.equal(saves.length, 0);
 });
 
@@ -576,175 +510,4 @@ test("save freezes the reviewed draft and remains a source success when graph re
   const feedback = await ui.screen.findByText("Source saved; graph refresh unavailable. Refresh separately.");
   assert.ok(document.fullscreenElement!.contains(feedback), "partial-effect feedback remains visible in fullscreen");
   assert.equal(saves.length, 1);
-});
-
-test("inspection stays explicit and a late local response cannot cross declaration modes", async () => {
-  let resolveObservation!: (value: Response) => void;
-  const pending = new Promise<Response>(resolve => { resolveObservation = resolve; });
-  const bodies: { targetId: string }[] = [];
-  const metadataFetch = globalThis.fetch;
-  mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
-    if (String(input) === "/api/database/workbench/inspect") {
-      bodies.push(JSON.parse(String(init?.body)));
-      return pending;
-    }
-    return metadataFetch(input as RequestInfo, init);
-  });
-  await mount();
-  await openStatus();
-  assert.equal(ui.screen.queryByRole("combobox", { name: "Database target" }), null);
-  assert.equal(bodies.length, 0);
-  await ui.waitFor(() => assert.equal((ui.screen.getByRole("button", { name: "Inspect database" }) as HTMLButtonElement).disabled, false));
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Inspect database" }));
-  await ui.waitFor(() => assert.equal(bodies.length, 1));
-  assert.equal(bodies[0]?.targetId, "local:postgres");
-  ui.act(() => activeStudio.setMode("prod"));
-  await ui.screen.findByRole("heading", { name: "Production database" });
-  await ui.act(async () => {
-    resolveObservation(Response.json({ id: "local-observation", targetId: "local:postgres", targetIdentity: "local-identity", observedAt: "2026-10-22T12:00:00Z", savedRevision: "source-revision", historyRevision: "history", baseline: { label: "Saved source" }, status: "observed", marker: { status: "matches" }, physical: { status: "matches", issues: [], warnings: [] }, migrationState: { status: "current", message: "Fixture is current" }, ledger: [], message: "Local-only observation marker", limits: [] }));
-    await pending;
-  });
-  assert.ok(!ui.screen.queryByText("Local-only observation marker"));
-  assert.ok(ui.within(ui.screen.getByRole("region", { name: "Database readiness" })).getByText("Not checked", { exact: true }));
-  ui.act(() => activeStudio.setMode("dev"));
-  await ui.screen.findByRole("heading", { name: "Local database" });
-  assert.ok(ui.within(ui.screen.getByRole("region", { name: "Database readiness" })).getByText("Not checked", { exact: true }));
-  assert.equal(bodies.length, 1, "mode changes never implicitly inspect or write");
-});
-
-test("local pending migrations offer a separate reviewed action and mode changes expire its approval", async () => {
-  const metadataFetch = globalThis.fetch;
-  let inspections = 0, reviews = 0, applications = 0;
-  mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
-    if (String(input) === "/api/database/workbench/inspect") {
-      inspections++;
-      return Response.json({ id: "pending-local", targetId: "local:postgres", targetIdentity: "local-identity", observedAt: "2026-10-22T12:00:00Z", savedRevision: "source-revision", historyRevision: "history", baseline: { label: "Saved source" }, status: "observed", marker: { status: "differs" }, physical: { status: "differs", issues: [], warnings: [] }, historicalPhysical: { storageHash: "origin", status: "matches", issues: [], warnings: [] }, migrationState: { status: "pending", message: "A reviewed forward path is available." }, ledger: [], message: "Local schema is behind saved source.", limits: [] });
-    }
-    if (String(input) === "/api/database/application/review") {
-      assert.equal(JSON.parse(String(init?.body)).targetId, "local:postgres"); reviews++;
-      return Response.json({ id: "local-review", targetId: "local:postgres", targetLabel: "Development PostgreSQL", targetIdentity: "local-identity", sourceHash: "source-revision", historyRevision: "history", from: "origin", to: "destination", createdAt: "2026-10-22T12:00:00Z", expiresAt: "2026-10-22T12:05:00Z", confirmation: "Development PostgreSQL", effects: ["Changes the reviewed local database only."], migrations: [{ id: "app/add-summary", name: "add_summary", migrationHash: "package", from: "origin", to: "destination", source: "// Reviewed migration source", operations: [] }] });
-    }
-    if (String(input) === "/api/database/application/apply") { applications++; throw new Error("This test never authorizes application."); }
-    return metadataFetch(input as RequestInfo, init);
-  });
-  await mount(); await openStatus();
-  assert.equal(ui.screen.queryByRole("button", { name: "Review pending migrations" }), null);
-  await ui.waitFor(() => assert.equal((ui.screen.getByRole("button", { name: "Inspect database" }) as HTMLButtonElement).disabled, false));
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Inspect database" }));
-  const pending = await ui.screen.findByRole("heading", { name: "Migrations pending", level: 3 });
-  assert.equal(ui.within(pending).getByRole("status").textContent, "Migrations pending");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Review pending migrations" }));
-  await ui.screen.findByRole("dialog", { name: "Authorize reviewed database application" });
-  assert.equal((ui.screen.getByRole("button", { name: "Apply reviewed migration" }) as HTMLButtonElement).disabled, true);
-  assert.deepEqual([inspections, reviews, applications], [1, 1, 0]);
-  ui.act(() => activeStudio.setMode("prod"));
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog", { name: "Authorize reviewed database application" }), null));
-  assert.equal(ui.screen.queryByRole("button", { name: "Review pending migrations" }), null);
-  assert.equal(applications, 0);
-});
-
-test("production database exposes pinned destination and billing before separate inspection and SQL approvals", async () => {
-  persisted = { ...persisted, targets: persisted.targets.map(target => target.id === "production" ? { ...target, handoffs: [{ deployment: "production", account: "123456789012", region: "us-east-1", command: "", detail: "Private IAM/TLS task" }] } : target) };
-  const identity = { deployment: "production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/database:7" };
-  let preparations = 0, inspections = 0, applications = 0;
-  const destination = { ...cloudPlacement, id: "prepared", expiresAt: "2026-10-22T13:00:00Z", profile: "production-connection", protocol: 1 as const, identity, effects: ["Inspect starts one billed Fargate task.", "Inspection never applies database changes."] };
-  mock.method(cloud.databaseCloudApi, "prepare", async (deployment: string, profile: string) => { assert.equal(deployment, "production"); assert.equal(profile, "production-connection", "the Production declaration uses its own selected profile"); preparations++; return destination; });
-  mock.method(cloud.databaseCloudApi, "review", async () => { inspections++; return { id: "approved", destination, profile: "production-connection", confirmation: "Apply production", expiresAt: destination.expiresAt, review: { version: 1 as const, identity, inputsDigest: "inputs", markerHash: "origin", markerIdentity: "markers", ledgerIdentity: "ledger", storageHash: "destination", helpers: [], digest: "exact-review", migrations: [{ spaceId: "app", dirName: "next", migrationHash: "edge", from: "origin", to: "destination", source: "Reviewed migration code", sql: [{ phase: "execute", sql: "ALTER TABLE entries ADD COLUMN archived boolean" }] }] } }; });
-  mock.method(cloud.databaseCloudApi, "apply", async () => { applications++; return { status: "applied" as const, database: "applied" as const, source: "unchanged" as const, artifacts: "unchanged" as const, targetId: "production", message: "Reviewed production SQL applied.", applied: [] }; });
-  const routed = await mount(); await openStatus("prod");
-  assert.equal(ui.screen.queryByRole("button", { name: "Inspect database" }), null);
-  ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Production database deployment" }), { target: { value: "production" } });
-  assert.deepEqual([preparations, inspections, applications], [0, 0, 0]);
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Check database task destination" }));
-  const preflight = await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
-  assert.match(preflight.textContent!, /123456789012.*us-east-1/); assert.match(preflight.textContent!, /task-definition\/database:7/); assert.match(preflight.textContent!, /billed Fargate/); assert.match(preflight.textContent!, /Public IP assignment: Enabled/); assert.match(preflight.textContent!, /subnet-public/); assert.match(preflight.textContent!, /sg-task/);
-  assert.equal((ui.screen.getByRole("button", { name: "Start billed read-only task" }) as HTMLButtonElement).disabled, true);
-  ui.act(() => routed.history.back());
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog"), null));
-  ui.act(() => routed.history.forward());
-  await ui.waitFor(() => assert.equal(routed.state.location.pathname, "/database/status"));
-  const checkDestination = await ui.screen.findByRole("button", { name: "Check database task destination" });
-  assert.equal(ui.screen.queryByRole("dialog"), null, "returning to Status never reopens a discarded destination review");
-  ui.fireEvent.click(checkDestination);
-  await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
-  ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Inspect production" } });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Start billed read-only task" }));
-  const review = await ui.screen.findByRole("dialog", { name: "Review production SQL and authorize application" });
-  assert.match(review.textContent!, /ALTER TABLE entries ADD COLUMN archived boolean/); assert.equal(applications, 0);
-  assert.equal((ui.screen.getByRole("button", { name: "Apply reviewed production SQL" }) as HTMLButtonElement).disabled, true);
-  ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Apply production" } });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Apply reviewed production SQL" }));
-  await ui.screen.findByText("Reviewed production SQL applied.");
-  assert.deepEqual([preparations, inspections, applications], [2, 1, 1]);
-});
-
-for (const changed of ["configuration", "history"] as const) test(`production approvals expire when ${changed} changes without changing contract text`, async () => {
-  persisted = { ...persisted, targets: persisted.targets.map(target => target.id === "production" ? { ...target, handoffs: [{ deployment: "production", account: "123456789012", region: "us-east-1", command: "", detail: "Private IAM/TLS" }] } : target) };
-  const identity = { deployment: "production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/database:7" };
-  let preparations = 0, inspections = 0;
-  mock.method(cloud.databaseCloudApi, "prepare", async () => { preparations++; return { ...cloudPlacement, id: "prepared", expiresAt: "2099-01-01T00:00:00Z", profile: "production-connection", protocol: 1 as const, identity, effects: ["A billed inspection needs separate approval."] }; });
-  mock.method(cloud.databaseCloudApi, "review", async () => { inspections++; throw new Error("An expired review must not start a task."); });
-  await mount(); await openStatus("prod");
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Check database task destination" }));
-  await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
-  if (changed === "configuration") persisted = { ...persisted, configRevision: "changed-config" };
-  else {
-    persisted = { ...persisted }; // A fresh HTTP response, with identical source/config revisions.
-    mock.method(history.historyApi, "load", async () => ({ revision: "changed-history", sourceHash: persisted.revision, migrations: [], snapshots: [], heads: [], refs: [], issues: [], observedAt: "2026-10-22T12:00:00Z" }));
-  }
-  await ui.act(async () => { window.dispatchEvent(new dom.window.Event("focus")); });
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog"), null));
-  assert.deepEqual([preparations, inspections], [1, 0]);
-});
-
-test("empty production initialization previews complete steps/control DDL and has a distinct typed write action", async () => {
-  persisted = { ...persisted, targets: persisted.targets.map(target => target.id === "production" ? { ...target, handoffs: [{ deployment: "production", account: "123456789012", region: "us-east-1", command: "", detail: "Private IAM/TLS" }] } : target) };
-  const identity = { deployment: "production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/database:7" };
-  const destination = { ...cloudPlacement, id: "prepared", expiresAt: "2026-10-22T13:00:00Z", profile: "production-connection", protocol: 1 as const, identity, effects: ["A billed read-only Fargate inspection."] };
-  let writes = 0;
-  mock.method(cloud.databaseCloudApi, "prepare", async () => destination);
-  mock.method(cloud.databaseCloudApi, "review", async () => ({ id: "init-review", destination, profile: "production-connection", confirmation: "Initialize production", expiresAt: destination.expiresAt, review: { version: 1 as const, kind: "initialize" as const, identity, inputsDigest: "inputs", markerHash: "@empty", markerIdentity: "markers", ledgerIdentity: "ledger", storageHash: "current", digest: "complete-review", helpers: [], migrations: [], initialization: { operations: [{ id: "create", label: "Create entries", operationClass: "additive" }], operationsDigest: "all-native-ops", sql: ["CREATE TABLE entries (id uuid)"], statements: [{ operationId: "create", phase: "precheck", sql: "SELECT $1 AS result", params: [true] }, { operationId: "create", phase: "execute", sql: "CREATE TABLE entries (id uuid)" }], controlSql: [{ sql: "CREATE SCHEMA IF NOT EXISTS prisma_contract" }] } } }));
-  mock.method(cloud.databaseCloudApi, "apply", async (_id: string, confirmation: string) => { assert.equal(confirmation, "Initialize production"); writes++; return { status: "applied" as const, database: "applied" as const, source: "unchanged" as const, artifacts: "unchanged" as const, targetId: "production", message: "Reviewed initialization applied.", applied: [] }; });
-  await mount(); await openStatus("prod");
-  ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Production database deployment" }), { target: { value: "production" } });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Check database task destination" }));
-  await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
-  ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Inspect production" } });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Start billed read-only task" }));
-  const dialog = await ui.screen.findByRole("dialog", { name: "Review empty production database initialization" });
-  assert.match(dialog.textContent!, /SELECT \$1 AS result/); assert.match(dialog.textContent!, /Parameters: \[true\]/); assert.match(dialog.textContent!, /CREATE SCHEMA IF NOT EXISTS prisma_contract/);
-  const apply = ui.screen.getByRole("button", { name: "Initialize reviewed production database" }) as HTMLButtonElement;
-  ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Apply production" } });
-  assert.equal(apply.disabled, true); assert.equal(writes, 0);
-  ui.fireEvent.change(ui.screen.getByRole("textbox", { name: "Confirm production database action" }), { target: { value: "Initialize production" } });
-  assert.equal(apply.disabled, false); ui.fireEvent.click(apply); await ui.screen.findByText("Reviewed initialization applied."); assert.equal(writes, 1);
-});
-
-test("production database preparation requires the active association and never supplies a fallback profile", async () => {
-  persisted = { ...persisted, targets: persisted.targets.map(target => target.id === "production" ? { ...target, handoffs: [{ deployment: "production", account: "123456789012", region: "us-east-1", command: "", detail: "Private IAM/TLS" }] } : target) };
-  let preparations = 0;
-  mock.method(cloud.databaseCloudApi, "prepare", async () => { preparations++; throw new Error("An unselected connection must not be used."); });
-  await mount({}); await openStatus("prod");
-  ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Production database deployment" }), { target: { value: "production" } });
-  assert.equal((ui.screen.getByRole("button", { name: "Check database task destination" }) as HTMLButtonElement).disabled, true);
-  assert.ok(ui.screen.getByRole("button", { name: "Choose connection" }));
-  assert.equal(preparations, 0);
-});
-
-test("changing the active connection clears a production approval without starting another inspection", async () => {
-  persisted = { ...persisted, targets: persisted.targets.map(target => target.id === "production" ? { ...target, handoffs: [{ deployment: "production", account: "123456789012", region: "us-east-1", command: "", detail: "Private IAM/TLS" }] } : target) };
-  const identity = { deployment: "production", account: "123456789012", region: "us-east-1", taskDefinitionArn: "arn:aws:ecs:us-east-1:123456789012:task-definition/database:7" };
-  const destination = { ...cloudPlacement, id: "prepared", expiresAt: "2026-10-22T13:00:00Z", profile: "production-connection", protocol: 1 as const, identity, effects: ["A billed read-only inspection requires separate approval."] };
-  let preparations = 0, inspections = 0;
-  mock.method(cloud.databaseCloudApi, "prepare", async () => { preparations++; return destination; });
-  mock.method(cloud.databaseCloudApi, "review", async () => { inspections++; throw new Error("The stale approval must not be submitted."); });
-  await mount(); await openStatus("prod");
-  ui.fireEvent.change(ui.screen.getByRole("combobox", { name: "Production database deployment" }), { target: { value: "production" } });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Check database task destination" }));
-  await ui.screen.findByRole("dialog", { name: "Authorize billed read-only database inspection" });
-  ui.act(() => activeStudio.setAwsProfile("prod", "another-connection"));
-  await ui.waitFor(() => assert.equal(ui.screen.queryByRole("dialog", { name: "Authorize billed read-only database inspection" }), null));
-  assert.equal(activeStudio.mode, "prod");
-  assert.equal(activeStudio.awsProfile, "another-connection");
-  assert.deepEqual([preparations, inspections], [1, 0]);
 });

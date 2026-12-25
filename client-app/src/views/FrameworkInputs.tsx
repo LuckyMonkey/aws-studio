@@ -204,7 +204,7 @@ export function FrameworkInputView({
               <p id={help} className={cx(inspectorNoteClasses, "mt-2")}>
                 {group.modes.length === 1 ? `Read by ${group.reader} in ${group.modes[0] === "dev" ? "development" : "production"} only. ` : ""}
                 {editable.availability ? "Availability controls whether the reader uses this input. " : "The reader sets availability. "}
-                {editable.fallback || resource.inputChoices?.privateFallback ? "The default applies when the file leaves the value blank." : "Set its value in the environment file."}
+                {editable.fallback ? "The default applies when the file leaves the value blank." : "Set its value in the environment file."}
                 {signIn ? " The provider needs all of its inputs to be available and set." : ""}
               </p>
             </FormGroup>
@@ -256,10 +256,6 @@ export function FrameworkInputView({
         ) : null}
         {resource.note ? (
           <p className="mt-3 mb-0 text-caption">{resource.note}</p>
-        ) : null}
-        {mode === "dev" && !resource.absent && resource.inputChoices?.privateFallback ? (
-          <LocalValue resource={resource} details={details} error={error} busy={!!draftState.busy}
-            onRetry={() => setReload(value => value + 1)} privateDefault />
         ) : null}
         {entry?.error ? <p className="mb-0 mt-2 text-refuse wrap-anywhere" role="alert">{entry.error}</p> : null}
       </section>

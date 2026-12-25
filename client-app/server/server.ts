@@ -44,11 +44,8 @@ import { sendJson } from "./http";
 import { STUDIO_PROTOCOL_VERSION, STUDIO_REQUEST_BYTES, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
 import { DatabaseWorkbenchService, databaseConfigurationRevision } from "./database-workbench";
-import { DatabaseHistoryService } from "./database-history";
+import { readDatabaseHistory } from "./database-history";
 import { databaseMigrationCoverage, type DatabaseMigrationCoverage } from "../shared/database-history";
-import { DatabaseApplicationService } from "./database-application";
-import { DatabaseCloudService } from "./database-cloud";
-import { databaseSqlRouter } from "./database-sql";
 import { IdentityService } from "./identity/service";
 import { identityRouter } from "./identity/routes";
 import { CognitoOperations } from "./identity/operations";
@@ -477,7 +474,6 @@ async function configureServer(
   });
   api.use("/aws-connections", awsConnectionsRouter(connections));
   api.use("/identity-policy", identityPolicyRouter(new IdentityPolicyService(repositoryRoot, () => builder.current)));
-  api.use("/database/sql", databaseSqlRouter(repositoryRoot));
   const identities = new DeploymentIdentityService(repositoryRoot);
   api.use("/frontend-release", frontendReleaseRouter(new FrontendReleaseService(repositoryRoot), identities, () => { void refresh([]); }));
   // A rename review looks in AWS, read-only, through Deploy's own discovery.
@@ -502,9 +498,6 @@ async function configureServer(
     return sourceJournal.keepCurrent(String(request.body?.id ?? ""), String(request.body?.fingerprint ?? ""), String(request.body?.approval ?? ""));
   }));
   const database = new DatabaseWorkbenchService(repositoryRoot, () => refresh([]));
-  const databaseHistory = new DatabaseHistoryService(repositoryRoot);
-  const databaseApplication = new DatabaseApplicationService(repositoryRoot, database, () => databaseHistory.load());
-  const databaseCloud = new DatabaseCloudService(repositoryRoot);
   const requestSignal = (request: Request, response: Response) => {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -517,23 +510,15 @@ async function configureServer(
     return controller.signal;
   };
   api.get("/database/workbench/source", (request, response) => send(response, () => database.loadSource(requestSignal(request, response))));
-  api.get("/database/workbench", (request, response) => send(response, () => database.load(requestSignal(request, response))));
   api.post("/database/workbench/validate", (request, response) => send(response, () => database.validate(request.body?.source, requestSignal(request, response))));
   api.post("/database/workbench/format", (request, response) => send(response, () => database.format(request.body?.source)));
   api.post("/database/workbench/review", (request, response) => send(response, () => database.review(request.body?.source, String(request.body?.expectedRevision ?? ""))));
   api.post("/database/workbench/save", (request, response) => send(response, () => database.save(String(request.body?.reviewId ?? ""))));
-  api.post("/database/workbench/inspect", (request, response) => send(response, async () => {
-    const history = await databaseHistory.load();
-    const result = await database.inspect(String(request.body?.targetId ?? ""), String(request.body?.expectedRevision ?? ""), history.revision, history);
-    const after = await databaseHistory.load();
-    return after.revision === history.revision ? result : { ...result, status: "stale", message: "Migration history changed during inspection. Inspect again before using this evidence." };
-  }));
-  api.get("/database/history", (request, response) => send(response, () => databaseHistory.load(requestSignal(request, response))));
-  api.get("/database/history/coverage", (request, response) => send(response, async (): Promise<DatabaseMigrationCoverage> => {
+  api.get("/graphql/migration-coverage", (request, response) => send(response, async (): Promise<DatabaseMigrationCoverage> => {
     const signal = requestSignal(request, response);
     try {
       const saved = await database.loadSource(signal);
-      const history = await databaseHistory.load(signal);
+      const history = await readDatabaseHistory(repositoryRoot);
       signal.throwIfAborted();
       if (saved.configRevision !== databaseConfigurationRevision(repositoryRoot)) return { status: "unavailable", message: "Prisma configuration changed while checking migration history. Refresh and check again." };
       return databaseMigrationCoverage(history, saved);
@@ -542,20 +527,6 @@ async function configureServer(
       return { status: "unavailable", message: "Studio could not inspect saved migration history. Check the saved schema and history diagnostics." };
     }
   }));
-  api.post("/database/history/compare", (request, response) => send(response, () => databaseHistory.compare(request.body, requestSignal(request, response))));
-  api.post("/database/history/plan", (request, response) => send(response, () => databaseHistory.plan(request.body, requestSignal(request, response))));
-  api.post("/database/history/install", (request, response) => send(response, async () => {
-    const result = await databaseHistory.install(request.body);
-    if (result.status === "installed") broadcast("database-history", {});
-    return result;
-  }));
-  api.post("/database/history/discard", (request, response) => send(response, () => databaseHistory.discard(String(request.body?.reviewId ?? ""))));
-  api.get("/database/application/operations", (_request, response) => send(response, () => databaseApplication.listOperations()));
-  api.post("/database/application/review", (request, response) => send(response, () => databaseApplication.review(String(request.body?.targetId ?? ""), String(request.body?.sourceHash ?? ""), request.body?.initialize === true)));
-  api.post("/database/application/apply", (request, response) => send(response, () => databaseApplication.apply(String(request.body?.reviewId ?? ""), String(request.body?.confirmation ?? ""))));
-  api.post("/database/cloud/prepare", (request, response) => send(response, () => databaseCloud.prepare(String(request.body?.deployment ?? ""), String(request.body?.profile ?? ""))));
-  api.post("/database/cloud/review", (request, response) => send(response, () => databaseCloud.review(String(request.body?.deployment ?? ""), String(request.body?.profile ?? ""), String(request.body?.confirmation ?? ""), String(request.body?.preparationId ?? ""))));
-  api.post("/database/cloud/apply", (request, response) => send(response, () => databaseCloud.apply(String(request.body?.reviewId ?? ""), String(request.body?.confirmation ?? ""))));
 
   api.get("/snapshot", (_request, response) => {
     const { state, publication } = builder.presentation;

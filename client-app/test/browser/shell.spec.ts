@@ -4,7 +4,7 @@ import type { JobView } from "../../shared/operations";
 
 const destinations = [
   { name: "Map", path: "/", ready: "Search isometric map" },
-  { name: "Database", path: "/database/schema", ready: "Database workspace" },
+  { name: "Database", path: "/database", ready: "Prisma schema source" },
   { name: "Deploy", path: "/deploy", ready: "AWS profile" },
   { name: "Cognito", path: "/cognito/user-pools", ready: "Cognito sections" },
   { name: "Domains", path: "/domains", ready: "DNS / Domains" },
@@ -37,8 +37,7 @@ test("legacy redirects preserve the shared inspector selection", async ({ page }
   const selection = "select=lambda%3Afixture-0";
   const redirects = [
     [`/isometric?${selection}`, "/"],
-    [`/database?${selection}`, "/database/schema"],
-    [`/database?${selection}#status`, "/database/status"],
+    [`/database?${selection}`, "/database"],
     [`/graphql?${selection}`, "/graphql/schema"],
     [`/cognito?${selection}`, "/cognito/user-pools"],
     [`/identity-pools?${selection}`, "/cognito/identity-pools"],
@@ -51,14 +50,9 @@ test("legacy redirects preserve the shared inspector selection", async ({ page }
 });
 
 test("document titles name each workspace and follow client-side history", async ({ page, studio }) => {
-  studio.reply("GET", "/api/database/sql", route => route.fulfill({ json: { directory: "packages/database/sql", commands: [], history: [], targets: [], issues: [] } }));
   const titles = [
     ["/", "Map"],
-    ["/database/schema", "Schema · Database"],
-    ["/database/history", "History & migrations · Database"],
-    ["/database/status", "Database status · Database"],
-    ["/database/sql", "Saved SQL · Database"],
-    ["/database/retention", "Data retention · Database"],
+    ["/database", "Database"],
     ["/deploy", "Deploy"],
     ["/graphql/schema", "Schema · GraphQL"],
     ["/graphql/explorer", "Explorer · GraphQL"],
