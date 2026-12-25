@@ -349,7 +349,6 @@ export function Activity(props: {
                 {job.status === "failed" && ["local-start", "local-restart"].includes(job.kind)
                   && job.steps?.some(step => [LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP].includes(step.label) && step.status === "failed") ? (
                   <p className="m-0 px-4 pb-2 text-caption">
-                    <Link to="/database/status" className={buttonClasses({ variant: "link", size: "compact" })}>Review local database</Link>
                     <span className="text-quiet"> Empty local storage is initialized during startup. Inspect this target's existing objects, signature or pending migrations before retrying.</span>
                   </p>
                 ) : null}

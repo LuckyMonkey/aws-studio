@@ -176,8 +176,8 @@ Cognito retention is independent of production and of the database policy. Omitt
 fields preserve the existing `RETAIN_STATEFUL_RESOURCES` fallback. Review source,
 then deploy protection separately. A released compatible User Pool and existing
 client can be selected through the explicit inspected reference workflow; this
-does not import or reconfigure them. Development PostgreSQL still uses its local
-volume, never an AWS database reference. See [stateful lifecycle](framework-studio/stateful-resources.md).
+does not import or reconfigure them. Development PostgreSQL uses temporary local
+storage, never an AWS database reference. See [stateful lifecycle](framework-studio/stateful-resources.md).
 
 The deploy command synchronizes only the selected graph's configured/required secrets,
 supplies ARN parameters, deploys, then exports development files. Existing managed secrets
@@ -573,10 +573,10 @@ set LOCAL_LAMBDA_WARM=false in cdk-app/.env.dev to start every call cold. See
 [Framework](FRAMEWORK.md#local-resource-delivery). Services use the framework launcher, so adding
 a resource environment reference or secret requires no Compose interpolation change. The
 `prisma-verify` prerequisite retains its service name but now runs `db:prepare-local`.
-On a fresh volume it checks complete metadata emptiness, absent markers and an empty
+On an empty database it checks complete metadata emptiness, absent markers and an empty
 migration ledger, then creates the saved schema with Prisma's additive initialization.
 Those checks repeat inside the locked writer transaction before DDL. An existing signed
-database is verified without writes. Repeated starts preserve existing records and never
+database is verified without writes. While PostgreSQL stays running, compute restarts preserve rows and never
 apply migration packages, delete users or change Cognito.
 
 Unknown populated databases, pending migrations and schema drift block consumers while
@@ -598,12 +598,12 @@ updating these references.
 
 The image owns Linux dependencies and generated database artifacts. It stages the app’s
 tracked framework projections before Prisma generation, then generates framework projections
-from the complete source. Only postgres_data is a persistent data volume. Do not mount host node_modules or the whole checkout over
+from the complete source. Postgres uses tmpfs at /var/lib/postgresql/data. Do not mount host node_modules or the whole checkout over
 image-owned dependencies. Only the invocation runner gets the Docker socket.
 
 ### Parallel checkouts
 
-Developers on different machines have independent Docker volumes. Multiple clones or
+Multiple clones or
 Git worktrees on the same Docker host also need distinct Compose project names and
 published host ports. A matching checkout directory name is not ownership evidence:
 Studio and development startup refuse containers owned by another checkout instead of stopping
@@ -613,9 +613,7 @@ The app name at the top of Studio (`framework:app` in `cdk-app/cdk.json`) contro
 Compose directly. `COMPOSE_PROJECT_NAME` is generated during export, not an authored
 input; stale shell or env-file assignments do not override a named app. Stop the
 current local runtime before renaming the app. Choose a stable, unique app name such
-as `aws-studio-alex-feature`, then export/start development. Keep that name when returning to the same local database.
-Changing the project name selects another namespaced `postgres_data` volume and leaves
-the old volume intact. It does not transfer its records.
+as `aws-studio-alex-feature`, then export/start development.
 
 For a second checkout, choose its unique app name in Studio or `cdk-app/cdk.json`.
 Studio reads that name even before the first export. Use a separate Studio port:
@@ -685,21 +683,26 @@ Unexpected later refresh failures also notify the browser and show an error whil
 retaining its mounted editor and pending draft.
 
 
-Set `LOCAL_TEST_USER_EMAIL` and `LOCAL_TEST_USER_PASSWORD` in ignored `cdk-app/.env.dev`.
-Setting these inputs and starting compute do not create or modify any account. After
-verifying the intended development pool/profile and authorizing its AWS/local database
-writes, run `docker compose --profile identity-setup run --rm seed-test-user`.
-This explicit action creates the user in the dev pool if it is missing, with the email marked verified
-and no invitation sent, sets its password to `LOCAL_TEST_USER_PASSWORD`, and writes
-its local users row. An existing row is kept, with any name edited in the app. The
-password must meet the pool's policy (12 characters). It runs only for the pool a
-development export wrote to root `.env` (`LOCAL_FRAMEWORK_DEPLOYMENT`, which a production
-export never writes); without both settings, or if Cognito rejects a call,
-the command reports the problem and changes nothing. Sign in as
-this user in the browser or headlessly. Use an address you control: the account is
-marked verified, so a password reset mails a code there.
-These are local CLI credentials, not workload environment variables or deployment
-secrets. Never set them for a production deployment or commit their values.
+### Seed a development test account
+
+Start local compute first. In **Input parameters and secrets → testUser**,
+review LOCAL_TEST_USER_EMAIL and LOCAL_TEST_USER_PASSWORD. The email defaults to
+testuser@example.com. Use an address you control. Studio initializes the single private
+password when creating cdk-app/.env.dev from a marked template. If creating the file
+by hand, supply a password meeting the pool policy (at least 12 characters).
+Both declarations are development-only. The development export supplies a Secrets
+Manager ARN to the local hook. Before that binding exists, the hook resolves
+the catalog secret directly from the private development inputs. Re-export
+after deploying changed dev secrets. Production never receives these inputs.
+
+Confirm the dev pool and profile. In the development map open **Test Custom Resources**
+(Stack Hooks) and choose **Create**. To avoid running other handlers, select just
+**seed-test-user** and use its Create button. This manually creates a verified Cognito
+user without sending an invitation and inserts a missing local row. Repeat after
+restarting PostgreSQL. Existing passwords, profile edits and unrelated rows are preserved.
+Resolve stale identity conflicts explicitly. No automatic cleanup or account creation
+runs on startup. The separate identity-setup maintenance profile can reset passwords.
+Never use production credentials.
 
 ```sh
 npm run dev:request -- POST /graphql '{"query":"{ currentUser { id email } }"}'
@@ -777,19 +780,13 @@ coverage, startup diagnostics, retention, privacy and Sightline's bounded excerp
 Use `docker compose stop` to stop or `docker compose down` to remove containers/networks.
 The runner removes the task/container-Lambda containers it owns. Local run history is
 in memory and is lost on runner restart; cached diagnostic evidence survives but does not
-recover execution. Keep the same Compose project name to reuse
-postgres_data. Do not use `down --volumes` during routine updates.
+recover execution. PostgreSQL 16 uses tmpfs. Stopping, restarting or replacing
+the database container discards its rows, including local tier changes. Save needed
+data first. A fresh start initializes the schema, then you can manually run Create.
+There is no automatic database capture or restore. Legacy volumes remain detached.
+Never remove them during routine updates.
 
-Local persistence and AWS retention are independent. Recreating application
-containers with that same volume preserves rows; changed project/volume identity,
-missing schema and connection failures require explicit diagnosis. AWS teardown
-records exact retained identities under `.framework/retained-resources` and refuses
-unsafe retained dependency deletion. Preserve that evidence with the checkout;
-retention alone does not establish a working recovered application.
-
-A deliberate database reset requires stopping the project, identifying its exact
-postgres_data volume, and removing that volume. This deletes local application data;
-it is separate from rebuilding dependencies. AWS teardown is documented in
+AWS teardown is documented in
 [Production](PROD-DEPLOYMENT.md#teardown), using the dev mode and account instead.
 
 If the command failed while waiting for the last stack, refresh Deploy with the
@@ -817,7 +814,7 @@ ownership cannot be proved. Inspect their labels and container references before
 manual removal. `--remove-orphans` removes containers of services removed from the file.
 Build cache is left to Docker's builder garbage collection (`docker builder prune` reclaims
 it by hand). Checkouts with the same directory name share one Compose project, and with it
-these images, container names and postgres_data.
+these images and container names.
 
 `LocalLambdaExecutor.close()` cancels its active calls, including cold-only Node
 handlers. `LambdaWorkerPool.close()` cancels warm and concurrent overflow handlers;

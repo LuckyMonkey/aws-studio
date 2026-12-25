@@ -10,7 +10,6 @@ source:
   - packages/aws-studio/src/config/database.ts
   - packages/aws-studio/database/studio-migrations.ts
   - client-app/server/database-history.ts
-  - client-app/server/database-cloud.ts
   - packages/aws-studio/cli/deployment-plan.ts
 related:
   - research.index
@@ -89,7 +88,7 @@ operations for them.
 ### Migrator workload
 
 - `db-migrate` is thin: about 110 lines of TypeScript that delegate to `aws-studio/runtime/database` and `aws-studio/database/studio-migrations`, plus a Dockerfile.
-- Its launch descriptor, `framework:task-launch:v1:db-migrate`, is already versioned ([database-cloud.ts](../../../client-app/server/database-cloud.ts)).
+- Its launch descriptor, `framework:task-launch:v1:db-migrate`, is already versioned (former Studio database cloud service).
 - Make it a framework-contributed task under a reserved ID. This needs `defineFrameworkConfig` to merge package contributions.
 
 ### Identity mesh

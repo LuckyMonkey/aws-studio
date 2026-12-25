@@ -7,7 +7,6 @@ import { sha256 } from "./files";
 import type { SnapshotBuilder, StudioState } from "./snapshot";
 import { inputText, selectedDeploymentInput } from "./deployment-inputs";
 import { inputChoicesError } from "../shared/resources";
-import { LOCAL_TEST_PASSWORD_DEFAULT } from "../shared/deployment-inputs";
 
 export function readResourceIntent(body: unknown): ResourceIntent {
   const intent = (body as { intent?: unknown } | undefined)?.intent as Record<string, unknown> | undefined;
@@ -70,11 +69,8 @@ export class ResourceService {
     const text = inputText(this.root, file);
     const values = text === undefined ? {} : parseEnv(text);
     const value = values[resource.fromEnv!];
-    const privateDefault = mode === "dev" && resource.inputChoices?.privateFallback
-      ? values[LOCAL_TEST_PASSWORD_DEFAULT] : undefined;
     // Configuration presence (even NAME=) is distinct from the framework's non-blank requirement.
-    return { file, inputFile: { exists: text !== undefined, hash: sha256(text ?? "") }, configured: value !== undefined, ...(value !== undefined ? { value } : {}),
-      ...(mode === "dev" && resource.inputChoices?.privateFallback ? { privateDefault: { configured: privateDefault !== undefined, value: privateDefault } } : {}) };
+    return { file, inputFile: { exists: text !== undefined, hash: sha256(text ?? "") }, configured: value !== undefined, ...(value !== undefined ? { value } : {}) };
   }
   plan(intent: ResourceIntent, revision: string, mode: Mode): Promise<ResourcePlan> {
     return this.exclusive(async () => {

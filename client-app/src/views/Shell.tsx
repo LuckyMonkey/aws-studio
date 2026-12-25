@@ -149,7 +149,7 @@ export function Shell(props: {
   const studio = useStudio();
   const { snapshot, response, live, toast, toasts, dismissToast, selected } = studio;
   const pathname = useLocation({ select: (location) => location.pathname });
-  const databasePage = pathname === "/database" || pathname.startsWith("/database/");
+  const databasePage = pathname === "/database";
   // Isometric hosts the inspector in its own side panel, below the map toolbar.
   const isometricPage = useLocation({ select: (location) => location.pathname === "/" });
   const { conditions, indicator } = useHealth(props.refresh?.failure);

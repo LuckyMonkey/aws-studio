@@ -283,5 +283,5 @@ external reference reconnects the original retained pool, surviving public clien
 and domain without changing configuration or CloudFormation ownership. It does
 not imply password recovery. See [Cognito lifecycle](cognito-lifecycle.md) for
 code-only source, inspection, dependency prerequisites, identity preservation and
-import/restore/reconciliation boundaries. Local `postgres_data` storage and
+import/restore/reconciliation boundaries. Temporary local PostgreSQL storage and
 production RDS remain separate database lifecycles.

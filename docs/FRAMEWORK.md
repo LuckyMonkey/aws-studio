@@ -344,6 +344,10 @@ account, and region under `deployment`. Throw to report a failed hook.
 
 In the Development map, **Stack Hooks** tests the selected event against every locally enabled
 Custom Resource Lambda while the local runtime is ready. The button reports per-function results.
+The Task Board example declares seed-test-user with deploy set to local-only.
+Use Create manually after local startup. Modify and Delete leave identities alone.
+The handler uses the exported development pool and local database binding.
+See [test account setup](DEV-DEPLOYMENT.md#seed-a-development-test-account).
 Production uses the per-function `productionHooks: { postCreate, postModify, preDelete }` settings,
 which each default to off. Edit these switches in the Production inspector and apply the source review.
 Keep the `customResources` section registered when removing the final hook so the next reviewed
@@ -940,7 +944,7 @@ The application owns its primary PostgreSQL declaration in
 subnet, database name and settings there. The root selects one database, and
 workloads opt in with `database: true`. The framework builds the production stack
 when the CDK composition invokes `createFrameworkDatabase` from
-`aws-studio/cdk/rds-stack`. Development uses the local PostgreSQL volume.
+`aws-studio/cdk/rds-stack`. Development runs local PostgreSQL on tmpfs. Stopping it clears its rows.
 
 ```ts
 // framework-config/databases/application.ts
@@ -1590,7 +1594,7 @@ the shared context flag, historical misspelling and false fallback keep their
 existing precedence. Explicit source retention overrides that fallback for one
 resource/environment. Source approval changes configuration only: deploy a saved
 review before the new policy protects anything in AWS. Development's database
-policy does not create RDS or change Compose volume lifecycle.
+policy does not create RDS or change local storage.
 
 RDS retention also protects its original VPC, subnets, route tables, gateways,
 endpoints, security groups, subnet/parameter groups and generated secret. NAT and

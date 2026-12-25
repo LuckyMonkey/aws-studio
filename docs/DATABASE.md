@@ -85,7 +85,7 @@ selected target. Reader calls in local Compose fail with a replica-required
 diagnostic. Explicit writer calls continue to work. Reader selection controls
 endpoint routing. The workload keeps its SQL login and grants.
 
-Local Compose uses a separate PostgreSQL 16 volume and development login.
+Local Compose uses a separate PostgreSQL 16 instance on tmpfs and development login.
 Rehearse a different major in a disposable app with a fresh volume and the
 Compose `postgres` service override. Plan the retained volume's own upgrade
 before switching its PostgreSQL major. Verify production SQL role grants in
@@ -200,7 +200,7 @@ write service; it is not startup behavior or a production release path.
 
 ### Development with teammates and branches
 
-Each developer's PostgreSQL volume has its own schema, marker, migration ledger and rows.
+Each running development database has its own schema, marker, migration ledger and rows.
 Pulling Git changes updates source and migration files; it does not update that database.
 If workspace manifests or the lockfile changed, run `npm ci` and restart Studio first
 so its host tooling uses the committed dependencies.
@@ -212,8 +212,8 @@ restart; it never silently applies a pending migration.
 
 | Local development state | What happens and how to continue |
 | --- | --- |
-| No PostgreSQL volume, or a new empty volume | Startup creates the current saved schema and verifies it. This creates an empty application database; it cannot restore rows from a removed volume. |
-| Database matches an older committed contract | Inspect Local PostgreSQL, review the unique forward migration path and SQL, authorize it, then restart runtime. The volume and existing rows remain; reviewed SQL can intentionally transform or delete data. |
+| Fresh temporary storage | Startup creates the current saved schema and verifies it. This creates an empty application database; it cannot restore rows from a removed volume. |
+| Database matches an older committed contract | Inspect Local PostgreSQL, review the unique forward migration path and SQL, authorize it, then restart runtime. While PostgreSQL runs, existing rows remain; reviewed SQL can intentionally transform or delete data. |
 | Another developer added an unrelated migration branch | Legal branches and cycles stay visible without blocking a unique route to the saved contract. Competing simple routes to that destination must be resolved before local GUI application. |
 | Database belongs to a newer checkout or a different branch | Startup refuses incompatible storage. Return to compatible source or use a separate Compose project/volume and host ports for the older branch. No automatic downgrade, reset or marker rewrite occurs. |
 | Missing migration package/snapshot, unknown marker, or signed physical drift | Inspect and restore the intended committed history or review a repair. A matching folder date or hand-edited marker cannot establish a safe baseline. |
@@ -229,14 +229,13 @@ For simultaneous checkouts on one host, choose a stable, unique app name at the 
 Studio and nonconflicting host ports in each checkout's `cdk-app/.env.dev`, then export its local
 settings. Stop the current project before changing its project name. Studio and development
 startup check Compose ownership instead of treating matching directory basenames as proof
-that another checkout's containers belong to this one. Changing a project name selects a
-different volume; it does not copy or delete the previous project's data. See
+that another checkout's containers belong to this one. Changing a project name does not transfer any rows. See
 [Development](DEV-DEPLOYMENT.md#parallel-checkouts) for setup.
 
 Orphan cleanup is a separate destructive action, never a startup dependency. After
 inspecting the intended pool and affected users/projects, separately authorize
 `docker compose --profile identity-cleanup run --rm prune-cognito-orphans`.
-postgres_data outlives the dev Cognito pool: after the dev stack is destroyed and
+Restored rows can outlive the dev Cognito pool: after the dev stack is destroyed and
 redeployed, a users row can hold a sub the new pool does not, which can never sign in
 and whose email makes signing up again fail with CognitoIdentityConflictError. The
 step lists the whole pool named by USER_POOL_ID with the selected AWS profile, then
@@ -245,13 +244,10 @@ owns, such as its projects. If the pool cannot be listed (no USER_POOL_ID, expir
 credentials, a deleted pool) it warns and deletes nothing. It refuses any database
 other than the Compose or loopback one.
 
-Separately authorize `docker compose --profile identity-setup run --rm seed-test-user`
-to make `LOCAL_TEST_USER_EMAIL` a working account: it creates the
-user in the dev pool if needed, sets its password from cdk-app/.env.dev, and writes its
-users row through `ensureCognitoUser`. An admin-created account never fires the
-post-confirmation trigger, so this step writes the row itself. It keeps an existing
-row, runs only for a pool a development export wrote, and has the same database guard. See
-[Development](DEV-DEPLOYMENT.md#verification-and-troubleshooting).
+In projects with the local seed-test-user Stack Hook, run **Create** manually after
+startup. It creates a missing development account and local row. Only the separate
+identity-setup maintenance profile can reset an existing password. See
+[Development](DEV-DEPLOYMENT.md#seed-a-development-test-account).
 
 Database contract/generated files are excluded from Watch. Rebuild the development
 image after contract changes. To author a migration with the container CLI, rebuild
@@ -285,9 +281,10 @@ There is no supported `prisma db push` workflow in this repository.
 
 ## Retaining and referencing PostgreSQL
 
-Local PostgreSQL and production RDS have independent data. Ordinary Compose stop,
-down, rebuild and container recreation reuse `postgres_data`; removing that volume
-deletes its records. Reusing a local volume does not prove RDS recovery. The opt-in
+Local PostgreSQL uses tmpfs. Stopping or replacing its container loses all rows.
+Rebuilding only application containers leaves a running database intact. Save needed
+data before stopping the stack. Older projects with persistent storage keep their
+own lifecycle. The opt-in legacy compatibility test
 `packages/aws-studio/test/cdk/database-local-persistence.test.ts` creates its own random labelled
 volume, verifies records through the real framework connection helper across both
 stop/start and complete container recreation, then removes only its fixtures:

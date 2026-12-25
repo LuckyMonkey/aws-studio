@@ -9,7 +9,6 @@ source:
   - packages/aws-studio/database/studio-migrations.ts
   - packages/aws-studio/cli/root-env-outputs.ts
   - packages/aws-studio/cli/database/project-adapter.ts
-  - client-app/server/database-cloud.ts
   - client-app/server/database-history.ts
 related:
   - research.index
@@ -41,7 +40,7 @@ change it after release.
 | --- | --- | --- | --- |
 | Infrastructure | RdsStack: instance, proxy, replicas, secrets, IAM login | Starter copy at `cdk-app/lib/app/rds-stack.ts` | No |
 | Connection runtime | IAM token login as `app_user`, pools, proxy selection | Package: [framework-database.ts](../../../packages/aws-studio/cdk/framework-database.ts), `aws-studio/runtime/database` | Yes, with the pin |
-| Migration engine and review | Prisma 8 toolchain, migration history, two-approval cloud review | Package and Studio: [studio-migrations.ts](../../../packages/aws-studio/database/studio-migrations.ts), [database-cloud.ts](../../../client-app/server/database-cloud.ts) | Yes |
+| Migration engine and review | Prisma 8 toolchain, migration history, two-approval cloud review | Package and Studio: [studio-migrations.ts](../../../packages/aws-studio/database/studio-migrations.ts), former Studio database cloud service | Yes |
 | Migrator workload | The `db-migrate` task. Studio requires its `framework:task-launch:v1:db-migrate` output in `EcsTasksStack` | Starter copy: `framework-config/workloads/tasks.ts` (developer-owned by default) and `compute/tasks/db-migrate` | No |
 | Identity mesh | The `User` model (`cognito_sub`, unique email) in `packages/database/prisma/contract.prisma`, `ensureCognitoUser`, the post-confirmation trigger, the OAuth callback, the seed and prune adapters | Starter copies under `packages/database/`, `compute/events/cognito-*` and `compute/http/oauth-callback`. The adapters are named in `package.json` under `awsStudio.database` and run by [project-adapter.ts](../../../packages/aws-studio/cli/database/project-adapter.ts) | No |
 | Data contract and propagation | `contract.prisma` with `@access` annotations, the access graph, generated client access, the GraphQL chain | Engines are in the package and Studio. The chain reads fixed project paths: `packages/database/prisma/contract.prisma`, `packages/database/src/generated/*`, `compute/http/graphql-api`, `graphql-chain.review.json` | Engines yes. The endpoint and review record no |
@@ -51,7 +50,7 @@ The engines update. Most of what the engines depend on are copies. Framework cod
 depends on copies of framework code that it can no longer change. Evidence:
 
 - The CLI reads the `RdsDatabaseEndpoint` output of the stack named `RdsStack` ([root-env-outputs.ts](../../../packages/aws-studio/cli/root-env-outputs.ts)).
-- Cloud migration requires the `db-migrate` launch descriptor ([database-cloud.ts](../../../client-app/server/database-cloud.ts)).
+- Cloud migration requires the `db-migrate` launch descriptor (former Studio database cloud service).
 - The Contract Chain and GraphQL chain hard-code the database package and GraphQL handler paths.
 
 ## Highest risk: framework schema inside application data
@@ -107,7 +106,7 @@ equivalent choice before release.
 6. **Define production automation before building it.** Production is not implemented yet. Define:
    - **Order.** Run the framework space, then the application space.
    - **Expand before deploy.** Expand migrations run before code deploys. Contract steps wait until no deployed code reads the old shape, because old Lambdas keep running during a deploy.
-   - **What is automated.** Additive steps can be automated. Destructive steps keep the two-approval review that `database-cloud.ts` already implements.
+   - **What is automated.** Additive steps can be automated. Destructive steps require separate review and approval.
    - **Version tracking.** Record the platform-schema revision in the ledger, so Studio can compare source with what is deployed.
 7. **Treat the engine choice as a one-way door.**
    - RdsStack builds `rds.DatabaseInstance` with construct ID `PostgresDatabase`.

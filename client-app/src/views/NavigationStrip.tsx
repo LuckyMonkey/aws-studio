@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cx } from "../ui/classes";
 
 export const workspaceDestinations = [
-  { name: "Database", to: "/database/schema", section: "/database" },
+  { name: "Database", to: "/database", section: "/database" },
   { name: "Deploy", to: "/deploy" },
   { name: "GraphQL", to: "/graphql/schema", section: "/graphql" },
   { name: "Cognito", to: "/cognito/user-pools", section: "/cognito" },

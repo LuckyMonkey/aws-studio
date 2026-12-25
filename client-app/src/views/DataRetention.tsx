@@ -1,6 +1,5 @@
 import {
   dialogPrimaryActionClasses,
-  inspectorActionLinkClasses,
   inspectorFieldClasses,
   inspectorHelpClasses,
   inspectorLabelClasses,
@@ -24,8 +23,6 @@ import {
 } from "./DocumentUI";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { Database as DatabaseIcon } from "lucide-react";
 import type { Mode } from "../../shared/model";
 import type {
   StatefulInventory,
@@ -42,10 +39,8 @@ import { AwsConnectionSummary } from "./AwsConnectionSummary";
 import { RetryNotice } from "./RetryNotice";
 import {
   WorkbenchDialog,
-  WorkbenchPageHeader,
   workbenchCardClasses,
   workbenchCardSummaryClasses,
-  workbenchDetailSummaryClasses,
   workbenchPageClasses,
 } from "./WorkbenchUI";
 
@@ -75,8 +70,6 @@ function retentionStyles(appearance: RetentionAppearance) {
   };
 }
 const retentionCodeClasses = "max-w-full overflow-auto whitespace-pre-wrap wrap-anywhere";
-const localOutcomeClasses =
-  "flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-rule py-2 first:border-t-0 first:pt-0 last:pb-0";
 
 const title = (kind: StatefulKind) => (kind === "database" ? "Database" : "Cognito User Pool");
 const resourceType = (kind: StatefulKind) =>
@@ -104,20 +97,18 @@ export function DataRetention({
   appearance = "workbench",
   headingLevel = 2,
   productionInspector = false,
-  requestedMode,
 }: {
   readonly kind?: StatefulKind;
   readonly selection?: StatefulSelection;
   readonly appearance?: RetentionAppearance;
   readonly headingLevel?: 2 | 3;
   readonly productionInspector?: boolean;
-  readonly requestedMode?: Mode;
 }) {
   const styles = retentionStyles(appearance);
   const Heading = headingLevel === 3 ? "h3" : "h2";
   const Subheading = headingLevel === 3 ? "h4" : "h3";
   const { snapshot, mode: selectedMode, draft, draftState, live, awsProfile } = useStudio();
-  const wantedMode = productionInspector ? "prod" : suppliedSelection?.mode ?? requestedMode ?? selectedMode;
+  const wantedMode = productionInspector ? "prod" : suppliedSelection?.mode ?? selectedMode;
   const [mode, setMode] = useState<Mode>(wantedMode);
   const [source, setSource] = useState<StatefulSource>();
   const [sourceReadError, setSourceReadError] = useState<string>();
@@ -133,9 +124,12 @@ export function DataRetention({
   const generation = useRef(0);
   const sourceRead = useRef(0);
   const sourceBusy = draft.dirty || !!draftState.busy || live.evaluating || draft.conflict;
-  const databasePage = kind === "database" && !suppliedSelection && appearance === "workbench";
-  const localDatabase = databasePage && mode === "dev";
-  const AwsContent = localDatabase ? "details" : "div";
+  const postgres = snapshot.models.dev.localServices?.find(service => service.service === "postgres");
+  const persistence = postgres?.temporary
+    ? "Local PostgreSQL uses temporary storage. Stopping, restarting or replacing the database container clears its rows."
+    : postgres?.volumes.length
+      ? "Local PostgreSQL keeps data in a Docker volume. Reuse the same volume to preserve rows across restarts."
+      : "Check the project’s Compose storage settings before stopping PostgreSQL.";
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(undefined);
@@ -338,9 +332,6 @@ export function DataRetention({
         </div>
         {policyError || source?.problems.length ? <p role="alert" className={noticeClasses()}>{policyError ?? "Resolve the retention policy in source."}</p> : null}
         {message ? <p role="status" className={inspectorNoteClasses}>{message}</p> : null}
-        <div className={inspectorRowActionsClasses}>
-          <Link to="/database/retention" hash="production" className={inspectorActionLinkClasses}>Database recovery</Link>
-        </div>
         {reviewDialog}
       </InspectorDisclosure>
     );
@@ -351,26 +342,12 @@ export function DataRetention({
       aria-label="Stateful retention and reuse"
       data-slot="data-retention"
     >
-      {databasePage ? (
-        <WorkbenchPageHeader
-          icon={DatabaseIcon}
-          title="Data retention"
-          description={
-            localDatabase
-              ? "Your development database keeps its data when local services stop or rebuild."
-              : "Choose what happens to your production RDS database when its deployment is deleted."
-          }
-        />
-      ) : (
-        <>
           <Heading className={styles.heading}>Retention and reuse</Heading>
           <p className={styles.paragraph}>
             Configure each resource in TypeScript, review the change, then deploy separately. Existing
             policies inherit <code className={retentionCodeClasses}>RETAIN_STATEFUL_RESOURCES</code>{" "}
             until explicitly changed.
           </p>
-        </>
-      )}
       {sourceReadError !== undefined ? (
         <RetryNotice
           message={<>Couldn’t read the retention policy. {sourceReadError}</>}
@@ -394,7 +371,7 @@ export function DataRetention({
           Finish or discard the current source draft before changing lifecycle configuration.
         </p>
       ) : null}
-      {databasePage ? null : <label className={styles.label}>
+      <label className={styles.label}>
         Environment{" "}
         <Select
           aria-label="Retention environment"
@@ -406,31 +383,12 @@ export function DataRetention({
           <option value="dev">Development</option>
           <option value="prod">Production</option>
         </Select>
-      </label>}
+      </label>
       {source?.problems.map((problem) => (
         <p key={problem} className={noticeClasses()} role="alert">
           {problem}
         </p>
       ))}
-      {localDatabase ? (
-        <section className={styles.card} aria-label="Local PostgreSQL persistence">
-          <Subheading className={styles.subheading}>Local data survives restarts</Subheading>
-          <p className={styles.paragraph}>
-            PostgreSQL stores your rows in the <code className={retentionCodeClasses}>postgres_data</code> Docker volume.
-            Keep using the same Compose project and volume to keep your database.
-          </p>
-          <dl className="m-0 text-label">
-            <div className={localOutcomeClasses}><dt>Stop or restart local services</dt><dd className="m-0 font-medium">Data kept</dd></div>
-            <div className={localOutcomeClasses}><dt>Rebuild images or recreate containers</dt><dd className="m-0 font-medium">Data kept</dd></div>
-            <div className={localOutcomeClasses}><dt>Remove the database volume</dt><dd className="m-0 font-medium text-refuse">Data permanently deleted</dd></div>
-          </dl>
-          <Link to="/database/status" className={cx("justify-self-start", buttonClasses({ variant: "quiet" }))}>Check local database</Link>
-          <p className={styles.support}>This page leaves the volume and its data unchanged. Database migrations are reviewed in History & migrations.</p>
-        </section>
-      ) : null}
-      <AwsContent className={localDatabase ? styles.section : styles.content}>
-      {localDatabase ? <InspectorSummary className={styles.sectionSummary}>Advanced AWS retention and recovery</InspectorSummary> : null}
-      {localDatabase ? <p className={styles.support}>These policies apply to AWS resources. Local PostgreSQL uses the Docker volume described above.</p> : null}
       <div
         className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-4"
         data-slot="stateful-policies"
@@ -444,27 +402,14 @@ export function DataRetention({
               className={styles.card}
               data-slot="stateful-policy"
             >
-              <Subheading className={styles.subheading}>{databasePage && mode === "prod" ? "When the deployment is deleted" : title(resource)}</Subheading>
+              <Subheading className={styles.subheading}>{title(resource)}</Subheading>
               <p className={styles.paragraph}>
                 <strong>Configured intent:</strong>{" "}
                 {source
-                  ? databasePage
-                    ? source.problems.length ? "Source needs attention"
-                      : value?.reference ? "Existing database · externally managed"
-                      : `${effective === "retain" ? "Keep the database" : "Remove the database"}${value?.retention ? " · configured policy" : " · inherited default"}`
-                    : `${effective === "retain" ? "Retain" : "Remove"}${value?.retention ? " · explicit TypeScript policy" : " · inherited legacy policy"}`
+                  ? `${effective === "retain" ? "Retain" : "Remove"}${value?.retention ? " · explicit TypeScript policy" : " · inherited legacy policy"}`
                   : sourceReadError !== undefined && !readingSource ? "Policy source unavailable" : "Loading source…"}
               </p>
-              {databasePage && mode === "prod" ? <p className={styles.paragraph}>
-                {source?.problems.length
-                  ? "Resolve the policy source errors before reviewing production protection."
-                  : value?.reference
-                  ? "Deleting this deployment leaves the existing database under its original management. Check that resource’s own protection separately."
-                  : effective === "retain"
-                  ? "The database and required supporting resources remain after deletion and continue to incur AWS charges."
-                  : "Deleting the deployment can delete its managed database. Review the exact deployed consequences before deleting anything."}
-              </p> : null}
-              <p className={databasePage ? styles.support : styles.paragraph}>
+              <p className={styles.paragraph}>
                 <strong>Management:</strong>{" "}
                 {value?.reference
                   ? "Externally referenced; the original resource stays outside this stack’s management."
@@ -490,8 +435,8 @@ export function DataRetention({
                   onChange={event => reviewRetention(resource, event.target.value)}
                   className="w-full min-w-0"
                 >
-                  <option value="inherit">{databasePage ? "Use inherited default" : "Inherit legacy input"}</option>
-                  <option value="retain">{databasePage ? "Keep database after deletion" : "Retain"}</option>
+                  <option value="inherit">{"Inherit legacy input"}</option>
+                  <option value="retain">{"Retain"}</option>
                   <option value="remove">{resource === "database" ? "Take a final snapshot" : "Remove"}</option>
                 </Select>
               </label>
@@ -503,27 +448,14 @@ export function DataRetention({
               ) : null}
               {resource === "database" && mode === "dev" ? (
                 <p className={styles.caption}>
-                  Development uses local PostgreSQL. This AWS policy does not control Docker
-                  volumes.
+                  Development uses local PostgreSQL. This AWS policy does not control local storage.
                 </p>
-              ) : null}
-              {databasePage && mode === "prod" ? <p className={styles.support}>Review and save the source change, then deploy it from Deploy. Saving here does not update AWS protection.</p> : null}
-              {databasePage && source ? (
-                <details className={styles.details}>
-                  <InspectorSummary className={workbenchDetailSummaryClasses}>Policy source and inherited default</InspectorSummary>
-                  <p className={styles.support}>
-                    <code className={retentionCodeClasses}>{source.file}</code>{" · legacy fallback from "}
-                    <code className={retentionCodeClasses}>{source.legacy.file}</code>{": "}
-                    {source.legacy.configured ? String(source.legacy.retain) : "absent; existing default false"}.
-                    Deployment context overrides and custom input files require review in Deploy.
-                  </p>
-                </details>
               ) : null}
             </section>
           );
         })}
       </div>
-      {source && !databasePage ? (
+      {source ? (
         <p className={styles.support}>
           <code className={retentionCodeClasses}>{source.file}</code>{" · legacy fallback from "}
           <code className={retentionCodeClasses}>{source.legacy.file}</code>{": "}
@@ -536,7 +468,6 @@ export function DataRetention({
       <StatefulRecovery
         appearance={appearance}
         headingLevel={headingLevel}
-        compact={databasePage}
         key={`${kind ?? "all"}:${mode}:${suppliedSelection?.deployment ?? ""}:${suppliedSelection?.profile ?? ""}:${suppliedSelection?.region ?? ""}`}
         mode={mode}
         kinds={kinds}
@@ -555,16 +486,12 @@ export function DataRetention({
           });
         }}
       />
-      </AwsContent>
-      {!databasePage ? <details className={styles.details}>
+      <details className={styles.details}>
         <InspectorSummary className={styles.summary}>Local PostgreSQL persistence</InspectorSummary>
         <p className={styles.paragraph}>
-          The <code className={retentionCodeClasses}>postgres_data</code> volume survives ordinary
-          Compose stop/restart and container recreation. Reconnect with the same Compose project and
-          volume. Removing that volume permanently deletes its data. No volume or schema is changed
-          here.
+          {persistence}
         </p>
-      </details> : null}
+      </details>
       <details className={styles.section}>
         <InspectorSummary className={styles.sectionSummary}>
           Retain, reference, import and restore
@@ -595,7 +522,6 @@ function StatefulRecovery({
   onReview,
   appearance,
   headingLevel,
-  compact = false,
 }: {
   mode: Mode;
   kinds: readonly StatefulKind[];
@@ -604,7 +530,6 @@ function StatefulRecovery({
   onReview(payload: Record<string, unknown>): Promise<void>;
   appearance: RetentionAppearance;
   headingLevel: 2 | 3;
-  compact?: boolean;
 }) {
   const styles = retentionStyles(appearance);
   const Heading = headingLevel === 3 ? "h4" : "h3";
@@ -638,8 +563,6 @@ function StatefulRecovery({
   const target = overview.data?.targets.find(
     (target) => target.name === deployment && target.mode === mode,
   );
-  const InspectionControls = compact ? "details" : "div";
-  const RecoveryControls = compact ? "details" : "div";
   const protectionSummary = !deployed
     ? "Unverified for this destination."
     : `${deployed.remains.filter((resource) => kinds.some((kind) => resource.type === resourceType(kind))).length} stateful resource policies leave a resource or snapshot; inspect the exact consequences below.`;
@@ -707,16 +630,10 @@ function StatefulRecovery({
       aria-label="Retained resource references"
       data-slot="stateful-recovery"
     >
-      <Heading className={styles.subheading}>{compact ? "Deployed protection" : "Inspect protection and retained resources"}</Heading>
-      <p className={styles.paragraph}>
-        {compact
-          ? "Check the deployed policies before relying on deletion protection. Configured source takes effect after deployment."
-          : "Read deployed templates and saved teardown evidence, then review an explicit reference. A saved observation alone does not prove that a resource is still available."}
+      <Heading className={styles.subheading}>Inspect protection and retained resources</Heading>
+      <p className={styles.paragraph}>Read deployed templates and saved teardown evidence, then review an explicit reference. A saved observation alone does not prove that a resource is still available.
       </p>
-      {compact ? <p className={styles.paragraph} role="status"><strong>{deployed ? "Last observed:" : "Not checked:"}</strong>{" "}{protectionSummary}</p> : null}
-      {compact && target ? <p className={styles.support}>{deployment} · {region || "Region required"} · AWS profile {profile || "not selected"}</p> : null}
-      <InspectionControls className={compact ? styles.details : "grid min-w-0 gap-3"}>
-      {compact ? <InspectorSummary className={styles.summary}>Inspect deployed protection</InspectorSummary> : null}
+      <div className="grid min-w-0 gap-3">
       <div
         className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-4"
         data-slot="stateful-context"
@@ -769,7 +686,7 @@ function StatefulRecovery({
       >
         {busy ? "Inspecting…" : "Inspect deployed protection and inventory"}
       </button>
-      </InspectionControls>
+      </div>
       {overview.error ? (
         <p role="alert" className={styles.paragraph}>
           Deployment destinations unavailable: {overview.error.message}
@@ -780,10 +697,10 @@ function StatefulRecovery({
           {error}
         </p>
       ) : null}
-      {!compact ? <p className={styles.paragraph}>
+      <p className={styles.paragraph}>
         <strong>Deployed retention:</strong>{" "}
         {protectionSummary}
-      </p> : null}
+      </p>
       {policyError ? (
         <p role="alert" className={styles.paragraph}>
           Deployed template inspection unavailable: {policyError}
@@ -829,8 +746,7 @@ function StatefulRecovery({
           </p>
         </details>
       ) : null}
-      <RecoveryControls className={compact ? styles.details : "grid min-w-0 gap-3"}>
-      {compact ? <InspectorSummary className={styles.summary}>Advanced retained-resource recovery</InspectorSummary> : null}
+      <div className="grid min-w-0 gap-3">
       {inventory ? (
         <>
           <p className={styles.paragraph}>
@@ -982,7 +898,7 @@ function StatefulRecovery({
           restoration and permanent resource deletion are separate operations.
         </p>
       </details>
-      </RecoveryControls>
+      </div>
     </section>
   );
 }

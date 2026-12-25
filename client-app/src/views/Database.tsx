@@ -9,22 +9,17 @@ import {
   WorkbenchDialog,
   SourceComparison,
 } from "./WorkbenchUI";
-import { documentTitleClasses, pageWidthClasses } from "./DocumentUI";
+import { documentTitleClasses } from "./DocumentUI";
 import { cx } from "../ui/classes";
 import { NotificationStack } from "../ui/NotificationStack";
 import { buttonClasses } from "../ui/Button";
 import { iconButtonClasses } from "../ui/IconButton";
-import { workspaceToolbarClasses } from "../ui/Surface";
 import {
   AlertTriangle,
   Check,
-  CircleHelp,
   Code2,
   Columns2,
-  Database as DatabaseIcon,
   ExternalLink,
-  FileCode2,
-  History,
   Maximize2,
   Minimize2,
   Shield,
@@ -32,17 +27,15 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useBlocker } from "@tanstack/react-router";
 import type { SourceLocation } from "../../shared/model";
 import { editorLink } from "../lookup";
 import { graphqlWorkspaceApi } from "../graphql-workspace-api";
 import { call } from "../http";
 import type {
   DatabaseContractImpact,
-  DatabaseObservation,
   DatabaseSourceReview,
   DatabaseValidation,
-  DatabaseWorkbench,
   DatabaseSaveResult,
 } from "../../shared/database-workbench";
 import { DatabaseSession } from "../database-session";
@@ -59,14 +52,9 @@ import { readEditorAccess, registerAccessModules } from "aws-studio/database/cli
 import { accessDiagnostics } from "./prisma-access-language";
 
 import { useStudio } from "../studio";
-import { DataRetention } from "./DataRetention";
-import { NavigationStrip, navigationItemClasses } from "./NavigationStrip";
 import { contractPrimaryClasses, contractStageNames } from "./graphql/GraphQLContractWorkflow";
 
 const DatabaseDiagram = lazy(() => import("./DatabaseDiagram").then(module => ({ default: module.DatabaseDiagram })));
-const DatabaseHistory = lazy(() => import("./DatabaseHistory").then(module => ({ default: module.DatabaseHistory })));
-const DatabaseEvidence = lazy(() => import("./DatabaseEvidence").then(module => ({ default: module.DatabaseEvidence })));
-const DatabaseSql = lazy(() => import("./DatabaseSql").then(module => ({ default: module.DatabaseSql })));
 
 const basePath = "/database/workbench";
 export const databaseApi = {
@@ -76,12 +64,6 @@ export const databaseApi = {
     call<DatabaseSourceReview>(`${basePath}/review`, { source, expectedRevision }),
   save: (reviewId: string) => call<DatabaseSaveResult>(`${basePath}/save`, { reviewId }),
   format: (source: string) => call<{ source: string }>(`${basePath}/format`, { source }),
-  inspect: (targetId: string, expectedRevision: string, historyRevision: string) =>
-    call<DatabaseObservation>(`${basePath}/inspect`, {
-      targetId,
-      expectedRevision,
-      historyRevision,
-    }),
 };
 
 function AccessPolicyChanges({ changes }: { readonly changes: DatabaseContractImpact["accessChanges"] }) {
@@ -113,31 +95,20 @@ function WorkbenchAccessInspector({ repositoryRoot, ...props }: PrismaAccessInsp
 }
 
 export function Database() {
-  const { snapshot, selected, toast, toasts, dismissToast, live, mode: sourceMode } = useStudio();
-  const applicationDatabase = snapshot.models[sourceMode].managedDatabase;
+  const { snapshot, selected, toast, toasts, dismissToast, live } = useStudio();
   const queryClient = useQueryClient();
   const impactKey = ["database-contract-impact", snapshot.repositoryRoot] as const;
   const impact = useQuery<NonNullable<DatabaseSaveResult["contractImpact"]>>({ queryKey: impactKey, queryFn: skipToken });
-  const pathname = useLocation({ select: location => location.pathname });
-  const hash = useLocation({ select: location => location.hash });
-  const tab = pathname === "/database/history" ? "history"
-    : pathname === "/database/status" || hash === "status" ? "database"
-    : pathname === "/database/sql" ? "sql"
-    : pathname === "/database/retention" ? "retention" : "schema";
   const saved = useDatabaseWorkbench(snapshot.repositoryRoot, {
-    statusActive: tab === "database", snapshotRevision: snapshot.revision,
+    snapshotRevision: snapshot.revision,
     snapshotSourceHash: snapshot.schema.hash, reconnectRevision: live.reconnectRevision,
   });
-  const [lastEvidence, setLastEvidence] = useState<DatabaseWorkbench | undefined>(saved.evidence);
-  const statusEvidence = saved.evidence ?? lastEvidence;
-  const statusReady = tab === "database" && !!saved.evidence;
-  useLayoutEffect(() => { if (saved.evidence) setLastEvidence(saved.evidence); }, [saved.evidence]);
   // Drafts read contract.prisma with the repository's access policy module (Access Graph guards and permissions).
   const accessModules = saved.data?.accessModules;
   registerAccessModules(accessModules);
   const [session] = useState(() => {
     const session = new DatabaseSession(databaseApi);
-    if (saved.data) session.sync(saved.data, saved.evidence);
+    if (saved.data) session.sync(saved.data);
     return session;
   });
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
@@ -145,15 +116,10 @@ export function Database() {
   const load = saved.refetch;
   const refreshAfterChange = saved.refreshAfterChange;
   useLayoutEffect(() => {
-    if (saved.data) session.sync(saved.data, saved.evidence);
-  }, [saved.data, saved.evidence, session]);
-  const [visitedTabs, setVisitedTabs] = useState(() => new Set([tab]));
-  useEffect(() => setVisitedTabs(visited => visited.has(tab) ? visited : new Set([...visited, tab])), [tab]);
-  const schemaVisited = tab === "schema" || visitedTabs.has("schema");
-  const navigate = useNavigate();
-  useEffect(() => { if (hash === "status") void navigate({ to: "/database/status", search: true, hash: "", replace: true }); }, [hash, navigate]);
+    if (saved.data) session.sync(saved.data);
+  }, [saved.data, session]);
   const [mode, setMode] = useState<"split" | "source" | "diagram">("source");
-  const diagramVisible = tab === "schema" && mode !== "source";
+  const diagramVisible = mode !== "source";
   const [diagramVisited, setDiagramVisited] = useState(false);
   useEffect(() => { if (diagramVisible) setDiagramVisited(true); }, [diagramVisible]);
   const [interactiveAccess, setInteractiveAccess] = useState(() => {
@@ -169,7 +135,6 @@ export function Database() {
   const [ratio, setRatio] = useState(62);
   const [access, setAccess] = useState<{ anchor: FieldAccessAnchor; selection?: AccessSelection; line: number; restore: () => void }>();
   const [formatting, setFormatting] = useState(false);
-  const [help, setHelp] = useState(false);
   const [guard, setGuard] = useState<"discard" | "navigation">();
   const pendingNavigation = useRef<((block: boolean) => void) | undefined>(undefined);
   const editor = useRef<PrismaEditorHandle>(null);
@@ -189,9 +154,6 @@ export function Database() {
     return () => window.clearTimeout(timer);
   }, [state.version, state.baseline, state.busy]);
   useEffect(() => () => session.dispose(), [session]);
-  useEffect(() => {
-    if (tab !== "schema") setAccess(undefined);
-  }, [tab]);
   useEffect(() => {
     const element = workbench.current;
     const onFullscreenChange = () => {
@@ -244,7 +206,7 @@ export function Database() {
   useBlocker({
     enableBeforeUnload: false,
     shouldBlockFn: ({ current, next }) => {
-      const staysInDatabase = next.pathname === "/database" || next.pathname.startsWith("/database/");
+      const staysInDatabase = next.pathname === "/database";
       if (current.pathname === next.pathname || staysInDatabase || (!session.dirty && !state.busy)) return false;
       return new Promise<boolean>((resolve) => {
         pendingNavigation.current = resolve;
@@ -315,15 +277,15 @@ export function Database() {
       return next;
     };
   }, [accessModules]);
-  const accessDocument = useMemo(() => schemaVisited && state.baseline ? readAccess(state.source) : undefined,
-    [schemaVisited, state.baseline, state.source, readAccess]);
+  const accessDocument = useMemo(() => state.baseline ? readAccess(state.source) : undefined,
+    [state.baseline, state.source, readAccess]);
   // The role matrix marks what differs from the saved contract. Read it once per saved revision.
   const savedRevision = state.baseline?.revision;
   const savedSource = state.baseline?.source;
   const savedAccess = useMemo(() => {
-    if (!schemaVisited || savedRevision === undefined || savedSource === undefined) return undefined;
+    if (savedRevision === undefined || savedSource === undefined) return undefined;
     try { return readEditorAccess(savedSource, accessModules); } catch { return undefined; }
-  }, [schemaVisited, savedRevision, savedSource, accessModules]);
+  }, [savedRevision, savedSource, accessModules]);
   const parsedAccess = accessDocument?.parsed;
   // Access problems underline their exact column as you type; a validation reports them too.
   const liveAccessDiagnostics = useMemo(() => parsedAccess && accessDiagnostics(state.source, parsedAccess.problems), [state.source, parsedAccess]);
@@ -396,7 +358,7 @@ export function Database() {
   const valid = validationCurrent && state.validation?.valid;
   usePublishSightline("database", () => ({
     availability: loadingError ? "error" : state.baseline ? "available" : "loading",
-    tab, editorMode: mode, selection, dirty: session.dirty, conflicted: session.conflict,
+    tab: "schema", editorMode: mode, selection, dirty: session.dirty, conflicted: session.conflict,
     validation: { availability: state.validating ? "loading" : state.validation ? "available" : "not-loaded",
       current: validationCurrent, valid: state.validation?.valid,
       diagnostics: (state.validation?.diagnostics ?? []).map(d => ({ code: d.code, severity: d.severity, from: d.from, to: d.to })) },
@@ -568,7 +530,7 @@ export function Database() {
   const currentLine = declaration && selectedAccess?.member
     ? ("values" in declaration ? declaration.values : declaration.fields)[selectedAccess.member]
     : declaration?.line;
-  const popup = access && tab === "schema" && accessDocument ? (
+  const popup = access && accessDocument ? (
     <PrismaAccessPopup anchor={access.anchor} matrix={selectedAccess?.kind === "enum"} onClose={closeAccess}
       label={selectedAccess ? `Access for ${[selectedAccess.name, selectedAccess.member].filter(Boolean).join(".")}` : "Prisma access"}>
       <WorkbenchAccessInspector
@@ -607,153 +569,22 @@ export function Database() {
   return (
     <div
       data-ui="database-view database-workbench"
-      className="group/workbench flex min-h-full min-w-0 flex-col gap-4 pb-(--workspace-gutter) [&:fullscreen]:h-full [&:fullscreen]:min-h-0 [&:fullscreen]:overflow-auto [&:fullscreen]:bg-paper [&:fullscreen]:p-(--workspace-gutter)"
+      className="group/workbench flex min-h-full min-w-0 flex-col gap-4 py-(--workspace-gutter) [&:fullscreen]:h-full [&:fullscreen]:min-h-0 [&:fullscreen]:overflow-auto [&:fullscreen]:bg-paper [&:fullscreen]:p-(--workspace-gutter)"
       ref={workbench}
     >
       <h1 className="sr-only">Database</h1>
       <div
-        data-ui="workspace-toolbar workbench-navigation"
-        className={cx(
-          workspaceToolbarClasses,
-          "flex items-center justify-between gap-2 group-[:fullscreen]/workbench:hidden",
-        )}
-      >
-        <NavigationStrip className="min-w-0 flex-1" label="Database workspace" activeKey={tab}>
-          {[
-            { id: "schema" as const, to: "/database/schema" as const, label: "Schema", icon: FileCode2 },
-            { id: "history" as const, to: "/database/history" as const, label: "History & migrations", icon: History },
-            { id: "database" as const, to: "/database/status" as const, label: "Database status", icon: DatabaseIcon },
-            { id: "sql" as const, to: "/database/sql" as const, label: "Saved SQL", icon: Code2 },
-            { id: "retention" as const, to: "/database/retention" as const, label: "Data retention", icon: DatabaseIcon },
-          ].map((item) => (
-            <Link
-              className={navigationItemClasses}
-              key={item.id}
-              to={item.to}
-              search={true}
-              activeOptions={{ exact: true, includeSearch: false }}
-              aria-current={tab === item.id ? "page" : undefined}
-            >
-              <item.icon size={iconSize.label} aria-hidden />
-              {item.label}
-            </Link>
-          ))}
-          {applicationDatabase ? (
-            <Link className={navigationItemClasses} to="/" search={{ select: `database:${applicationDatabase.id}` }}>
-              <DatabaseIcon size={iconSize.label} aria-hidden />
-              Configure PostgreSQL
-            </Link>
-          ) : null}
-        </NavigationStrip>
-        <button
-          data-ui="workbench-help-toggle"
-          className={cx(
-            iconButtonClasses(),
-            "shrink-0 border-transparent bg-transparent text-graphite",
-          )}
-          title="How this works"
-          aria-label="How this works"
-          aria-haspopup="dialog"
-          aria-expanded={help}
-          aria-controls={help ? "database-workbench-help" : undefined}
-          onClick={() => setHelp(true)}
-        >
-          <CircleHelp size={16} aria-hidden />
-        </button>
-      </div>
-      {help ? (
-        <WorkbenchDialog
-          id="database-workbench-help"
-          size="help"
-          title="How this works"
-          onClose={() => setHelp(false)}
-          footer={
-            <button
-              data-variant="primary"
-              className={cx(dialogPrimaryActionClasses, buttonClasses({ variant: "primary" }))}
-              onClick={() => setHelp(false)}
-            >
-              Got it
-            </button>
-          }
-        >
-          <p
-            data-ui="workbench-help-flow"
-            className="m-0 text-label leading-[1.65] font-medium text-graphite"
-          >
-            Source → review → migration → database
-          </p>
-          <ol className="m-0 grid gap-3 pl-5 text-body leading-[1.65]">
-            <li className="pl-1">
-              <strong>Edit and review.</strong> Edit the Prisma draft, validate it, then review the
-              exact source change before saving.
-            </li>
-            <li className="pl-1">
-              <strong>Plan a migration.</strong> Use History & migrations to plan offline from an
-              explicit historical baseline.
-            </li>
-            <li className="pl-1">
-              <strong>Inspect a database.</strong> Choose a target in Database status to compare
-              migration markers with its physical schema.
-            </li>
-          </ol>
-          <section data-ui="workbench-help-access" className="grid gap-2 border-t border-rule pt-3">
-            <h3 className="m-0 text-label font-semibold">Access</h3>
-            <p className="m-0 text-label leading-[1.65]">
-              Select a model, enum, or field, then open <strong>Access</strong> or press <kbd>{FIELD_ACCESS_SHORTCUT}</kbd>.
-              Follow an inherited scope to its source or preview the policy with sample data.
-            </p>
-            <p className="m-0 text-label leading-[1.65]">
-              A valid directive appears as a pill. Select a pill or hover a declaration and open its access button
-              to configure a rule. Select the matrix button on a role enum to edit its permissions.
-            </p>
-            <p className="m-0 text-label leading-[1.65] text-graphite">
-              A change is a contract change: GraphQL types built with <code>tableObject</code> or{" "}
-              <code>tableInput</code> must comply, and every row they return is checked, before Contract
-              Chain passes. Other workloads are not limited.
-            </p>
-          </section>
-          <p className="m-0 text-label leading-[1.65]">
-            Saving only writes <code>contract.prisma</code>. Generation, migration packages,
-            database application and deployment are separate actions.
-          </p>
-          <p className="m-0 text-label leading-[1.65] text-graphite">
-            New fields may also need repository, GraphQL, authorization and frontend changes; Studio
-            does not expose them automatically.
-          </p>
-          {state.baseline?.capabilities.notes.length ? (
-            <details
-              data-ui="workbench-help-capabilities"
-              className="border-t border-rule pt-3 text-caption"
-            >
-              <summary className="cursor-pointer text-graphite [[open]>&]:mb-3">
-                Editor capabilities
-              </summary>
-              {state.baseline.capabilities.notes.map((note) => (
-                <p
-                  className={"[&+p]:pt-2 m-0 leading-[1.65] text-caption text-graphite"}
-                  key={note}
-                >
-                  {note}
-                </p>
-              ))}
-            </details>
-          ) : null}
-        </WorkbenchDialog>
-      ) : null}
-      <div
         data-ui="database-content"
         className={cx(
           "flex min-w-0 flex-1 flex-col gap-4 group-[:fullscreen]/workbench:min-h-0 group-[:fullscreen]/workbench:px-0",
-          tab === "schema" ? "px-(--workspace-gutter)" : pageWidthClasses,
+          "px-(--workspace-gutter)",
         )}
       >
-        {tab === "schema" && impact.data && impact.data.revision === state.baseline?.revision && impact.data.earliestStage ? <section aria-label="Saved contract impact" className={cx(workbenchNoticeClasses("neutral"), "grid gap-2")}>
+        {impact.data && impact.data.revision === state.baseline?.revision && impact.data.earliestStage ? <section aria-label="Saved contract impact" className={cx(workbenchNoticeClasses("neutral"), "grid gap-2")}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="grid min-w-0 gap-1"><strong className="text-label font-semibold">Saved schema · contract update needed</strong><span className="text-caption text-graphite">Next: {contractStageNames[impact.data.earliestStage]}</span></div>
             <div className="flex flex-wrap gap-2">
-              {impact.data.storageChanged ? <Link to="/database/history" className={buttonClasses({ variant: "primary", className: contractPrimaryClasses })}>Plan migration</Link> : null}
-              <Link to="/graphql/schema" search={previous => ({ ...previous, document: undefined, contractUpdate: impact.data?.revision })} className={buttonClasses({ variant: impact.data.storageChanged ? "neutral" : "primary", className: contractPrimaryClasses })}>Continue contract update</Link>
+              <Link to="/graphql/schema" search={previous => ({ ...previous, document: undefined, contractUpdate: impact.data?.revision })} className={buttonClasses({ variant: "primary", className: contractPrimaryClasses })}>Continue contract update</Link>
             </div>
           </div>
           <p className="m-0 text-caption text-graphite">{impact.data.models.length ? `${impact.data.models.join(", ")} changed. ` : "Database semantics changed. "}Repository/API, generated documents and client confidence need reconciliation. Public exposure remains an explicit decision.</p>
@@ -762,7 +593,7 @@ export function Database() {
           {impact.data.accessChanges?.length ? <details className="text-caption"><summary className="cursor-pointer font-medium">Inspect access policy changes · {impact.data.accessChanges.length}</summary><AccessPolicyChanges changes={impact.data.accessChanges} /></details> : null}
           {session.dirty ? <p className="m-0 text-caption text-graphite">This impact is from saved source. Your current editor draft is excluded.</p> : null}
         </section> : null}
-        {loadingError && tab !== "sql" && tab !== "retention" ? (
+        {loadingError ? (
           <div data-ui="workbench-notice" className={workbenchNoticeClasses("warning")} role="alert">
             {loadingError} Your draft is preserved.{" "}
             <button
@@ -827,17 +658,13 @@ export function Database() {
           </section>
         ) : null}
         {!state.baseline ? (
-          tab !== "sql" && tab !== "retention" ? (
             <div data-ui="workbench-loading" className={workbenchEmptyClasses} role="status">
               {loadingError
                 ? "Source is unavailable. Resolve the error and retry."
                 : "Loading the authored Prisma contract…"}
             </div>
-          ) : null
         ) : (
-          <>
-            {schemaVisited ? <section
-              hidden={tab !== "schema"}
+            <section
               data-ui="workbench-schema"
               className="min-w-0 [&:not([hidden])]:flex [&:not([hidden])]:flex-[1_0_auto] [&:not([hidden])]:flex-col group-[:fullscreen]/workbench:min-h-0 group-[:fullscreen]/workbench:[&:not([hidden])]:flex-1"
             >
@@ -897,7 +724,7 @@ export function Database() {
                   <PrismaEditor
                     ref={editor}
                     value={state.source}
-                    visible={tab === "schema" && mode !== "diagram"}
+                    visible={mode !== "diagram"}
                     onChange={(source) => session.setSource(source)}
                     onCursor={cursorChanged}
                     diagnostics={validationCurrent ? state.validation?.diagnostics : liveAccessDiagnostics}
@@ -1032,51 +859,8 @@ export function Database() {
                 </section>
               ) : null}
 
-            </section> : null}
-            {tab === "history" || visitedTabs.has("history") ? <section hidden={tab !== "history"}>
-              <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening migration history…</p>}>
-                <DatabaseHistory
-                  mode={sourceMode}
-                  observation={state.observation}
-                  snapshotRevision={snapshot.revision}
-                  active={tab === "history"}
-                  saved={state.baseline}
-                  draft={state.source}
-                  draftValidation={valid ? state.validation : undefined}
-                  dirty={session.dirty}
-                  onInstalled={() => {
-                    session.invalidateObservation();
-                    void refreshAfterChange();
-                  }}
-                />
-              </Suspense>
-            </section> : null}
-            {statusEvidence ? <section hidden={!statusReady}>
-              <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening database status…</p>}>
-                <DatabaseEvidence
-                  active={statusReady}
-                  workbench={statusEvidence}
-                  session={session}
-                  observation={state.observation}
-                  dirty={session.dirty}
-                  onRefresh={() => void load()}
-                />
-              </Suspense>
-            </section> : null}
-            {tab === "database" && (saved.evidenceError || !statusReady) ? (
-              saved.evidenceError ? <div role="alert" className={workbenchNoticeClasses("warning")}>
-                {saved.evidenceError.message}{" "}
-                <button className={buttonClasses({ variant: "link" })} onClick={() => void load()}>Retry loading database status</button>
-              </div> : <p role="status" className={workbenchEmptyClasses}>Loading database status…</p>
-            ) : null}
-          </>
+            </section>
         )}
-        {tab === "sql" || visitedTabs.has("sql") ? <section hidden={tab !== "sql"}>
-          <Suspense fallback={<p role="status" className={workbenchEmptyClasses}>Opening saved SQL…</p>}>
-            <DatabaseSql active={tab === "sql"} mode={sourceMode} />
-          </Suspense>
-        </section> : null}
-        {tab === "retention" ? <DataRetention kind="database" requestedMode={hash === "production" ? "prod" : undefined} /> : null}
       </div>
       {state.review ? (
         <WorkbenchDialog

@@ -396,7 +396,6 @@ export interface ModelResource {
     readonly fallback?: true;
     readonly sensitive?: true;
     readonly policy?: true;
-    readonly privateFallback?: true;
     readonly legacyRequired?: readonly Mode[];
   };
   /** Assignment metadata for this catalog declaration; never dotenv values. */

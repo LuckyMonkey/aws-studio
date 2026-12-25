@@ -105,10 +105,6 @@ test("one application database keeps its connections and linked infrastructure i
   await page.goBack();
   await expect(panel.getByRole("heading", { name: "RdsStack", exact: true })).toBeVisible();
 
-  await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Database", exact: true }).click();
-  await page.getByRole("link", { name: "Configure PostgreSQL", exact: true }).click();
-  await expect(panel.getByRole("heading", { name: "Application database", exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/select=database%3Aapplication$/);
 });
 
 test("legacy managed database links reuse the canonical inspector on a narrow map", async ({ page, studio }) => {
@@ -139,7 +135,6 @@ test("database retention reviews the production policy from the development insp
   await production.getByText("Retention and recovery", { exact: true }).click();
   const retention = production.getByRole("combobox", { name: "Production database retention" });
   await expect(retention).toBeEnabled();
-  await expect(production.getByRole("link", { name: "Database recovery" })).toHaveAttribute("href", "/database/retention#production");
   await retention.selectOption("retain");
   await expect(page.getByRole("dialog", { name: "Review lifecycle source" })).toBeVisible();
   expect(studio.requests.find(request => request.path === "/api/stateful-resources/retention/plan")?.body).toMatchObject({
@@ -183,46 +178,6 @@ test("a mode without a database declaration can still inspect its local service"
   const panel = page.getByRole("complementary", { name: "Inspector" });
   await expect(panel.getByRole("heading", { name: "Local PostgreSQL", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/select=local%3Apostgres$/);
-});
-
-test("database recovery offers only retained writers as reference candidates", async ({ page, studio }) => {
-  withDatabase(studio);
-  studio.reply("GET", "/api/deploy/teardown", route => route.fulfill({ json: { ok: true, value: { remains: [] } } }));
-  studio.reply("POST", "/api/stateful-resources/inventory", route => route.fulfill({ json: {
-    account: "123456789012",
-    region: "us-east-1",
-    ledgers: [{
-      deployment: "browser-prod",
-      mode: "prod",
-      observations: [{
-        createdAt: "2026-11-28T12:00:00Z",
-        phase: "teardown-completed",
-        resources: [
-          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "snapshot-source", databaseResourceId: "db-OLDWRITER" },
-        ],
-      }, {
-        createdAt: "2026-11-29T12:00:00Z",
-        phase: "teardown-completed",
-        resources: [
-          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "retained-writer", databaseResourceId: "db-WRITER" },
-          { stack: "browser-prod-RdsStack", logicalId: "PostgresDatabaseAA123456", type: "AWS::RDS::DBInstance", policy: "Snapshot", physicalId: "snapshot-source" },
-          { stack: "browser-prod-RdsStack", logicalId: "ReadReplica156A09E4", type: "AWS::RDS::DBInstance", policy: "Retain", physicalId: "retained-replica" },
-        ],
-      }],
-    }],
-  } }));
-  await studio.goto("/database/retention#production");
-  const recovery = page.getByRole("region", { name: "Retained resource references" });
-  await recovery.getByText("Inspect deployed protection", { exact: true }).click();
-  await recovery.getByRole("combobox", { name: "Lifecycle destination" }).selectOption("browser-prod");
-  await recovery.getByRole("button", { name: "Inspect deployed protection and inventory" }).click();
-  await recovery.getByText("Advanced retained-resource recovery", { exact: true }).click();
-  await expect(recovery.getByRole("button", { name: "retained-writer", exact: true })).toBeVisible();
-  await expect(recovery.getByRole("button", { name: "snapshot-source", exact: true })).toHaveCount(0);
-  await expect(recovery.getByRole("button", { name: "retained-replica", exact: true })).toHaveCount(0);
-  await recovery.getByText("Snapshots and advanced database resources", { exact: true }).click();
-  await expect(recovery.getByText(/Final snapshot policy · snapshot-source/)).toBeVisible();
-  await expect(recovery.getByText(/Read replica · retained-replica/)).toBeVisible();
 });
 
 test("database input mappings stage symbolic production sources with literal fallbacks", async ({ page, studio }) => {

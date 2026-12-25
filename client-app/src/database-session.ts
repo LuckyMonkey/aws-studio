@@ -1,4 +1,4 @@
-import type { DatabaseObservation, DatabaseSaveResult, DatabaseSourceReview, DatabaseTarget, DatabaseValidation, DatabaseWorkbench, DatabaseWorkbenchSource } from "../shared/database-workbench";
+import type { DatabaseSaveResult, DatabaseSourceReview, DatabaseValidation, DatabaseWorkbenchSource } from "../shared/database-workbench";
 import type { DeclaredSchema } from "../shared/database";
 
 export interface DatabaseSessionApi {
@@ -19,17 +19,13 @@ export interface DatabaseSessionState {
   readonly busy?: "review" | "save";
   readonly review?: DatabaseSourceReview;
   readonly error?: string;
-  readonly observation?: DatabaseObservation;
 }
 
-/** An in-memory source session. Revisions, request generations and targets have separate identities. */
+/** An in-memory source session. Revisions, request generations have separate identities. */
 export class DatabaseSession {
   private state: DatabaseSessionState = { source: "", version: 0, validationVersion: -1, validating: false };
   private listeners = new Set<() => void>();
   private validationRequest = 0;
-  private observationRequest = 0;
-  private observationTarget?: { id: string; identity: string };
-  private targets?: readonly DatabaseTarget[];
   private controller?: AbortController;
   constructor(private readonly api: DatabaseSessionApi) {}
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -44,18 +40,12 @@ export class DatabaseSession {
   get dirty() { return !!this.state.baseline && this.state.source !== this.state.baseline.source; }
   get conflict() { return !!this.state.baseline && !!this.state.latest && this.state.baseline.revision !== this.state.latest.revision; }
   get currentValid() { return this.state.validationVersion === this.state.version && this.state.validation?.valid === true; }
-  sync(next: DatabaseWorkbenchSource | DatabaseWorkbench, evidence = "targets" in next ? next : undefined) {
+  sync(next: DatabaseWorkbenchSource) {
     if (this.state.busy === "save") return;
     const previous = this.state.latest;
-    if (evidence?.revision === next.revision && evidence.configRevision === next.configRevision) {
-      if (JSON.stringify(this.targets) !== JSON.stringify(evidence.targets)) this.invalidateObservation();
-      this.targets = evidence.targets;
-    } else if (previous?.revision !== next.revision || previous.configRevision !== next.configRevision) {
-      this.targets = undefined;
-    }
     if (this.state.baseline?.revision === next.revision) {
       if (this.state.baseline.configRevision !== next.configRevision) {
-        this.cancelValidation(); this.invalidateObservation();
+        this.cancelValidation();
         const version = this.state.version + 1;
         if (this.dirty) this.update({ baseline: next, latest: next, version, validationVersion: -1, review: undefined, error: "Prisma configuration changed. Your draft is preserved; validate it again before reviewing." });
         else this.update({ baseline: next, latest: next, source: next.source, version, validation: next.validation, validationVersion: version, diagram: next.validation.schema ?? this.state.diagram, review: undefined, error: undefined });
@@ -64,7 +54,7 @@ export class DatabaseSession {
       if (previous !== next) this.update({ latest: next });
       return;
     }
-    this.invalidateObservation();
+
     if (this.dirty && this.state.source !== next.source) { this.update({ latest: next, review: undefined }); return; }
     this.cancelValidation();
     const version = this.state.version + 1;
@@ -72,7 +62,7 @@ export class DatabaseSession {
   }
   setSource(source: string) {
     if (this.state.busy || source === this.state.source) return;
-    this.cancelValidation(); this.invalidateObservation();
+    this.cancelValidation();
     this.update({ source, version: this.state.version + 1, review: undefined, error: undefined });
   }
   cancelValidation() { this.validationRequest++; this.controller?.abort(); this.controller = undefined; if (this.state.validating) this.update({ validating: false }); }
@@ -112,8 +102,6 @@ export class DatabaseSession {
     try {
       const result = await this.api.save(review.reviewId);
       const baseline = { ...this.state.baseline, source: result.source, revision: result.revision, validation: review.validation };
-      this.invalidateObservation();
-      this.targets = undefined;
       this.update({ baseline, latest: baseline, source: result.source, review: undefined });
       return result;
     } catch (error) { this.update({ error: message(error), review: undefined }); }
@@ -124,7 +112,7 @@ export class DatabaseSession {
     if (this.state.busy) return;
     const latest = this.state.latest ?? this.state.baseline;
     if (!latest) return;
-    this.cancelValidation(); this.invalidateObservation();
+    this.cancelValidation();
     const version = this.state.version + 1;
     this.update({ baseline: latest, latest, source: latest.source, version, validation: latest.validation, validationVersion: version, diagram: latest.validation.schema ?? this.state.diagram, review: undefined, error: undefined });
   }
@@ -133,19 +121,6 @@ export class DatabaseSession {
     if (this.state.busy || !this.state.latest) return;
     this.update({ baseline: this.state.latest, review: undefined, error: undefined });
   }
-  invalidateObservation() { this.observationRequest++; this.observationTarget = undefined; if (this.state.observation) this.update({ observation: undefined }); }
-  beginObservation(targetId?: string) {
-    this.invalidateObservation();
-    const target = this.targets?.find(target => target.id === targetId);
-    if (target) this.observationTarget = { id: target.id, identity: target.identity };
-    return this.observationRequest;
-  }
-  acceptObservation(request: number, observation: DatabaseObservation) {
-    const target = this.targets?.find(target => target.id === observation.targetId);
-    if (request === this.observationRequest && observation.savedRevision === this.state.latest?.revision
-      && target?.identity === observation.targetIdentity
-      && (!this.observationTarget || this.observationTarget.id === observation.targetId && this.observationTarget.identity === observation.targetIdentity)) this.update({ observation });
-  }
-  dispose() { this.cancelValidation(); this.invalidateObservation(); }
+  dispose() { this.cancelValidation(); }
 }
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }

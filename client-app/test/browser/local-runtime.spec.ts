@@ -114,7 +114,7 @@ for (const { width, label } of [
   { width: 1440, label: LOCAL_DATABASE_PREPARATION_STEP },
   { width: 390, label: LOCAL_DATABASE_PREPARATION_STEP },
   { width: 1440, label: LOCAL_DATABASE_VERIFICATION_STEP },
-]) test(`failed ${label} opens Database status without applying changes at ${width}px`, async ({ page, studio }, testInfo) => {
+]) test(`failed ${label} explains local storage recovery without applying changes at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   installLocalRuntime(studio);
   const job: JobView = { id: "database-preflight-failure", kind: "local-start", params: {}, title: "Start development",
@@ -123,27 +123,14 @@ for (const { width, label } of [
     steps: [{ label, status: "failed" }] };
   studio.reply("GET", "/api/operations", route => route.fulfill({ json: { jobs: [job] } }));
   studio.reply("GET", `/api/operations/${job.id}/log`, route => route.fulfill({ json: { job, lines: [] } }));
-  studio.reply("GET", "/api/database/history", route => route.fulfill({ json: {
-    revision: "startup-history", sourceHash: "db-browser", observedAt: NOW, heads: [], refs: [], issues: [], migrations: [], snapshots: [],
-  } }));
-  studio.reply("GET", "/api/database/application/operations", route => route.fulfill({ json: [] }));
   await studio.goto();
   const activity = page.getByRole("region", { name: "Activity", exact: true });
   await activity.getByRole("button", { name: /^Activity:/ }).click();
   await activity.locator(`[data-job="${job.id}"]`).click();
   await expect(activity).toContainText("Empty local storage is initialized during startup.");
   await expect(activity).toContainText("existing objects, signature or pending migrations");
-  const review = activity.getByRole("link", { name: "Review local database", exact: true });
-  await review.focus();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/database\/status$/);
-  await expect(page.getByRole("link", { name: "Database status", exact: true })).toHaveAttribute("aria-current", "page");
   await assertAccessible(page);
   await page.screenshot({ path: testInfo.outputPath("database-startup-recovery.png"), fullPage: true });
-  await page.getByRole("link", { name: "Schema", exact: true }).click();
-  await expect(page).toHaveURL(/\/database\/schema$/);
-  await activity.getByRole("link", { name: "Review local database", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Database status", exact: true })).toHaveAttribute("aria-current", "page");
   expect(studio.requests.filter(request => request.method === "POST")).toEqual([]);
 });
 

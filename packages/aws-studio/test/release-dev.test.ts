@@ -23,7 +23,9 @@ test("the app includes the installed development base and its generated services
     assert.equal(app.services?.[name], undefined, `${name} is defined by the release`);
   }
   assert.ok(packaged["x-framework-service"]);
-  assert.ok(Object.hasOwn(packaged.volumes as object, "postgres_data"));
+  assert.deepEqual(packaged.services?.postgres?.tmpfs, ["/var/lib/postgresql/data"]);
+  assert.equal(packaged.services?.postgres?.volumes, undefined);
+  assert.equal(packaged.volumes, undefined);
   assert.ok(existsSync(path.join(release, "dev/Dockerfile")));
 });
 

@@ -58,7 +58,7 @@ async function mount(Component: ComponentType, initial = response) {
     return h(studio.StudioProvider, { response: current, selected: undefined, select: () => {}, children: h(Component) });
   }
   const root = router.createRootRoute({ component: Root });
-  const app = router.createRouter({ history: router.createMemoryHistory({ initialEntries: ["/"] }), routeTree: root.addChildren(["/", "/database/schema", "/deploy", "/graphql/schema", "/cognito/user-pools", "/domains", "/websockets"].map(route => router.createRoute({ getParentRoute: () => root, path: route, component: () => null }))) });
+  const app = router.createRouter({ history: router.createMemoryHistory({ initialEntries: ["/"] }), routeTree: root.addChildren(["/", "/database", "/deploy", "/graphql/schema", "/cognito/user-pools", "/domains", "/websockets"].map(route => router.createRoute({ getParentRoute: () => root, path: route, component: () => null }))) });
   const render = () => h(query.QueryClientProvider, { client }, h(router.RouterProvider, { router: app }));
   ui.render(render());
   await ui.waitFor(() => assert.ok(document.querySelector("button")));

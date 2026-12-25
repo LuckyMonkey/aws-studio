@@ -126,18 +126,6 @@ const databaseRoute = createRoute({
   staticData: { tabTitle: "Database" },
   component: lazyRouteComponent(() => import("./views/Database"), "Database"),
 });
-const databaseIndexRoute = createRoute({
-  getParentRoute: () => databaseRoute,
-  path: "/",
-  beforeLoad: ({ search, location }) => {
-    throw redirect({ to: location.hash === "status" ? "/database/status" : "/database/schema", search, replace: true });
-  },
-});
-const databaseSchemaRoute = createRoute({ getParentRoute: () => databaseRoute, path: "schema", staticData: { tabTitle: "Schema" }, component: () => null });
-const databaseHistoryRoute = createRoute({ getParentRoute: () => databaseRoute, path: "history", staticData: { tabTitle: "History & migrations" }, component: () => null });
-const databaseStatusRoute = createRoute({ getParentRoute: () => databaseRoute, path: "status", staticData: { tabTitle: "Database status" }, component: () => null });
-const databaseSqlRoute = createRoute({ getParentRoute: () => databaseRoute, path: "sql", staticData: { tabTitle: "Saved SQL" }, component: () => null });
-const databaseRetentionRoute = createRoute({ getParentRoute: () => databaseRoute, path: "retention", staticData: { tabTitle: "Data retention" }, component: () => null });
 const deployRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/deploy",
@@ -238,7 +226,7 @@ const webSocketsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   isometricRoute,
   legacyIsometricRoute,
-  databaseRoute.addChildren([databaseIndexRoute, databaseSchemaRoute, databaseHistoryRoute, databaseStatusRoute, databaseSqlRoute, databaseRetentionRoute]),
+  databaseRoute,
   deployRoute,
   graphqlRoute.addChildren([graphqlIndexRoute, graphqlSchemaRoute, graphqlExplorerRoute, graphqlClientRoute]),
   cognitoRoute.addChildren([cognitoIndexRoute, userPoolsRoute, identityPoolsRoute, providersRoute, permissionsRoute]),
@@ -252,7 +240,7 @@ function createStudioRouter() {
   return createRouter(routerOptions);
 }
 function isDirectDatabaseSchema(pathname: string) {
-  return pathname === "/database/schema" || pathname === "/database/schema/";
+  return pathname === "/database" || pathname === "/database/";
 }
 interface Application {
   readonly root: ReturnType<typeof createRoot>;

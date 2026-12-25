@@ -7,6 +7,7 @@ export interface LocalDatabase {
   readonly service: string;
   readonly image: string;
   readonly volumes: readonly string[];
+  readonly temporary?: true;
   readonly source: SourceLocation;
   readonly enabled: boolean;
 }

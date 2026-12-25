@@ -373,7 +373,11 @@ export function LocalDatabaseView({ database }: { readonly database: LocalDataba
       <InspectorSection title="Schema" actions={<SchemaLink />} data-slot="database-schema">
         <p className={inspectorNoteClasses}>Shares the application contract with production RDS.</p>
       </InspectorSection>
-      {database.volumes.length ? (
+      {database.temporary ? (
+        <InspectorSection title="Temporary storage">
+          <p className={inspectorNoteClasses}>Stopping PostgreSQL clears local rows. Save any data you need first.</p>
+        </InspectorSection>
+      ) : database.volumes.length ? (
         <section className={inspectorSectionClasses}>
           <h3 className="mt-0 mb-3 text-label font-semibold text-balance">Persistent storage</h3>
           {database.volumes.map((volume) => (

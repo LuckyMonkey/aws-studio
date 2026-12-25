@@ -93,15 +93,15 @@ for (const width of [1440, 390]) test(`Sightline follows map selection, Source a
   await matches(page, { source: { mode: "prod" }, focus: { id: "lambda:fixture-0" } });
   const nav = page.getByRole("navigation", { name: "Views", exact: true });
   await nav.getByRole("link", { name: "Database", exact: true }).click();
-  await matches(page, { location: { pathname: "/database/schema", workspace: "database" }, workspace: { kind: "database" }, source: { mode: "prod" } });
+  await matches(page, { location: { pathname: "/database", workspace: "database" }, workspace: { kind: "database" }, source: { mode: "prod" } });
   await nav.getByRole("link", { name: "GraphQL", exact: true }).click();
   await matches(page, { location: { pathname: "/graphql/schema", workspace: "graphql" }, workspace: { kind: "graphql" } });
   await page.goBack();
-  await matches(page, { location: { pathname: "/database/schema", workspace: "database" } });
+  await matches(page, { location: { pathname: "/database", workspace: "database" } });
   await page.goBack();
   await matches(page, { location: { pathname: "/", workspace: "map" }, focus: { id: "lambda:fixture-0" } });
   await page.goForward();
-  await matches(page, { location: { pathname: "/database/schema", workspace: "database" } });
+  await matches(page, { location: { pathname: "/database", workspace: "database" } });
 
   const rootDisclosure = sightline(page).getByRole("button", { name: "Collapse JSON group", exact: true }).first();
   await rootDisclosure.focus();
@@ -144,7 +144,7 @@ test("Sightline is available on every workspace and Cognito subsection", async (
   const nav = page.getByRole("navigation", { name: "Views", exact: true });
   const captures: Sightline[] = [];
   const destinations = [
-    ["Map", "/", "map"], ["Database", "/database/schema", "database"], ["Deploy", "/deploy", "deploy"],
+    ["Map", "/", "map"], ["Database", "/database", "database"], ["Deploy", "/deploy", "deploy"],
     ["GraphQL", "/graphql/schema", "graphql"], ["Cognito", "/cognito/user-pools", "cognito"],
     ["Domains", "/domains", "domains"], ["WebSockets", "/websockets", "websockets"],
   ] as const;
@@ -299,22 +299,6 @@ test("Sightline distinguishes missing profiles and live deployment cache evidenc
 });
 
 test("Database publishes local choices and unsaved state without schema text or migration SQL", async ({ page, studio }) => {
-  const hash = "a".repeat(64);
-  const history: DatabaseHistory = {
-    revision: "sightline-history", sourceHash: "db-browser", observedAt: NOW, heads: [hash], refs: [], issues: [], snapshots: [],
-    migrations: [{ id: "app/create-note", space: "app", name: "20261028T1200_create_note", from: null, to: hash, createdAt: NOW,
-      migrationHash: hash, integrity: "verified", operations: [], source: "SIGHTLINE_PRIVATE_MIGRATION_SQL",
-      sourcePath: "migrations/app/create-note/migration.ts", sourceVerification: "not-executed", pendingPlaceholders: false, issues: [] }],
-  };
-  studio.reply("GET", "/api/database/history", route => route.fulfill({ json: history }));
-  studio.reply("POST", "/api/database/history/compare", route => route.fulfill({ json: {
-    from: "empty", to: hash, sourceHash: "db-browser", historyRevision: history.revision, fromStorageHash: null, toStorageHash: hash,
-    storageChanged: true, executionChanged: false, domainChanged: true, changes: [], limitations: [], observedAt: NOW,
-  } }));
-  studio.reply("GET", "/api/database/workbench", route => route.fulfill({ json: {
-    ...workbench(), targets: [{ id: "local:postgres", label: "Local PostgreSQL", available: true, identity: "sightline-local", detail: "SIGHTLINE_PRIVATE_DATABASE_DETAIL" }],
-  } }));
-  studio.reply("GET", "/api/database/application/operations", route => route.fulfill({ json: [] }));
   await studio.goto("/database");
   await openSightline(page);
   await matches(page, { workspace: { kind: "database", tab: "schema", editorMode: "source", draft: { dirty: false } } });
@@ -326,11 +310,6 @@ test("Database publishes local choices and unsaved state without schema text or 
   await matches(page, { workspace: { editorMode: "source" } });
   await page.getByRole("textbox", { name: "Prisma schema source", exact: true }).fill(`// SIGHTLINE_PRIVATE_UNSAVED_SCHEMA\n${workbench().source}`);
   await matches(page, { workspace: { draft: { dirty: true } } });
-  await page.getByRole("link", { name: "History & migrations", exact: true }).click();
-  await page.getByRole("navigation", { name: "Migration graph", exact: true }).getByRole("button").click();
-  await matches(page, { workspace: { tab: "history", migration: { availability: "available", selectedId: "app/create-note" } } });
-  await page.getByRole("link", { name: "Database status", exact: true }).click();
-  await matches(page, { workspace: { tab: "database", target: { id: "local:postgres" }, draft: { dirty: true } } });
   const capture = await copied(page);
   for (const marker of ["SIGHTLINE_PRIVATE_UNSAVED_SCHEMA", "SIGHTLINE_PRIVATE_DATABASE_DETAIL", "SIGHTLINE_PRIVATE_MIGRATION_SQL"]) expect(capture.text).not.toContain(marker);
   expect(studio.requests.filter(request => /\/(apply|inspect|save|plan)$/.test(request.path))).toEqual([]);

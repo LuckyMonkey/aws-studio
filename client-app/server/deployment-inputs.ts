@@ -5,7 +5,7 @@ import { openPrivateFileSync } from "aws-studio/cli/private-files";
 import { sensitiveName } from "./operations/redaction";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { CDK_ENVIRONMENT_ID, FRAMEWORK_INPUT_GROUPS, LOCAL_TEST_PASSWORD_DEFAULT, type DeploymentInputEntry, type DeploymentInputFile, type FrameworkSettingOwner, type InputRequirement } from "../shared/deployment-inputs";
+import { CDK_ENVIRONMENT_ID, FRAMEWORK_INPUT_GROUPS, LOCAL_TEST_PASSWORD, type DeploymentInputEntry, type DeploymentInputFile, type FrameworkSettingOwner, type InputRequirement } from "../shared/deployment-inputs";
 import type { InputModePolicy, Mode, ModeModel, ModelEdge, ModelResource, OwnershipFacts, SourceLocation } from "../shared/model";
 import { inputRequirements } from "./input-requirements";
 import { resolveInput, type InputResolution } from "aws-studio/config/resources";
@@ -68,10 +68,15 @@ function createDeploymentInputOwned(root: string, mode: Mode): { file: string; c
   if (inputText(root, file) !== undefined) return { file, created: false };
   let template = inputText(root, deploymentInputTemplate(mode));
   if (template === undefined) throw new Error(`Missing ${deploymentInputTemplate(mode)}.`);
-  if (mode === "dev" && /^# studio:generate-local-test-password\r?$/m.test(template) && parseEnv(template)[LOCAL_TEST_PASSWORD_DEFAULT] === undefined) {
-    const newline = template.includes("\r\n") ? "\r\n" : "\n";
-    template = template.replace(/^# studio:generate-local-test-password(?=\r?$)/m, `${LOCAL_TEST_PASSWORD_DEFAULT}=Aa1!${randomBytes(24).toString("base64url")}`);
-    if (!template.endsWith("\n")) template += newline;
+  const marker = /^# studio:generate-local-test-password(?=\r?$)/m;
+  if (mode === "dev" && marker.test(template)) {
+    const current = parseEnv(template)[LOCAL_TEST_PASSWORD];
+    const assignment = () => LOCAL_TEST_PASSWORD + "=Aa1!" + randomBytes(24).toString("base64url");
+    if (current === undefined) template = template.replace(marker, assignment);
+    else {
+      template = template.replace(/^# studio:generate-local-test-password\r?\n?/m, "");
+      if (!current.trim()) template = template.replace(/^LOCAL_TEST_USER_PASSWORD=[ \t]*(?=\r?$)/m, assignment);
+    }
   }
   // Prepare complete private bytes before the authoritative path becomes visible. A failed
   // write or flush must never leave a partial input that the next startup treats as authored.
@@ -285,7 +290,6 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
           ...(behavior.availability ? { availability: true } : {}),
           ...(behavior.fallback ? { fallback: true } : {}),
           ...(sensitive ? { sensitive: true } : {}),
-          ...(behavior.availability && known.owner === "local" && name === "LOCAL_TEST_USER_PASSWORD" ? { privateFallback: true } : {}),
           legacyRequired: MODES.filter(mode => metadata.required[mode].includes(name)),
         } });
       }
@@ -294,8 +298,6 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   for (const name of declared.keys()) owned.delete(name);
   const projected = (known: Owned) => known.owner !== "database" || !!database;
   const frameworkId = (known: Owned) => `${FRAMEWORK_INPUT_GROUPS[known.owner].id}.${known.key}`;
-  const password = owned.get("LOCAL_TEST_USER_PASSWORD");
-  const passwordDefault = password?.inputChoices?.privateFallback ? password : undefined;
   const policyFor = (name: string, known: Owned, mode: Mode): InputModePolicy => known.modes?.[mode] ?? {
     present: FRAMEWORK_INPUT_GROUPS[known.owner].modes.includes(mode),
     required: FRAMEWORK_INPUT_GROUPS[known.owner].modes.includes(mode) && metadata.required[mode].includes(name),
@@ -303,8 +305,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
   const frameworkRequirement = (name: string, known: Owned, mode: Mode): InputRequirement => {
     const { required, default: fallback } = policyFor(name, known, mode);
     const configured = lineStatus(inputs[mode].parsed[name]) === "configured";
-    const defaulted = fallback !== undefined || known === passwordDefault && mode === "dev" &&
-      lineStatus(inputs.dev.parsed[LOCAL_TEST_PASSWORD_DEFAULT]) === "configured";
+    const defaulted = fallback !== undefined;
     return { resource: frameworkId(known), name, mode, file: deploymentInputPath(mode), required,
       status: inputs[mode].problem ? "unknown" : configured ? "configured" : defaulted ? "default" : required ? "missing" : "optional",
       reasons: [`Read by ${FRAMEWORK_INPUT_GROUPS[known.owner].reader}.`] };
@@ -325,10 +326,9 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
     const entries = [...names].sort().map((name) => {
       const targets = declared.get(name) ?? [];
       const present = targets.filter((target) => target.modes![mode].present);
-      const isPrivateDefault = name === LOCAL_TEST_PASSWORD_DEFAULT;
-      const known = targets.length ? undefined : isPrivateDefault ? passwordDefault : owned.get(name);
+      const known = targets.length ? undefined : owned.get(name);
       const framework = !!known && projected(known);
-      const unread = !!known && (isPrivateDefault && mode !== "dev" || !policyFor(name, known, mode).present);
+      const unread = !!known && !policyFor(name, known, mode).present;
       const fallback = known ? policyFor(name, known, mode).default : present.find((target) => target.kind === "input" && target.modes![mode].default !== undefined)?.modes![mode].default;
       const choices = known ? known.choices : present.find((target) => target.values)?.values;
       const status = lineStatus(parsed[name]);
@@ -342,7 +342,7 @@ export function withDeploymentInputs(root: string, model: ModeModel, models?: Re
         ...(choices ? { choices } : {}),
         ...((targets.length && !present.length) || (unread && status !== "missing") ? { notRead: true as const } : {}),
         ...(known ? { owner: known.owner, ...(known.note ? { note: known.note } : {}) } : {}),
-        requirements: framework ? unread || isPrivateDefault ? [] : [frameworkRequirement(name, known!, mode)] : present.flatMap((target) => requirements.get(target.id) ? [requirements.get(target.id)!] : []),
+        requirements: framework ? unread ? [] : [frameworkRequirement(name, known!, mode)] : present.flatMap((target) => requirements.get(target.id) ? [requirements.get(target.id)!] : []),
         ...(source ? { source } : {}) };
     });
     return { mode, path: file, template: deploymentInputTemplate(mode), exists: text !== undefined, entries, ...(problem ? { problem } : {}),

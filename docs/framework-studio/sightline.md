@@ -900,10 +900,6 @@ projection; removing Sightline requires removing or replacing that context captu
 | `GlobalActivity.tsx` | Lazy-load `AgentViews`; own the display-only view choice, shown by `AgentViewTabs` in the bar, and pass its conversation visibility to the existing chat owner so hidden replies remain unread. No route/Studio subscription |
 | `Isometric.tsx` | Publish lazy filter/search/view and existing island membership metadata |
 | `Database.tsx` | Publish tab/editor/selection, draft and value-free validation metadata |
-| `DatabaseHistory.tsx` | Publish selected migration identity and load state |
-| `DatabaseEvidence.tsx` | Publish selected target and already available observation statuses |
-| `DatabaseCloud.tsx` | Publish target, busy and review-open state |
-| `DatabaseSql.tsx` | Publish target, busy and review-open state, never SQL |
 | `Deploy.tsx` | Publish destination, finding codes/severity, review key and running job identities |
 | `AuthenticationWorkspace.tsx` | Publish subsection, destination and allowed declared/observed identity metadata |
 | `DomainsWorkspace.tsx` | Publish destination, input presence/pending-change flags and safe diagnostics from the workspace and its local controls |
