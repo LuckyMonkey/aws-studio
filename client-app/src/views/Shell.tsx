@@ -260,7 +260,7 @@ export function Shell(props: {
               <NavigationStrip className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" label="Views" activeKey={pathname}>
                 <Link to="/" search={(previous: { select?: string; lens?: string }) => previous} className={navigationItemClasses} activeOptions={{ exact: true, includeSearch: false }}>Map</Link>
                 {applicationOn ? <>
-                  <Link to="/database/schema" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={databasePage ? "page" : undefined}>Database</Link>
+                  <Link to="/database" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={databasePage ? "page" : undefined}>Database</Link>
                   <Link to="/deploy" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }}>Deploy</Link>
                   <Link to="/graphql/schema" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={pathname.startsWith("/graphql/") ? "page" : undefined}>GraphQL</Link>
                   <Link to="/cognito/user-pools" search={{}} className={navigationItemClasses} activeOptions={{ includeSearch: false }} aria-current={pathname.startsWith("/cognito/") ? "page" : undefined}>Cognito</Link>
